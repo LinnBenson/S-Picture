@@ -8,7 +8,20 @@ import java.util.function.BooleanSupplier;
 /** 传输时核对字节数，仅在加密、原片替换等需要内容校验的场景计算摘要。 */
 final class TransferBytes {
     private final BooleanSupplier cancelled;
-    private final byte[] buffer = new byte[65536];
+    private TransferPipe pipe;
+    private boolean moving;
+
+    // 仅相册普通传输使用双缓冲。加密与原片替换仍沿用摘要校验。
+    void network(boolean smb, boolean move, Runnable abort) {
+        if (digest != null) throw new IllegalStateException();
+        moving = move;
+        pipe = new TransferPipe(this, size, smb, abort);
+    }
+
+    boolean moving() {
+        return moving;
+    }
+
     private final long size;
     private final MessageDigest digest;
     private byte[] original;
@@ -31,7 +44,10 @@ final class TransferBytes {
 
     void copy(InputStream in, OutputStream out) throws IOException {
         if (in == null || out == null) throw new IOException();
-        original = stream(in, out);
+        if (pipe == null) original = stream(in, out);
+        else pipe.copy(in, out, percent -> {
+            if (progress != null) progress.accept(percent, false);
+        });
         if (progress != null) progress.accept(100, false);
     }
 
@@ -42,6 +58,7 @@ final class TransferBytes {
     }
 
     private byte[] stream(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[65536];
         long total = 0;
         long next = 0;
         if (progress != null) progress.accept(0, out == null);

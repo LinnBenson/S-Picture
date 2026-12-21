@@ -387,5 +387,12 @@ final class Actions {
             }
             throw new IllegalStateException(failure);
         }
+        if (bytes.moving()) {
+            try {
+                DocumentFolder.checkSize(resolver, dest, m.size);
+            } catch (IOException failure) {
+                throw new IllegalStateException(failure);
+            }
+        }
     }
 }

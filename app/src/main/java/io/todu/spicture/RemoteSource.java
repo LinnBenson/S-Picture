@@ -28,7 +28,13 @@ final class RemoteSource extends MediaDataSource {
     }
     VideoDataSource.Reuse ahead;
     private PreviewBudget budget;
-    private boolean preview, handoff, delivered;
+    private boolean preview, handoff, delivered, transferring;
+    private SmbStartup transferAhead;
+
+    void transfer(SmbStartup parallel) {
+        transferring = true;
+        transferAhead = parallel;
+    }
 
     void keepForPlayback() {
         handoff = true;
@@ -163,7 +169,7 @@ final class RemoteSource extends MediaDataSource {
             // SMB 的每次读取控制在一次协议响应以内，SFTP 继续使用通道内部流水线。
             if (session == null && server.dav == null) limit = Math.min(limit, SmbStartup.BLOCK);
             if (budget != null) limit = budget.limit(limit);
-            var startup = ahead == null || ahead.paused ? null : ahead.startup;
+            var startup = ahead == null || ahead.paused ? transferAhead : ahead.startup;
             int n = startup == null ? 0 : startup.take(position, buffer);
             boolean reused = n > 0;
             if (!reused) {
@@ -275,6 +281,7 @@ final class RemoteSource extends MediaDataSource {
             channel = (ChannelSftp) session.openChannel("sftp");
             // 缩略图限制投机读取，播放时允许更多在途请求覆盖网络往返时间。
             if (preview) channel.setBulkRequests(4);
+            else if (transferring) channel.setBulkRequests(length >= (8L << 20) ? 32 : 8);
             else if (ranges != null) channel.setBulkRequests(server.playbackRequests());
             if (cancelled instanceof ReadCancellation signal) signal.opened(channel);
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();

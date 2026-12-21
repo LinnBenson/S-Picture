@@ -7,6 +7,12 @@ final class PreviewSlots {
     private int limit, active, manual, visibleWaiting, videos;
     private long revision;
     private boolean playing;
+    private int transfers;
+
+    synchronized void transfer(boolean start) {
+        transfers += start ? 1 : -1;
+        changed();
+    }
 
     synchronized void resize(int count) {
         limit = count;
@@ -51,7 +57,7 @@ final class PreviewSlots {
     }
 
     synchronized boolean tryBatch(boolean video, int networkLimit) {
-        if (visibleWaiting > 0 || full(video) || manual >= (playing ? 1 : networkLimit)) return false;
+        if (visibleWaiting > 0 || full(video) || manual >= (playing || transfers > 0 ? 1 : networkLimit)) return false;
         active++;
         manual++;
         if (video) videos++;

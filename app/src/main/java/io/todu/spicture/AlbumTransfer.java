@@ -26,8 +26,8 @@ final class AlbumTransfer {
     private final ProgressBar progress;
     private volatile boolean cancelled;
     private String targetLabel = "本机";
-    private int completed;
-    private final ReadCancellation read = new ReadCancellation(this::stopped);
+    private int completed, displayed = -1;
+    private volatile TransferBatch active;
     private final Server source;
     private final String sourceKey, sourceRoot;
     private final int generation;
@@ -38,7 +38,7 @@ final class AlbumTransfer {
 
     AlbumTransfer(Gallery g, List<Media> items, boolean move) {
         this.g = g;
-        this.items = items;
+        this.items = List.copyOf(items);
         this.move = move;
         fromNetwork = items.get(0).remote != null;
         source = fromNetwork ? g.net.server : null;
@@ -175,11 +175,15 @@ final class AlbumTransfer {
         });
     }
 
-    private void report(int percent) {
-        // 普通移动只传输一次，进度条按已完成文件数和当前文件进度计算。
-        int overall = (int) ((completed * 100L + percent) / items.size());
+    private void report(int sum, int slot, int percent) {
+        int index = completed + slot;
+        int overall = (int) ((completed * 100L + sum) / items.size());
         g.runOnUiThread(() -> {
             if (!dialog.isShowing() || cancelled) return;
+            if (displayed != index) {
+                displayed = index;
+                status.setText((index + 1) + " / " + items.size() + "   " + items.get(index).name);
+            }
             progress.setIndeterminate(false);
             progress.setProgress(overall);
             phase.setText((move ? "正在移动 " : "正在复制 ") + percent + "%");
@@ -201,13 +205,17 @@ final class AlbumTransfer {
         addProgress(body);
         dialog.setOnCancelListener(d -> {
             cancelled = true;
-            read.abort();
+            var batch = active;
+            if (batch != null) batch.abort();
             if (target != null) target.abortTransfer();
             if (!direct || !move || relaying) g.toast("已取消，原件和副本均已保留");
         });
+        var viewer = fromNetwork ? g.viewer : null;
         dialog.setOnDismissListener(d -> {
             if (fromNetwork) g.net.previews.pause(this, false);
+            if (viewer != null && viewer == g.viewer) viewer.originals.ready();
         });
+        if (viewer != null) viewer.originals.pauseAhead();
         if (fromNetwork) g.net.previews.pause(this, true);
         dialog.present(body, false);
         g.io.execute(() -> run(destination, target));
@@ -215,16 +223,16 @@ final class AlbumTransfer {
 
     private void run(String destination, Server target) {
         Exception failure = null;
+        boolean network = fromNetwork || target != null;
+        if (network) g.net.previews.slots.transfer(true);
         try (Server owned = target) {
             ServerUpload writer = owned == null ? null : owned.uploader(destination);
             ServerTransfer nativeTransfer = direct ? writer.direct(sourceRoot) : null;
             DocumentFolder folder = null;
-            for (var item : items) {
-                if (stopped()) break;
-                String label = (completed + 1) + " / " + items.size() + "   " + item.name;
-                g.runOnUiThread(() -> status.setText(label));
-                var bytes = new TransferBytes(item.size, false, this::stopped)
-                        .report((percent, ignored) -> report(percent));
+            while (completed < items.size() && !stopped()) {
+                var item = items.get(completed);
+                report(0, 0, 0);
+                var bytes = new TransferBytes(item.size, false, this::stopped);
                 if (tree != null && folder == null)
                     folder = new DocumentFolder(g.getContentResolver(), tree, bytes);
                 if (nativeTransfer != null && nativeTransfer.run(item, move, bytes)) {
@@ -234,7 +242,7 @@ final class AlbumTransfer {
                         item.autoCoverAlbum = null;
                         source.discard(item);
                     }
-                    report(100);
+                    report(100, 0, 100);
                 } else {
                     // 已经直接移动了部分文件时，不能再对整批发起删除确认。
                     if (!moved.isEmpty()) throw new IOException("部分项目无法直接移动");
@@ -242,14 +250,23 @@ final class AlbumTransfer {
                         nativeTransfer = null;
                         relaying = true;
                     }
-                    copy(item, writer, folder, bytes, destination);
+                    // 目录提供方及 SFTP 上传共享写游标，直接操作与中转不能混排。
+                    boolean parallel = network && !direct && folder == null
+                            && (target == null || !target.sftp());
+                    int width = parallel ? TransferBatch.width(items, completed) : 1;
+                    copyGroup(width, writer, folder, destination);
+                    continue;
                 }
                 completed++;
             }
-            if (move && !fromNetwork && !stopped()) checkLocalSources(g, items);
+            // 最后一项写完时也可能收到取消。中断不能绕过源版本检查进入删除确认。
+            if (stopped()) throw new java.io.InterruptedIOException();
+            if (move && !fromNetwork) checkLocalSources(g, items);
+            if (stopped()) throw new java.io.InterruptedIOException();
         } catch (Exception error) {
             failure = error;
         } finally {
+            if (network) g.net.previews.slots.transfer(false);
             if (upload && g.net.uploadServer == target) g.net.uploadServer = null;
         }
         if (targetScope != null && completed > 0) DirectoryIndex.remove(g, targetScope);
@@ -258,15 +275,27 @@ final class AlbumTransfer {
         g.runOnUiThread(() -> finish(result));
     }
 
-    private void copy(Media item, ServerUpload writer, DocumentFolder folder, TransferBytes bytes, String destination)
+    private void copyGroup(int width, ServerUpload writer, DocumentFolder folder, String destination)
             throws Exception {
-        bytes.check();
-        try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read)
-                : g.getContentResolver().openInputStream(item.uri)) {
-            if (input == null) throw new IOException("无法打开原件");
-            if (writer != null) writer.put(item, input, false, bytes);
-            else if (folder != null) folder.copy(item, input, bytes);
-            else new Actions(g, item).copy(destination, input, bytes);
+        var batch = new TransferBatch(width, this::stopped, this::report);
+        active = batch;
+        try {
+            batch.run(items, completed, (index, read, bytes) -> {
+                Media item = items.get(index);
+                if (fromNetwork || writer != null)
+                    bytes.network(writer != null && writer.smbTarget(), move, read::abort);
+                bytes.check();
+                try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read.signal, read)
+                        : g.getContentResolver().openInputStream(item.uri)) {
+                    if (input == null) throw new IOException("无法打开原件");
+                    if (writer != null) writer.put(item, input, false, bytes);
+                    else if (folder != null) folder.copy(item, input, bytes);
+                    else new Actions(g, item).copy(destination, input, bytes);
+                }
+            });
+        } finally {
+            completed += batch.completed();
+            active = null;
         }
     }
 

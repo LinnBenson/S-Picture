@@ -43,6 +43,20 @@ final class DocumentFolder {
         return candidate;
     }
 
+    // 移动前只读目标元数据。无法确认大小时保留两份，不进入删除原件流程。
+    static void checkSize(ContentResolver resolver, Uri file, long expected) throws IOException {
+        try (var cursor = resolver.query(file, new String[]{Document.COLUMN_SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0) && cursor.getLong(0) == expected)
+                return;
+        } catch (UnsupportedOperationException ignored) {
+            // 部分提供方不支持查询新文件大小，改用文件描述符的属性。
+        }
+        try (var descriptor = resolver.openFileDescriptor(file, "r")) {
+            if (descriptor == null || descriptor.getStatSize() != expected)
+                throw new IOException("无法确认目标文件大小");
+        }
+    }
+
     void copy(Media item, InputStream input, TransferBytes bytes) throws IOException {
         bytes.check();
         String name = available(item.name);
@@ -64,5 +78,6 @@ final class DocumentFolder {
             }
             throw failure;
         }
+        if (bytes.moving()) checkSize(resolver, file, item.size);
     }
 }

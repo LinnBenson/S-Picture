@@ -13,6 +13,21 @@ final class ServerUpload {
     private final Server server;
     private final ChannelSftp channel;
     private final String directory;
+    // 只在本批次复用已确认的冲突位置，候选名称仍需向服务器确认。
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer> conflicts =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    boolean smbTarget() {
+        return channel == null && server.dav == null;
+    }
+
+    int firstCandidate(String name) {
+        return conflicts.getOrDefault(name, 0);
+    }
+
+    void conflict(String name, int index) {
+        conflicts.merge(name, index + 1, Math::max);
+    }
 
     ServerUpload(Server server, ChannelSftp channel, String directory) throws IOException {
         this.server = server;
@@ -38,7 +53,7 @@ final class ServerUpload {
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || unsafe(name))
             throw new IOException("文件名无效");
         String temp = directory + ".spicture-" + UUID.randomUUID() + ".part";
-        if (server.dav != null) server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified);
+        if (server.dav != null) server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified, this);
         else if (channel != null) sftp(item, input, verifyTarget, bytes, temp, modified);
         else smb(item, input, verifyTarget, bytes, temp, modified);
     }
@@ -55,7 +70,7 @@ final class ServerUpload {
     }
 
     String available(String name, TransferBytes bytes) throws Exception {
-        for (int i = 0; i < 10000; i++) {
+        for (int i = firstCandidate(name); i < 10000; i++) {
             bytes.check();
             String path = directory + candidate(name, i);
             if (channel == null) {
@@ -70,6 +85,7 @@ final class ServerUpload {
                     throw e;
                 }
             }
+            conflict(name, i);
         }
         throw new IOException("同名文件过多");
     }
@@ -100,10 +116,13 @@ final class ServerUpload {
                         // 共享目录可能允许上传但禁止更改属性。
                     }
                 }
-                try (var target = server.smbFile(available(item.name, bytes))) {
-                    bytes.check();
-                    file.renameTo(target, false);
-                    published = true;
+                // 写临时文件可以并行，选名和无覆盖改名串行，避免不同原名生成同一候选。
+                synchronized (this) {
+                    try (var target = server.smbFile(available(item.name, bytes))) {
+                        bytes.check();
+                        file.renameTo(target, false);
+                        published = true;
+                    }
                 }
             } finally {
                 if (!published) file.delete();

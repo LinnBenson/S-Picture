@@ -136,13 +136,25 @@ final class WebDav {
     }
 
     InputStream read(String path, long position, long length, ReadCancellation signal) throws IOException {
+        return read(path, position, length, signal, null);
+    }
+
+    InputStream read(String path, long position, long length, ReadCancellation signal, String tag)
+            throws IOException {
         var builder = request(path);
+        if (tag != null) builder.header("If-Match", tag);
         if (position > 0) builder.header("Range", "bytes=" + position + "-");
         if (closed) throw new InterruptedIOException();
         var call = reader.newCall(builder.build());
         if (signal != null) signal.opened(call);
         var response = call.execute();
         try {
+            // 续传绝不能把完整的 200 响应或其他版本拼到已经写入的内容后面。
+            if (tag != null) {
+                String actual = response.header("ETag");
+                if ((position > 0 && response.code() != 206)
+                        || (actual != null && !tag.equals(actual))) throw new RemoteActions.Changed();
+            }
             var stream = response.body().byteStream();
             if (response.code() == 200) {
                 long size = response.body().contentLength();
@@ -313,7 +325,7 @@ final class WebDav {
     }
 
     void upload(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
-                String temp, String directory, long modified) throws Exception {
+                String temp, String directory, long modified, ServerUpload writer) throws Exception {
         var body = new RequestBody() {
             public MediaType contentType() { return MediaType.get("application/octet-stream"); }
             public long contentLength() { return item.size; }
@@ -342,7 +354,7 @@ final class WebDav {
             if (verifyTarget) {
                 try (var in = read(temp, 0, item.size, null)) { bytes.verify(in); }
             }
-            for (int i = 0; i < 10000; i++) {
+            for (int i = writer.firstCandidate(item.name); i < 10000; i++) {
                 bytes.check();
                 String name = ServerUpload.candidate(item.name, i);
                 var publish = request(temp).header("Overwrite", "F")
@@ -352,6 +364,7 @@ final class WebDav {
                     if (response.code() == 412) {
                         if (strong(tag) && !tag.equals(stat(temp, item.size).tag))
                             throw new RemoteActions.Changed();
+                        writer.conflict(item.name, i);
                         continue;
                     }
                     if (response.code() != 201 && response.code() != 204)
