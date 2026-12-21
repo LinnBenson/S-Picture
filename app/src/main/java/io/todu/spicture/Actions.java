@@ -103,7 +103,7 @@ final class Actions {
         var actions = g.sheetBody(dialog, "更多");
 
         String[] names = {
-            "分享", "复制到相册", "移动到相册", "重命名", m.favorite ? "取消收藏" : "收藏", "删除", "恢复", "彻底删除",
+            "分享", "复制到", "移动到", "重命名", m.favorite ? "取消收藏" : "收藏", "删除", "恢复", "彻底删除",
             m.remote != null && g.net.folders.inside() ? "设为顶级相册封面" : "设为相册封面",
             m.vault != null ? "解除加密并还原" : "添加到加密相册", "提取实况视频"
         };
@@ -171,15 +171,10 @@ final class Actions {
             return;
         }
         if (m.remote != null) {
-            if (action == 0 && m.uri == null) {
-                g.toast("正在下载原文件");
-                g.net.fetch(m, () -> {
-                    if (g.viewer != null && g.viewer.m == m) perform(action);
-                }, () -> g.toast("下载失败"));
-                return;
-            }
             if (action == 0) {
-                RemoteActions.share(g, m);
+                var local = RemoteActions.localFile(g, m);
+                if (local != null && local.isFile()) RemoteActions.share(g, m);
+                else new RemoteBatch(g, m).start();
                 return;
             }
             if (action == 3) renameRemote();
@@ -253,21 +248,31 @@ final class Actions {
             paths.add(path);
         }
         var labels = new ArrayList<String>();
+        labels.add("本机文件夹");
+        if (!networks.isEmpty()) labels.add("网络服务器");
+        int shortcuts = labels.size();
         // 显示名称与相册页一致，实际传输仍使用原始相册标识。
         for (var connection : networks) labels.add(connection.label(g));
         for (String path : paths) labels.add(g.title(path));
-        if (labels.isEmpty()) {
-            g.toast("没有可用的目标相册");
-            return;
-        }
-        g.choose(move ? "移动到相册" : "复制到相册", labels.toArray(String[]::new), i -> {
-            if (i < networks.size()) {
-                String key = networks.get(i).key();
-                g.security.access(key, () -> new AlbumTransfer(g, items, move).upload(networks.get(i)));
-                return;
-            }
-            transfer(items, move, paths.get(i - networks.size()));
+        g.choose(move ? "移动到" : "复制到", labels.toArray(String[]::new),
+                index -> g.menuDrawable(index == 0 || index >= shortcuts + networks.size()
+                        ? R.drawable.ic_folder : R.drawable.ic_cloud), i -> {
+            if (i == 0) {
+                new AlbumTransfer(g, items, move).pickFolder(null);
+            } else if (i < shortcuts) {
+                String[] names = networks.stream().map(n -> n.label(g) + " · " + n.endpoint().host())
+                        .toArray(String[]::new);
+                g.choose("网络服务器", names, index -> g.menuDrawable(R.drawable.ic_cloud),
+                        j -> upload(items, move, networks.get(j), true));
+            } else if (i - shortcuts < networks.size()) {
+                upload(items, move, networks.get(i - shortcuts), false);
+            } else transfer(items, move, paths.get(i - shortcuts - networks.size()));
         });
+    }
+
+    private void upload(List<Media> items, boolean move, SavedConnection target, boolean browseServer) {
+        g.security.access(target.key(),
+                () -> new AlbumTransfer(g, items, move).upload(target, browseServer));
     }
 
     void input(String title, String value, java.util.function.Consumer<String> done) {
@@ -296,7 +301,7 @@ final class Actions {
             g.startIntentSenderForResult(intent.getIntentSender(), 2, null, 0, 0, 0);
         } catch (Exception e) {
             g.approved = null;
-            g.toast("无法请求操作权限");
+            g.toast("无法请求授权");
         }
     }
 
@@ -325,6 +330,11 @@ final class Actions {
 
     private void transferAuthorized(List<Media> items, boolean move, String path) {
         var transfer = new AlbumTransfer(g, items, move);
+        // 媒体库能索引普通目录，但不一定允许在其中创建或移动媒体。
+        if (!path.startsWith("DCIM/") && !path.startsWith("Pictures/") && !path.startsWith("Movies/")) {
+            transfer.pickFolder(path);
+            return;
+        }
         if (move && m.remote == null) {
             var uris = new ArrayList<Uri>();
             for (var item : items) if (!path.equals(item.path)) uris.add(item.uri);
@@ -332,7 +342,7 @@ final class Actions {
                 confirm(MediaStore.createWriteRequest(resolver, uris),
                         () -> transfer.moveLocal(path, this::refresh));
             } catch (IllegalArgumentException invalid) {
-                g.toast("请减少选择数量后重试");
+                g.toast("请少选几项再试");
             }
         } else transfer.toLocal(path);
     }

@@ -57,7 +57,7 @@ final class LibraryUpdates {
                     .registerContentObserver(Uri.parse("content://media/"), true, observer);
             registered = true;
         } catch (SecurityException denied) {
-            gallery.toast("媒体访问受限，无法监听变化");
+            gallery.toast("权限受限，无法跟踪媒体变化");
         }
     }
 

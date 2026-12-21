@@ -15,6 +15,8 @@ import android.widget.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.IntFunction;
+import java.util.function.IntUnaryOperator;
 
 abstract class Screen extends Activity {
     static final int PANEL_WIDTH = 560,
@@ -244,12 +246,20 @@ abstract class Screen extends Activity {
         return v;
     }
 
+    static final int ACTION_ICON_SIZE = 22;
+
+    // 首页与相册内的操作栏高度不同，按实际高度居中，保留完整的触摸区域。
+    void sizeActionIcon(View item, int height) {
+        int space = Math.max(0, height - dp(ACTION_ICON_SIZE));
+        item.setPadding(dp(10), space / 2, dp(10), space - space / 2);
+    }
+
     // 大图和多选共用底部操作区，触控范围覆盖整个分区。
     ImageView iconAction(LinearLayout bar, int icon, String name, Runnable action) {
         var item = button(icon, name, action);
         selectable(item);
         tint(item, INK);
-        pad(item, 10, 17);
+        sizeActionIcon(item, dp(60));
         flex(bar, item);
         return item;
     }
@@ -344,13 +354,15 @@ abstract class Screen extends Activity {
     }
 
     void sortSheet(
-            String title, String[] names, int selected, java.util.function.IntConsumer choose) {
-        sortSheet(title, names, selected, choose, false);
+            String title, String[] names, IntUnaryOperator icons, int selected,
+            java.util.function.IntConsumer choose) {
+        sortSheet(title, names, icons, selected, choose, false);
     }
 
     void sortSheet(
             String title,
             String[] names,
+            IntUnaryOperator icons,
             int selected,
             java.util.function.IntConsumer choose,
             boolean editLast) {
@@ -372,11 +384,8 @@ abstract class Screen extends Activity {
             if (checked) {
                 option.setTextColor(BLUE);
                 option.setBackground(shape(ACTIVE, 14));
-                option.setCompoundDrawablesRelativeWithIntrinsicBounds(
-                        0, 0, R.drawable.ic_check, 0);
-                option.setCompoundDrawableTintList(
-                        android.content.res.ColorStateList.valueOf(BLUE));
             }
+            menuIcon(option, menuDrawable(icons.applyAsInt(i)), checked);
             feedback(option);
             taps.bind(
                     option,
@@ -422,8 +431,29 @@ abstract class Screen extends Activity {
         return control;
     }
 
-    void choose(String title, String[] options, java.util.function.IntConsumer action) {
-        choose(title, options, null, action);
+    // 图标随文字一起布局，整行共用点击区域和无障碍标签。
+    Drawable menuDrawable(int resource) {
+        Drawable icon = getDrawable(resource).mutate();
+        icon.setTint(BLUE);
+        return icon;
+    }
+
+    void menuIcon(TextView label, Drawable icon, boolean checked) {
+        int size = dp(22);
+        icon.setBounds(0, 0, size, size);
+        Drawable check = checked ? menuDrawable(R.drawable.ic_check) : null;
+        if (check != null) check.setBounds(0, 0, size, size);
+        label.setCompoundDrawablesRelative(icon, null, check, null);
+        label.setCompoundDrawablePadding(dp(10));
+    }
+
+    IntFunction<Drawable> menuIcons(int... resources) {
+        return index -> menuDrawable(resources[index]);
+    }
+
+    void choose(String title, String[] options, IntFunction<Drawable> icons,
+            java.util.function.IntConsumer action) {
+        choose(title, options, icons, null, action);
     }
 
     // 带当前值的操作行与普通菜单项共用文字边距和最小触控高度。
@@ -433,7 +463,8 @@ abstract class Screen extends Activity {
         feedback(item);
     }
 
-    void choose(String title, String[] options, View extra, java.util.function.IntConsumer action) {
+    void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
+            java.util.function.IntConsumer action) {
 
         var dialog = sheet();
         LinearLayout body = sheetBody(dialog, title);
@@ -448,6 +479,7 @@ abstract class Screen extends Activity {
         for (int i = 0; i < options.length; i++) {
             int index = i;
             TextView item = label(options[i], 16, false);
+            menuIcon(item, icons.apply(i), false);
             styleMenuItem(item);
             taps.bind(
                     item,
@@ -470,7 +502,7 @@ abstract class Screen extends Activity {
                                     if (!isDestroyed()) done.run();
                                 });
                     } catch (Exception e) {
-                        runOnUiThread(() -> toast("操作失败，请检查权限或连接"));
+                        runOnUiThread(() -> toast("操作失败，请重试"));
                     }
                 });
     }

@@ -2,11 +2,11 @@ package io.todu.spicture;
 
 /** 根据系统实际授权区分整库、单一类型和用户选定的部分媒体。 */
 enum MediaAccess {
-    FULL("已允许访问全部照片和视频"),
-    IMAGES("已允许访问全部照片，未允许视频"),
-    VIDEOS("已允许访问全部视频，未允许照片"),
-    IMAGES_SELECTED("已允许访问全部照片和部分视频"),
-    VIDEOS_SELECTED("已允许访问全部视频和部分照片"),
+    FULL("可访问全部照片和视频"),
+    IMAGES("仅可访问照片"),
+    VIDEOS("仅可访问视频"),
+    IMAGES_SELECTED("可访问全部照片和部分视频"),
+    VIDEOS_SELECTED("可访问全部视频和部分照片"),
     SELECTED("仅可访问选定的照片和视频"),
     NONE("未允许访问");
 

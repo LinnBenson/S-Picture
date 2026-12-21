@@ -43,7 +43,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
     final int level, columns, windowWidth, windowHeight;
     private final int contentWidth;
 
-    private final android.app.Dialog sheet;
+    final boolean hiddenOnly;
     private Paint transparency;
     private final RectF coverBounds = new RectF();
     private int hiddenCount;
@@ -59,21 +59,16 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
     private AlbumDrag manualOrder;
 
     Tiles(Gallery g) {
-        this(g, null);
-    }
-
-    Tiles(Gallery g, android.app.Dialog sheet) {
-        this.sheet = sheet;
-        boolean hiddenOnly = sheet != null;
         this.g = g;
         // 配置回调到达时资源已经更新，旧网格的尺寸要在创建时记录。
         windowWidth = g.width();
         windowHeight = g.getResources().getConfiguration().screenHeightDp;
         albums = g.tab && g.album == null;
+        hiddenOnly = albums && g.inMore;
         water = g.tab ? g.album != null : g.flow;
         timeline = !g.tab && !g.flow;
-        contentWidth = WaterfallTile.contentWidth(windowWidth, g.wide() && g.album == null, hiddenOnly);
-        if (albums || water) columns = WaterfallTile.columns(contentWidth, hiddenOnly);
+        contentWidth = WaterfallTile.contentWidth(windowWidth, g.wide() && g.album == null && !hiddenOnly);
+        if (albums || water) columns = WaterfallTile.columns(contentWidth);
         else columns = g.wide() ? Math.max(4, (windowWidth - 72) / 135) : 3;
         level = g.selection.active ? 2 : g.level;
         boolean remoteAlbum = g.album != null && g.album.startsWith("net:");
@@ -199,7 +194,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
     void attach(RecyclerView grid) {
         container = grid;
         // 全页网格由父容器决定尺寸，批量通知只需更新内部卡片。“更多”仍按内容测量。
-        if (sheet == null && (water || albums)) grid.setHasFixedSize(true);
+        if (water || albums) grid.setHasFixedSize(true);
         DefaultItemAnimator animator = albums || water ? new WaterfallAnimator() : new DefaultItemAnimator();
         animator.setSupportsChangeAnimations(false);
         animator.setRemoveDuration(140);
@@ -207,7 +202,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         animator.setAddDuration(160);
         grid.setItemAnimator(animator);
         if (albums || water) {
-            var manager = new WaterfallLayout(columns, sheet != null);
+            var manager = new WaterfallLayout(columns);
             registerAdapterDataObserver(manager.changes);
             if (g.album != null && g.album.startsWith("net:")) {
                 manager.setItemPrefetchEnabled(false);
@@ -228,7 +223,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         }
         viewport = new VisibleTiles(grid, this);
         grid.setAdapter(this);
-        if (sheet == null && drag == null) rail = new ScrollRail(grid, this);
+        if (drag == null) rail = new ScrollRail(grid, this);
         if (drag != null) {
             manualOrder.attach(grid);
             drag.attachToRecyclerView(grid);
@@ -807,22 +802,17 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             }
             h.count.setText(
                     VaultStore.TITLE.equals(key) ? "已保护" : remote ? "网络相册" : key.equals("更多") ? hiddenCount + " 个相册" : list.size() + " 项");
-            g.taps.bind(
-                    h.tile,
-                    v -> {
-                        if (sheet != null) sheet.dismiss();
-                        g.openAlbum(key);
-                    });
+            g.taps.bind(h.tile, v -> g.openAlbum(key));
             h.tile.setOnLongClickListener(null);
             if (remote || key.contains("/") || !utility && AlbumCovers.hasLocalCover(g, key))
                 g.taps.longClick(
                         h.tile,
                         v -> {
-                            if (sheet != null) sheet.dismiss();
                             g.security.access(key, () -> {
                                 // 收藏等特殊相册不提供目录改名、隐藏或加锁操作。
                                 if (remote || key.contains("/")) g.options(key);
                                 else g.choose(g.title(key), new String[]{"还原封面"},
+                                        g.menuIcons(R.drawable.ic_restore),
                                         ignored -> AlbumCovers.resetLocal(g, key));
                             });
                             return true;

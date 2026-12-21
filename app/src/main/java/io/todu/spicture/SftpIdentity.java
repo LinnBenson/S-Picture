@@ -53,7 +53,7 @@ final class SftpIdentity {
             if (pair == null) throw new IllegalArgumentException();
             return new SftpIdentity(encoded, pair.isEncrypted());
         } catch (Exception failure) {
-            throw new Invalid("无法识别私钥，请选择 OpenSSH 或 PEM 私钥文件");
+            throw new Invalid("无法识别私钥，请选择 OpenSSH 或 PEM 文件");
         } finally {
             if (pair != null) pair.dispose();
             Arrays.fill(copy, (byte) 0);
@@ -72,7 +72,7 @@ final class SftpIdentity {
             if (identities.size() != 1 || identities.get(0).isEncrypted()
                     || identities.get(0).getPublicKeyBlob() == null) throw new IllegalArgumentException();
         } catch (Exception failure) {
-            throw new Invalid(encrypted ? "私钥口令不正确或加密格式不支持" : "私钥不可用或格式不支持");
+            throw new Invalid(encrypted ? "私钥口令错误或不支持此加密格式" : "私钥无效或格式不受支持");
         } finally {
             Arrays.fill(bytes, (byte) 0);
             if (pass != null) Arrays.fill(pass, (byte) 0);

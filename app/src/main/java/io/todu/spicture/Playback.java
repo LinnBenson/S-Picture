@@ -11,6 +11,7 @@ import android.widget.*;
 final class Playback implements SeekController.Output {
     static final String OPEN_MUTED = "videoOpenMuted";
     static final String AUTO_PLAY = "videoAutoPlay";
+    static final String AUTO_LOOP = "videoAutoLoop";
     static final String SWIPE_SEEK = "videoSwipeSeek";
     static final String SKIP_KEY = "videoSkipSeconds";
     static final int DEFAULT_SKIP = 15;
@@ -478,6 +479,11 @@ final class Playback implements SeekController.Output {
     void complete() {
         if (position.busy()) return;
         viewer.videoLoading(false);
+        // 沿用异步定位流程，回到片头期间若用户暂停，定位完成后不会继续播放。
+        if (position.playing() && g.prefs.getBoolean(AUTO_LOOP, false)) {
+            position.seek(0);
+            return;
+        }
         position.complete();
         seek.removeCallbacks(tick);
         seek.removeCallbacks(bufferTick);

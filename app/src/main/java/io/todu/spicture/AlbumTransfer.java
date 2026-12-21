@@ -1,6 +1,8 @@
 package io.todu.spicture;
 
+import android.content.Intent;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.widget.TextView;
 import android.widget.ProgressBar;
@@ -11,10 +13,12 @@ import java.util.List;
 
 /** 单选和多选共用传输流程。复制阶段可取消，所有副本校验完成后再单独确认移除原件。 */
 final class AlbumTransfer {
+    static final int PICK_FOLDER = 83;
     private final Gallery g;
     private final List<Media> items;
     private final boolean move;
     private final boolean fromNetwork;
+    private Uri tree;
     private boolean upload;
     private final AppSheet dialog;
     private final TextView status, phase;
@@ -38,16 +42,52 @@ final class AlbumTransfer {
         progress.setMax(100);
     }
 
-    void upload(SavedConnection album) {
+    // 从相册列表进入时提供起始目录，最终只写入用户在系统选择器中确认的位置。
+    void pickFolder(String path) {
+        if (g.folderTransfer != null) return;
+        g.folderTransfer = this;
+        try {
+            var intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            var album = path == null ? null : g.albums.get(path);
+            if (album != null && !album.isEmpty()) {
+                String volume = MediaStore.getVolumeName(album.get(0).uri);
+                String root = MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)
+                        ? "primary" : volume.toUpperCase(java.util.Locale.ROOT);
+                String folder = path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents", root + ":" + folder));
+            }
+            g.startActivityForResult(intent, PICK_FOLDER);
+        } catch (RuntimeException error) {
+            g.folderTransfer = null;
+            g.toast("无法打开文件夹选择器");
+        }
+    }
+
+    void toFolder(Uri uri) {
+        // 系统选目录期间页面可能重建，避免把旧选择交给新的相册连接。
+        if (g.selection.active ? !items.equals(g.selection.snapshot())
+                : g.viewer == null || items.size() != 1 || g.viewer.m != items.get(0)) {
+            g.toast("所选内容已变更，请重新选择");
+            return;
+        }
+        tree = uri;
+        targetLabel = "所选文件夹";
+        start(null, null);
+    }
+
+    void upload(SavedConnection album, boolean browseServer) {
         upload = true;
         targetLabel = "「" + album.label(g) + "」";
-        new TransferTarget(g, album, (server, path) -> {
+        new TransferTarget(g, album, browseServer, (server, path) -> {
             if (move && album.key().equals(g.album) && items.stream().anyMatch(m -> path.equals(m.path))) {
                 if (g.net.uploadServer == server) g.net.uploadServer = null;
                 g.io.execute(server::close);
                 g.toast("请选择其他目录");
                 return;
             }
+            if (browseServer) targetLabel = "「" + album.endpoint().host() + path + "」";
             start(path, server);
         }).open();
     }
@@ -124,7 +164,7 @@ final class AlbumTransfer {
         addProgress(body);
         dialog.setOnCancelListener(d -> {
             cancelled = true;
-            g.toast("已取消，原件和已完成的副本会保留");
+            g.toast("已取消，原件和副本均已保留");
         });
         dialog.setOnDismissListener(d -> {
             if (fromNetwork) g.net.previews.pause(false);
@@ -134,6 +174,7 @@ final class AlbumTransfer {
         Server existing = g.net.server;
         g.io.execute(() -> {
             try (Server owned = target) {
+                DocumentFolder folder = null;
                 ServerUpload writer = upload
                         ? owned.uploader(destination) : null;
                 for (var item : items) {
@@ -141,21 +182,22 @@ final class AlbumTransfer {
                     String label = (completed + 1) + " / " + items.size() + "   " + item.name;
                     g.runOnUiThread(() -> status.setText(label));
                     var bytes = new TransferBytes(item.size, move, this::stopped).report(this::report);
-                    if (!fromNetwork) {
-                        try (var input = g.getContentResolver().openInputStream(item.uri)) {
-                            if (upload) writer.put(item, input, move, bytes);
-                            else new Actions(g, item).copy(destination, input, bytes, false);
-                        }
-                    } else {
-                        try (var source = existing.source(item.remote, item.size, this::stopped)) {
-                            if (upload) writer.put(item, source.input(), move, bytes);
-                            else new Actions(g, item).copy(destination, source.input(), bytes, move);
-                            if (move && (existing.sftp() || existing.dav != null)) bytes.remember(item);
-                        }
+                    if (tree != null && folder == null)
+                        folder = new DocumentFolder(g.getContentResolver(), tree, bytes);
+                    try (var source = fromNetwork
+                            ? existing.source(item.remote, item.size, this::stopped) : null;
+                            var input = source == null
+                                    ? g.getContentResolver().openInputStream(item.uri) : source.input()) {
+                        if (input == null) throw new IOException("无法打开原件");
+                        if (writer != null) writer.put(item, input, move, bytes);
+                        else if (folder != null) folder.copy(item, input, bytes, move);
+                        else new Actions(g, item).copy(destination, input, bytes, move);
+                        if (move && fromNetwork && (existing.sftp() || existing.dav != null))
+                            bytes.remember(item);
                     }
                     completed++;
                 }
-                if (move && upload && !fromNetwork && !stopped()) checkLocalSources(g, items);
+                if (move && !fromNetwork && !stopped()) checkLocalSources(g, items);
                 g.runOnUiThread(() -> finish(null));
             } catch (Exception error) {
                 g.runOnUiThread(() -> finish(error));
@@ -188,8 +230,8 @@ final class AlbumTransfer {
         dialog.dismiss();
         if (fromNetwork && !upload && completed > 0) g.reload();
         if (cancelled || error != null || completed != items.size()) {
-            String reason = cancelled ? "已取消" : "传输失败，请检查空间、连接和读写权限";
-            g.toast(reason + "，已复制 " + completed + " 项，原件已保留");
+            String reason = cancelled ? "已取消" : "传输失败";
+            g.toast(reason + (completed > 0 ? "，已复制 " + completed + " 项" : "") + "，原件已保留");
             return;
         }
         if (!move) {
@@ -208,7 +250,7 @@ final class AlbumTransfer {
         for (var item : items) uris.add(item.uri);
         try {
             var request = MediaStore.createTrashRequest(g.getContentResolver(), uris, true);
-            g.toast("已复制到网络相册，请确认将本机原件移入回收站");
+            g.toast("已复制到" + targetLabel + "，请确认将本机原件移入回收站");
             new Actions(g, items.get(0)).confirm(request, () -> {
                 g.discardLocal(items);
                 g.selection.clear();
@@ -216,7 +258,7 @@ final class AlbumTransfer {
                 g.reload();
             });
         } catch (RuntimeException failure) {
-            g.toast("已复制到网络相册，本机原件已保留");
+            g.toast("已复制到" + targetLabel + "，本机原件已保留");
         }
     }
 }

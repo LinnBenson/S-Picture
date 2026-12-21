@@ -1,6 +1,5 @@
 package io.todu.spicture;
 
-
 import java.util.List;
 import java.util.function.BiConsumer;
 
@@ -11,14 +10,17 @@ final class TransferTarget {
     private final BiConsumer<Server, String> selected;
     private DirectoryPicker picker;
     private Server server;
+    private final boolean browseServer;
     private String root;
     private boolean loading;
     private volatile boolean cancelled;
 
-    TransferTarget(Gallery g, SavedConnection album, BiConsumer<Server, String> selected) {
+    TransferTarget(Gallery g, SavedConnection album, boolean browseServer,
+            BiConsumer<Server, String> selected) {
         this.g = g;
         this.album = album;
         this.selected = selected;
+        this.browseServer = browseServer;
     }
 
     void open() {
@@ -31,8 +33,10 @@ final class TransferTarget {
     }
 
     private void browse(NetworkLogin entered) {
+        String initial;
         try {
-            root = new org.json.JSONArray(album.data()).getString(3);
+            initial = new org.json.JSONArray(album.data()).getString(3);
+            root = browseServer ? "/" : initial;
         } catch (org.json.JSONException invalid) {
             g.toast("相册目录无效");
             return;
@@ -45,6 +49,7 @@ final class TransferTarget {
                     picker.dismiss();
                     g.security.prompt(album.key(), () -> selected.accept(server, path));
                 }, this::cancel));
+        picker.allowCreation(this::createFolder);
         loading = true;
         g.io.execute(() -> {
             NetworkLogin secret = entered == null ? album.login(g) : entered;
@@ -53,7 +58,7 @@ final class TransferTarget {
                     if (!active()) return;
                     picker.dismiss();
                     cancel();
-                    g.security.prompt(album.key(), () -> new TransferTarget(g, album, selected).promptLogin());
+                    g.security.prompt(album.key(), () -> new TransferTarget(g, album, browseServer, selected).promptLogin());
                 });
                 return;
             }
@@ -63,7 +68,7 @@ final class TransferTarget {
                     if (cancelled || g.isDestroyed()) return;
                     server.connect(g, album.ssh(), album.user(), secret);
                 }
-                read(root);
+                read(browseServer ? "/" : initial, browseServer && !initial.equals("/") ? initial : null);
             } catch (Exception error) {
                 fail("目标相册连接失败");
             }
@@ -78,25 +83,58 @@ final class TransferTarget {
         if (loading || !active() || !path.startsWith(root)) return;
         loading = true;
         picker.loading("正在读取目录");
-        g.io.execute(() -> read(path));
+        g.io.execute(() -> read(path, null));
     }
 
     // 只请求用户打开的这一层，不为选择目标递归扫描整个相册。
-    private void read(String path) {
+    private void read(String path, String fallback) {
         try {
             if (cancelled) return;
             List<Server.Entry> folders = server.list(path).stream()
                     .filter(Server.Entry::directory)
                     .filter(e -> server.canDescend(e.name()))
                     .collect(java.util.stream.Collectors.toList());
+            if (fallback != null && folders.isEmpty() && !album.ssh() && album.endpoint().base() == null) {
+                read(fallback, null);
+                return;
+            }
             g.runOnUiThread(() -> {
                 if (!active()) return;
                 loading = false;
                 picker.show(path, folders);
             });
         } catch (Exception error) {
-            fail("无法读取目标目录");
+            // 部分共享禁止枚举服务器根目录，仍可从已授权的目录向上浏览。
+            if (fallback != null) read(fallback, null);
+            else fail("无法读取目标目录");
         }
+    }
+
+    private void createFolder(String parent) {
+        if (loading || !active() || !parent.startsWith(root)) return;
+        var input = new android.widget.EditText(g);
+        input.setSingleLine();
+        input.setHint("文件夹名称");
+        g.security.prompt(album.key(), () -> g.prompt("新建文件夹", input, "创建", () -> {
+            String name = input.getText().toString().trim();
+            if (!server.validFolderName(name)) {
+                input.setError("文件夹名称无效");
+                return false;
+            }
+            if (loading || !active()) return true;
+            loading = true;
+            picker.loading("正在创建文件夹");
+            g.io.execute(() -> {
+                if (cancelled) return;
+                try {
+                    server.createFolder(parent, name);
+                    read(parent + name + "/", null);
+                } catch (Exception failure) {
+                    fail("创建失败，请检查重名和写入权限");
+                }
+            });
+            return true;
+        }, null));
     }
 
     private void fail(String message) {

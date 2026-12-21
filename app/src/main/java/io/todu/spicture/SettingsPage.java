@@ -57,6 +57,11 @@ final class SettingsPage {
         about.expanded = state.getBoolean("settingsComponents");
     }
 
+    // 分栏时只滚动当前设置内容，保留左侧分类的位置。
+    void scrollToTop() {
+        if (list != null) list.smoothScrollTo(0, 0);
+    }
+
     private void remember() {
         if (list != null && list.isLaidOut()) offsets.putInt(section.name(), list.getScrollY());
         if (menu != null && menu.isLaidOut()) offsets.putInt("menu", menu.getScrollY());
@@ -87,7 +92,9 @@ final class SettingsPage {
         if (split) {
             var left = g.box(true);
             shell.addView(left, g.dp(navigation), -1);
-            left.addView(g.bar("设置", null), -1, g.dp(Screen.PAGE_HEADER));
+            left.addView(g.scrollableHeader("设置", null, () -> {
+                if (menu != null) menu.smoothScrollTo(0, 0);
+            }), -1, g.dp(Screen.PAGE_HEADER));
             var block = g.box(true);
             block.setPadding(g.dp(16), g.dp(4), g.dp(6), g.dp(16));
             menu = scroll(left, block, "menu");
@@ -138,7 +145,8 @@ final class SettingsPage {
         boolean home = !split && section == Section.BROWSE;
         String title = home ? "设置" : section.title;
         page.setAccessibilityPaneTitle(title);
-        page.addView(g.bar(title, home || split ? null : this::back), -1, g.dp(Screen.PAGE_HEADER));
+        page.addView(g.scrollableHeader(title, home || split ? null : this::back, this::scrollToTop),
+                -1, g.dp(Screen.PAGE_HEADER));
         var block = g.box(true);
         block.setPadding(g.dp(Screen.GUTTER), g.dp(4), g.dp(Screen.GUTTER), g.dp(12));
         list = scroll(page, block, section.name());

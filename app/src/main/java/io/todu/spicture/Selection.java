@@ -5,17 +5,11 @@ import java.util.*;
 /** 保留选中顺序。选择模式即使减到零项也能继续选取或全选。 */
 final class Selection {
     private final Set<Media> items = new LinkedHashSet<>();
-    private int favorites;
     boolean active;
 
     void toggle(Media item) {
         active = true;
-        if (items.remove(item)) {
-            if (item.favorite) favorites--;
-        } else {
-            items.add(item);
-            if (item.favorite) favorites++;
-        }
+        if (!items.remove(item)) items.add(item);
     }
 
     boolean contains(Media item) {
@@ -24,10 +18,6 @@ final class Selection {
 
     int size() {
         return items.size();
-    }
-
-    boolean allFavorite() {
-        return !items.isEmpty() && favorites == items.size();
     }
 
     List<Media> snapshot() {
@@ -43,7 +33,6 @@ final class Selection {
 
     void clear() {
         items.clear();
-        favorites = 0;
         active = false;
     }
 }

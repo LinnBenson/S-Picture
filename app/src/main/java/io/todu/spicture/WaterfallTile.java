@@ -13,14 +13,13 @@ final class WaterfallTile extends FrameLayout {
     private float pendingRatio;
 
     // 分屏按实际内容宽度选列，常规手机保留双列，极窄窗口避免文字和图标重叠。
-    static int contentWidth(int width, boolean sideNavigation, boolean sheet) {
-        return (sheet ? Math.min(width, Screen.PANEL_WIDTH) : width)
-                - (sideNavigation && !sheet ? 72 : 0) - 2 * (Screen.GUTTER - Tiles.TILE_INSET);
+    static int contentWidth(int width, boolean sideNavigation) {
+        return width - (sideNavigation ? 72 : 0) - 2 * (Screen.GUTTER - Tiles.TILE_INSET);
     }
 
-    static int columns(int available, boolean sheet) {
+    static int columns(int available) {
         if (available < 252) return 1;
-        return sheet ? 2 : Math.max(2, available / 164);
+        return Math.max(2, available / 164);
     }
 
     WaterfallTile(Context context) {

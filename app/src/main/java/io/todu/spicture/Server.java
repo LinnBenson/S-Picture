@@ -414,6 +414,25 @@ final class Server implements AutoCloseable {
         return target;
     }
 
+    boolean validFolderName(String name) {
+        if (!canDescend(name) || name.chars().anyMatch(Character::isISOControl)) return false;
+        return dav != null || sftp() || (!name.endsWith("$") && !name.endsWith(".")
+                && !name.contains(":") && !name.contains("*") && !name.contains("|")
+                && !name.contains("<") && !name.contains(">") && !name.contains("\""));
+    }
+
+    // 仅在已选父目录下创建一级，不递归创建，也不复用同名目录。
+    synchronized void createFolder(String parent, String name) throws Exception {
+        if (!validFolderName(name)) throw new IllegalArgumentException();
+        checkDirectory(parent, parent);
+        String path = parent + name;
+        if (dav != null) dav.createFolder(path + "/");
+        else if (channel != null) channel.mkdir(path);
+        else try (var folder = smbFile(path + "/")) {
+            folder.mkdir();
+        }
+    }
+
     ServerUpload uploader(String directory) throws IOException {
         return new ServerUpload(this, channel, directory);
     }

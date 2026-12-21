@@ -9,7 +9,8 @@ final class FolderActions {
         String name = AlbumFolders.name(path);
         String album = g.album;
         int token = g.net.generation;
-        g.choose(name, new String[]{"清除缩略图", "重命名"}, index -> {
+        g.choose(name, new String[]{"清除缩略图", "重命名"},
+                g.menuIcons(R.drawable.ic_trash, R.drawable.ic_edit), index -> {
             if (token != g.net.generation || !album.equals(g.album)) return;
             if (index == 0) {
                 g.net.folderPreview.clearCard(g, path);

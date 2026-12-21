@@ -51,12 +51,13 @@ final class AlbumSecurity {
         }
         boolean bio = prefs.getBoolean(BIO, false);
         g.choose("安全保护", new String[]{"修改密码", bio ? "关闭指纹认证" : "开启指纹认证",
-                "关闭安全保护"}, i -> verify(() -> {
+                "关闭安全保护"},
+                g.menuIcons(R.drawable.ic_key, R.drawable.ic_fingerprint, R.drawable.ic_unlock), i -> verify(() -> {
             if (i == 0) setup(g::render);
             else if (i == 1) {
                 if (bio) setBio(false);
                 else if (available()) biometric(() -> setBio(true), null);
-                else g.toast("请先在系统设置中录入指纹");
+                else g.toast("请先在系统中录入指纹");
             } else confirmDisable();
         }));
     }
@@ -72,7 +73,7 @@ final class AlbumSecurity {
             return;
         }
         dialog = new AlertDialog.Builder(g).setTitle("关闭安全保护？")
-                .setMessage("已删除和所有已加锁相册将不再需要验证。")
+                .setMessage("打开“已删除”和所有上锁的相册将无需验证。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("关闭", (d, i) -> {
                     prefs.edit().clear().apply();
@@ -184,7 +185,7 @@ final class AlbumSecurity {
                 return;
             }
             if (setup && !android.text.TextUtils.equals(first.getText(), repeat.getText())) {
-                panel.problem(repeat, "两次密码不一致");
+                panel.problem(repeat, "两次输入的密码不一致");
                 return;
             }
             var buffer = StandardCharsets.UTF_8.encode(CharBuffer.wrap(text));
@@ -219,7 +220,7 @@ final class AlbumSecurity {
             if (setup) return new Result(AlbumCredential.create(password), null);
             return new Result(null, AlbumCredential.verify(g, prefs, password));
         } catch (Exception e) {
-            return new Result(null, "无法使用安全密钥，请稍后重试");
+            return new Result(null, "安全密钥不可用，请稍后再试");
         } finally {
             Arrays.fill(password, (byte) 0);
         }

@@ -21,7 +21,8 @@ final class SftpForm {
         remember = new CheckBox(g);
         mode = net.link(parent, "认证方式", R.drawable.ic_chevron, () -> {
             if (!net.ssh) return;
-            g.sortSheet("认证方式", new String[]{"密码", "私钥"}, useKey ? 1 : 0, i -> {
+            g.sortSheet("认证方式", new String[]{"密码", "私钥"},
+                    index -> index == 0 ? R.drawable.ic_lock : R.drawable.ic_key, useKey ? 1 : 0, i -> {
                 if (useKey != (i == 1)) {
                     reset(i == 1);
                     // 选择私钥时由用户决定是否在设备上保留副本。
@@ -32,7 +33,7 @@ final class SftpForm {
         file = net.link(parent, "选择私钥文件", R.drawable.ic_file, this::pick);
         label = g.label("密码", 14, true);
         net.password = net.field(parent, label);
-        remember.setText("保存登录凭据");
+        remember.setText("保存登录信息");
         remember.setTextColor(Screen.INK);
         remember.setChecked(true);
         remember.setSaveEnabled(false);

@@ -22,6 +22,11 @@ final class DirectoryPicker {
     private final String root;
     private final boolean ssh;
     private String current;
+    private Consumer<String> create;
+
+    void allowCreation(Consumer<String> action) {
+        create = action;
+    }
 
     DirectoryPicker(Gallery g, boolean ssh, String root, Consumer<String> load,
             Consumer<String> select, Runnable cancel) {
@@ -86,11 +91,14 @@ final class DirectoryPicker {
         location.setEllipsize(TextUtils.TruncateAt.START);
         location.setTextColor(Screen.BLUE);
         g.flex(row, location);
+        if (!shares && create != null)
+            row.addView(g.button(R.drawable.ic_add, "新建文件夹", () -> create.accept(path)),
+                    g.dp(48), g.dp(48));
         content.addView(row, -1, g.dp(48));
         String[] names = entries.stream().filter(Server.Entry::directory)
                 .map(Server.Entry::name).sorted().toArray(String[]::new);
         if (names.length == 0) {
-            var empty = g.label(shares ? "未列出共享，可在服务器后填写 /共享名" : "没有子目录", 15, false);
+            var empty = g.label(shares ? "未列出共享，请在地址后加 /共享名" : "没有子目录", 15, false);
             empty.setGravity(CENTER);
             empty.setTextColor(Screen.MUTED);
             g.flex(content, empty);

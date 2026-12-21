@@ -44,14 +44,14 @@ final class AlbumPreviewRun {
     String generate(NetworkLogin entered) {
         try (server) {
             NetworkLogin secret = entered == null ? album.login(g) : entered;
-            if (secret == null) return "请更新网络相册登录凭据";
+            if (secret == null) return "请重新登录网络相册";
             if (stopped()) return "已停止生成缩略图";
             server.connect(g, album.ssh(), album.user(), secret);
             if (stopped()) return "已停止生成缩略图";
             g.thumbnails.open();
             var missing = scan(new org.json.JSONArray(album.data()).getString(3));
             if (stopped()) return "已停止生成缩略图";
-            if (missing.isEmpty() && skipped == 0) return "没有需要生成的缩略图";
+            if (missing.isEmpty() && skipped == 0) return "无需生成缩略图";
             var batch = new PreviewBatch(g, server, width, threads, this::stopped);
             int failed = batch.generate(missing, this::update);
             if (stopped()) return "已停止生成缩略图";
@@ -60,7 +60,7 @@ final class AlbumPreviewRun {
             if (skipped > 0) message += "，" + skipped + " 个目录未读取";
             return message;
         } catch (Exception failure) {
-            return stopped() ? "已停止生成缩略图" : "生成失败，请检查网络连接和目录权限";
+            return stopped() ? "已停止生成缩略图" : "生成失败，请检查网络和目录权限";
         }
     }
 

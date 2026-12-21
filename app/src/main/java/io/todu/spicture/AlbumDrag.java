@@ -69,6 +69,7 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
         tiles.g.choose(
                 "移动相册",
                 new String[] {"移至最前", "移到最后"},
+                tiles.g.menuIcons(R.drawable.ic_sort, R.drawable.ic_arrow_down),
                 choice -> {
                     int target = choice == 0 ? 0 : tiles.movableCount - 1;
                     if (tiles.g.grid == null || tiles.g.grid.getAdapter() != tiles) return;

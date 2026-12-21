@@ -32,14 +32,14 @@ final class WebDav {
             super(switch (code) {
                 case 401 -> "请检查 WebDAV 账号和密码";
                 case 408, 504 -> "WebDAV 连接超时";
-                case 409 -> "目标目录不存在或发生冲突";
-                case 412 -> "文件已变化，请刷新相册";
-                case 416 -> "文件长度已变化，请刷新相册";
+                case 409 -> "目标目录不存在或有冲突";
+                case 412 -> "文件已更改，请刷新相册";
+                case 416 -> "文件大小已变，请刷新相册";
                 case 423 -> "服务器文件已锁定";
                 case 507 -> "服务器存储空间不足";
                 case 403 -> "没有访问权限";
                 case 404, 405 -> "请检查 WebDAV 目录地址";
-                case 301, 302, 307, 308 -> "请填写重定向后的完整地址";
+                case 301, 302, 307, 308 -> "请填写跳转后的完整地址";
                 default -> "WebDAV 请求失败（" + code + "）";
             });
         }
@@ -255,6 +255,12 @@ final class WebDav {
             return stat(target, item.size).entry;
         } catch (Exception unavailable) {
             return new Server.Entry(target.substring(target.lastIndexOf('/') + 1), false, item.time, item.size);
+        }
+    }
+
+    void createFolder(String path) throws IOException {
+        try (var response = send(request(path).method("MKCOL", RequestBody.create(new byte[0], null)))) {
+            if (response.code() != 201) throw new Failure(response.code());
         }
     }
 

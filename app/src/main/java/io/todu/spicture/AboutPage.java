@@ -94,7 +94,7 @@ final class AboutPage {
             try {
                 g.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
             } catch (ActivityNotFoundException e) {
-                g.toast("未找到可用的浏览器");
+                g.toast("未找到浏览器");
             }
         });
         card.addView(row, -1, -2);

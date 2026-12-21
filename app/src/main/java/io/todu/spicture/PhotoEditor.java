@@ -201,7 +201,11 @@ final class PhotoEditor {
                 options.addView(palette, g.dp(44), g.dp(44));
                 g.taps.bind(palette, v -> {
                     if (saving) return;
-                    g.choose("画笔颜色", new String[]{"红色", "黄色", "绿色", "蓝色", "黑色", "白色"}, i -> {
+                    g.choose("画笔颜色", new String[]{"红色", "黄色", "绿色", "蓝色", "黑色", "白色"}, index -> {
+                        var swatch = g.shape(COLORS[index], 11);
+                        swatch.setStroke(g.dp(1), 0x26000000);
+                        return swatch;
+                    }, i -> {
                         stage.color = COLORS[i];
                         palette.setTextColor(stage.color);
                     });
@@ -468,13 +472,14 @@ final class PhotoEditor {
         if (replace) choices.add("覆盖原片");
         else choices.add("强制覆盖");
         String note = EditedHdr.gain(preview) && stage.edit.marks.global != null
-                ? "全局模糊将保存为普通亮度图片" : "";
+                ? "全局模糊后，图片将以普通亮度保存" : "";
         if (item.remote != null || !dest.equals(item.path))
             note += (note.isEmpty() ? "" : "\n") + "副本保存到本机 " + dest;
         if (g.security.locked(g.album) && !g.security.locked(dest))
-            note += (note.isEmpty() ? "" : "\n") + "副本不受当前相册锁保护";
+            note += (note.isEmpty() ? "" : "\n") + "当前相册锁不保护副本";
         if (!replace) note = forceWarning() + (note.isEmpty() ? "" : "\n" + note);
-        g.choose("保存图片", choices.toArray(String[]::new), note.isEmpty() ? null : g.label(note, 15, false), index -> {
+        g.choose("保存图片", choices.toArray(String[]::new),
+                g.menuIcons(R.drawable.ic_copy, R.drawable.ic_edit), note.isEmpty() ? null : g.label(note, 15, false), index -> {
             if (index == 0) saveChanges(SaveMode.COPY);
             else if (replace && index == 1) saveChanges(SaveMode.REPLACE);
             else saveChanges(SaveMode.STATIC_REPLACE);
@@ -484,8 +489,8 @@ final class PhotoEditor {
     private String forceWarning() {
         String target = item.remote == null ? "原片" : "服务器原片";
         return ReplacementFiles.staticFormat(item)
-                ? "强制覆盖会将" + target + "替换为静态图片，可能丢失动态片段、HDR 和部分拍摄信息。"
-                : "强制覆盖将用静态 PNG 替换" + target + "，扩展名改为 .png。动画、图层、RAW 数据及部分拍摄信息将丢失。";
+                ? "强制覆盖后，" + target + "将变为静态图片，可能丢失动态片段、HDR 和部分拍摄信息。"
+                : "强制覆盖后，" + target + "将变为静态 PNG（.png），动画、图层、RAW 数据和部分拍摄信息将丢失。";
     }
 
     private void saveChanges(SaveMode mode) {
@@ -516,11 +521,11 @@ final class PhotoEditor {
             try {
                 EditedPhoto.save(g, item, snapshot, () -> closed);
             } catch (EditedPhoto.ImageTooLarge tooLarge) {
-                error = "原图尺寸超出单张位图限制";
+                error = "原图尺寸过大";
             } catch (OutOfMemoryError exhausted) {
-                error = "保存时内存不足";
+                error = "内存不足，无法保存";
             } catch (Exception failure) {
-                error = "保存失败，请检查存储空间和相册权限";
+                error = "保存失败，请检查空间和相册权限";
             }
             String message = error;
             g.runOnUiThread(() -> {
@@ -539,7 +544,7 @@ final class PhotoEditor {
 
     void locationResult(boolean allowed) {
         if (allowed) saveChanges(saveMode);
-        else g.toast("未获得原始位置信息读取权限，未保存更改");
+        else g.toast("未授权读取原始位置，更改未保存");
     }
 
     void permission(int result) {
@@ -555,7 +560,7 @@ final class PhotoEditor {
         }
         replaceFailed = true;
         resumeEditing();
-        g.prompt("是否强制覆盖原片？", g.label(reason + "。\n" + forceWarning(), 16, false),
+        g.prompt("强制覆盖原片？", g.label(reason + "。\n" + forceWarning(), 16, false),
                 "强制覆盖", () -> {
                     saveChanges(SaveMode.STATIC_REPLACE);
                     return true;
@@ -591,7 +596,7 @@ final class PhotoEditor {
     void back() {
         if (saving) return;
         if (!stage.edit.changed()) close();
-        else g.prompt("放弃编辑？", g.label("修改尚未保存", 16, false), "放弃", () -> {
+        else g.prompt("放弃编辑？", g.label("更改尚未保存", 16, false), "放弃", () -> {
             close();
             return true;
         }, null);

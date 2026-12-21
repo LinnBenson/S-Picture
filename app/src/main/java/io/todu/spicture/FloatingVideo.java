@@ -49,7 +49,7 @@ final class FloatingVideo {
                     Uri.parse("package:" + g.getPackageName())), REQUEST);
         } catch (RuntimeException e) {
             requesting = false;
-            g.toast("请在系统设置中允许显示在其他应用上层");
+            g.toast("请在系统设置中开启悬浮窗权限");
         }
     }
 
@@ -69,7 +69,7 @@ final class FloatingVideo {
             requesting = false;
             if (Settings.canDrawOverlays(viewer.g)) open();
             else {
-                viewer.g.toast("未获得悬浮窗权限");
+                viewer.g.toast("未开启悬浮窗权限");
                 viewer.switchWindow(time, playing);
             }
         }

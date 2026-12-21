@@ -47,11 +47,13 @@ final class SortMenu {
         g.feedback(line);
         g.taps.bind(line, v -> select(MANUAL));
         var label = g.label(MANUAL.title, Screen.BODY, active);
+        g.menuIcon(label, g.menuDrawable(MANUAL.icon), false);
         label.setGravity(CENTER_VERTICAL);
         if (active) label.setTextColor(Screen.BLUE);
         g.flex(line, label);
         var grip = new ImageView(g);
-        g.icon(grip, MANUAL.icon);
+        g.icon(grip, R.drawable.ic_check);
+        grip.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
         g.pad(grip, 12, 12);
         g.tint(grip, active ? Screen.BLUE : Screen.MUTED);
         if (active) grip.setBackground(g.shape(Screen.ACTIVE, 16));
@@ -65,6 +67,7 @@ final class SortMenu {
         line.setGravity(CENTER_VERTICAL);
         boolean active = current == up || current == down;
         var label = g.label(up.title, Screen.BODY, active);
+        g.menuIcon(label, g.menuDrawable(up == OLDEST ? R.drawable.ic_date : R.drawable.ic_file), false);
         label.setMinHeight(g.dp(48));
         label.setGravity(CENTER_VERTICAL);
         if (active) label.setTextColor(Screen.BLUE);

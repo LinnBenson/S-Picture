@@ -50,7 +50,10 @@ public class Gallery extends Screen {
     final LibraryUpdates updates = new LibraryUpdates(this);
     // 只缓存缺少索引尺寸的封面比例，返回相册时可直接按原高度排版。
     CoverRatios coverRatios;
-    final AlbumAnchor albumAnchor = new AlbumAnchor();
+    // 从隐藏相册返回时，先回到“更多”，两层相册列表各自保留滚动位置。
+    boolean inMore;
+    private final AlbumAnchor albumAnchor = new AlbumAnchor();
+    private final AlbumAnchor moreAnchor = new AlbumAnchor();
     private final Map<Integer, PhotoAnchor> photoPositions = new HashMap<>();
     private int currentPhotoLayout = -1;
     final Vault vault = new Vault(this);
@@ -69,6 +72,7 @@ public class Gallery extends Screen {
     AlbumSecurity security;
     ImageView orderIcon;
     final Set<AppSheet> securitySheets = new HashSet<>();
+    AlbumTransfer folderTransfer;
     Runnable approved;
     int anchor = -1;
 
@@ -83,6 +87,7 @@ public class Gallery extends Screen {
             settingsPage.restore(b);
         }
         tab = b != null && b.getBoolean("albums");
+        inMore = tab && b.getBoolean("more");
         AvifPreview.install(this);
         security = new AlbumSecurity(this);
         net = new Network(this);
@@ -137,6 +142,7 @@ public class Gallery extends Screen {
         state.putBoolean("settings", settingsVisible);
         if (settingsVisible && settingsPage != null) settingsPage.save(state);
         state.putBoolean("albums", tab);
+        state.putBoolean("more", inMore);
     }
 
     @Override
@@ -144,7 +150,7 @@ public class Gallery extends Screen {
         if (r == MediaManagement.LOCATION) {
             MediaManagement.refresh(this);
             if (g.length == 0 || g[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                toast("未获照片位置权限，修改文件时系统仍可能要求确认");
+                toast("未授权读取照片位置，修改时可能仍需确认");
             return;
         }
         if (r == PhotoEditor.LOCATION) {
@@ -155,7 +161,7 @@ public class Gallery extends Screen {
         if (r != 1) return;
         MediaAccess state = access();
         if (settingsVisible || state == MediaAccess.NONE)
-            toast(state == MediaAccess.NONE ? "未获得权限，可在应用权限中开启" : state.label);
+            toast(state == MediaAccess.NONE ? "请在应用权限中允许访问照片和视频" : state.label);
         reload();
     }
 
@@ -218,7 +224,7 @@ public class Gallery extends Screen {
                                         pull.finish(false);
                                     refreshing = false;
                                     if (deletion.checking()) deletion.failedRead();
-                                    else if (!batch.restoreReadFailed()) toast("读取媒体库失败，请检查访问权限");
+                                    else if (!batch.restoreReadFailed()) toast("无法读取媒体库，请检查权限");
                                     if (root.getChildCount() == 0) render();
                                     else updates.resume();
                                 });
@@ -315,7 +321,8 @@ public class Gallery extends Screen {
                 albums.remove(album);
             }
             album = null;
-        } else if (tab) tab = false;
+        } else if (inMore) inMore = false;
+        else if (tab) tab = false;
         else {
             finish();
             return;
@@ -418,6 +425,13 @@ public class Gallery extends Screen {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == AlbumTransfer.PICK_FOLDER) {
+            var pending = folderTransfer;
+            folderTransfer = null;
+            if (pending != null && result == RESULT_OK && data != null && data.getData() != null)
+                pending.toFolder(data.getData());
+            return;
+        }
         if (request == MediaManagement.REVIEW) return;
         if (request == MediaManagement.SETTINGS) {
             MediaManagement.returned(this);
@@ -481,7 +495,7 @@ public class Gallery extends Screen {
                             Uri.parse("package:" + getPackageName())),
                     APP_SETTINGS);
         } catch (ActivityNotFoundException e) {
-            toast("请在系统设置中打开 S Picture 的应用权限");
+            toast("请在系统设置中查看 S Picture 的权限");
         }
     }
 
@@ -495,6 +509,7 @@ public class Gallery extends Screen {
             choose(
                     state.label,
                     new String[] {"调整可访问的照片和视频", "在系统设置中管理权限"},
+                    menuIcons(R.drawable.ic_photos, R.drawable.ic_settings),
                     i -> {
                         if (i == 0) ask();
                         else appSettings();
@@ -515,6 +530,7 @@ public class Gallery extends Screen {
             choose(
                     state.label,
                     new String[] {"允许访问照片和视频", "在系统设置中管理权限"},
+                    menuIcons(R.drawable.ic_photos, R.drawable.ic_settings),
                     i -> {
                         if (i == 0) ask();
                         else appSettings();
@@ -525,15 +541,78 @@ public class Gallery extends Screen {
     void navigate(boolean albumsTab) {
         settingsVisible = false;
         tab = albumsTab;
+        inMore = false;
         album = null;
         render();
     }
 
     void navigationSurface() {
-        boolean home = album == null && !selection.active;
+        boolean home = !inMore && album == null && !selection.active;
         surfaces(
                 selection.active || (home && !wide()) ? Color.WHITE : 0,
                 home && wide() ? dp(72) : 0);
+    }
+
+    private void scrollCurrentToTop() {
+        if (settingsVisible) {
+            if (settingsPage != null) settingsPage.scrollToTop();
+            return;
+        }
+        if (grid == null) return;
+        grid.stopScroll();
+        if (!grid.canScrollVertically(-1)) return;
+        RecyclerView list = grid;
+        var layout = list.getLayoutManager();
+        if (layout == null) return;
+        View first = layout.findViewByPosition(0);
+        if (first != null) {
+            int distance = list.getPaddingTop() - layout.getDecoratedTop(first);
+            if (distance > 0) animateToTop(list, distance);
+            return;
+        }
+        // 远距离先按首行重新分列，在绘制前预留半屏滚动距离，避免逐屏加载缩略图。
+        if (layout instanceof StaggeredGridLayoutManager flow) flow.scrollToPositionWithOffset(0, 0);
+        else if (layout instanceof GridLayoutManager timeline) timeline.scrollToPositionWithOffset(0, 0);
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        androidx.core.view.OneShotPreDrawListener.add(list, () -> {
+            if (list != grid || list.getLayoutManager() != layout || !list.canScrollVertically(1)) return;
+            int distance = list.getHeight() / 2;
+            list.scrollBy(0, distance);
+            animateToTop(list, distance);
+        });
+    }
+
+    private void animateToTop(RecyclerView list, int distance) {
+        if (android.animation.ValueAnimator.areAnimatorsEnabled())
+            list.smoothScrollBy(0, -distance, new android.view.animation.DecelerateInterpolator(), 300);
+        else list.scrollBy(0, -distance);
+    }
+
+    // 标题占满两侧按钮之间的空间，按钮继续单独处理点击。
+    LinearLayout scrollableHeader(String name, Runnable back, Runnable toTop) {
+        var row = bar(name, back);
+        View title = row.getChildAt(back == null ? 0 : 1);
+        title.setSoundEffectsEnabled(false);
+        title.setOnClickListener(doubleTap(v -> {
+            taps.tap(v);
+            toTop.run();
+        }));
+        return row;
+    }
+
+    // 每个标题和选中的导航项独立计时，切页或交替点击不会触发回顶。
+    private View.OnClickListener doubleTap(View.OnClickListener action) {
+        return new View.OnClickListener() {
+            private long lastTap;
+
+            @Override public void onClick(View view) {
+                long now = SystemClock.uptimeMillis();
+                if (lastTap != 0 && now - lastTap <= ViewConfiguration.getDoubleTapTimeout()) {
+                    lastTap = 0;
+                    action.onClick(view);
+                } else lastTap = now;
+            }
+        };
     }
 
     View nav() {
@@ -558,7 +637,7 @@ public class Gallery extends Screen {
             if (side && selected) cell.setBackground(shape(ACTIVE, 18));
             icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             if (side) {
-                cell.addView(icon, dp(23), dp(23));
+                cell.addView(icon, dp(ACTION_ICON_SIZE), dp(ACTION_ICON_SIZE));
                 TextView text = label(name, 12, selected);
                 text.setMaxLines(1);
                 text.setPadding(0, dp(4), 0, 0);
@@ -569,7 +648,8 @@ public class Gallery extends Screen {
             } else {
                 // 图标保持同一基线，选中标记不参与图标的居中计算。
                 var mark = new FrameLayout(this);
-                mark.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), CENTER));
+                mark.addView(icon, new FrameLayout.LayoutParams(
+                        dp(ACTION_ICON_SIZE), dp(ACTION_ICON_SIZE), CENTER));
                 if (selected) {
                     View indicator = new View(this);
                     indicator.setBackground(shape(BLUE, 2));
@@ -583,15 +663,13 @@ public class Gallery extends Screen {
             selectable(cell);
             cell.setSelected(selected);
             cell.setContentDescription(name);
-            taps.bind(
-                    cell,
-                    v -> {
-                        if (selected) return;
-                        if (n == 2) {
-                            settingsVisible = true;
-                            render();
-                        } else navigate(n == 1);
-                    });
+            taps.bind(cell, selected ? doubleTap(v -> scrollCurrentToTop()) : v -> {
+                if (n == 2) {
+                    settingsVisible = true;
+                    render();
+                } else navigate(n == 1);
+            });
+            if (side && n == 2) flex(rail, new Space(this));
             var slot = new FrameLayout(this);
             slot.addView(
                     cell,
@@ -603,10 +681,11 @@ public class Gallery extends Screen {
             }
         }
         if (!wide()) return rail;
-        // 导航靠上排列，极矮窗口可滚动到最后一项。
+        // 侧栏用剩余空间将设置推到底部，极矮窗口仍能滚动到最后一项。
         rail.setGravity(TOP);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.WHITE);
+        scroll.setFillViewport(true);
         scroll.addView(rail, -1, -2);
         return scroll;
     }
@@ -666,23 +745,6 @@ public class Gallery extends Screen {
         }, null);
     }
 
-    void hiddenAlbums() {
-        var dialog = sheet();
-        LinearLayout body = sheetBody(dialog, "更多");
-        Tiles items = new Tiles(this, dialog);
-        if (items.getItemCount() == 0) {
-            TextView empty = label("暂无隐藏相册", 15, false);
-            empty.setGravity(CENTER);
-            body.addView(empty, -1, dp(96));
-        } else {
-            RecyclerView list = new RecyclerView(this);
-            pad(list, GUTTER - Tiles.TILE_INSET, 0);
-            body.addView(list, -1, -2);
-            items.attach(list);
-        }
-        dialog.present(body, false);
-    }
-
     // 加锁后立即重建收藏索引，列表和封面都不能继续引用私密照片。
     void refreshProtectedAlbums() {
         var favorites = new ArrayList<Media>();
@@ -707,7 +769,8 @@ public class Gallery extends Screen {
 
     void openAlbum(String key) {
         if (key.equals("更多")) {
-            hiddenAlbums();
+            inMore = true;
+            render();
             return;
         }
         generating.stopAll();
@@ -728,19 +791,26 @@ public class Gallery extends Screen {
         String toggle = hidden(key) ? "在首页显示" : "从首页隐藏";
         // 只有相册内的更多菜单提供内容排序，首页长按只管理相册。
         boolean inside = key.equals(album);
-        var labels = new ArrayList<String>();
-        if (inside) labels.add("排序");
-        labels.add(remote ? (inside ? (NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码") : "修改配置") : toggle);
-        labels.add(lock);
-        labels.add("修改名称");
+        record Entry(String name, int icon) {}
+        var entries = new ArrayList<Entry>();
+        if (inside) entries.add(new Entry("排序", R.drawable.ic_drag));
+        if (!remote) entries.add(new Entry(toggle, hidden(key) ? R.drawable.ic_show : R.drawable.ic_hide));
+        else if (inside) entries.add(new Entry(NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码",
+                R.drawable.ic_key));
+        else entries.add(new Entry("修改配置", R.drawable.ic_settings));
+        entries.add(new Entry(lock, security.locked(key) ? R.drawable.ic_unlock : R.drawable.ic_lock));
+        entries.add(new Entry("修改名称", R.drawable.ic_edit));
         boolean stop = generating.active(key);
-        if (remote && !inside) labels.add(stop ? "停止生成缩略图" : "生成缩略图");
-        if (remote) labels.add("移除网络相册");
-        int resetCover = labels.size();
-        if (!inside && AlbumCovers.hasLocalCover(this, key)) labels.add("还原封面");
+        if (remote && !inside) entries.add(stop ? new Entry("停止生成缩略图", R.drawable.ic_stop)
+                : new Entry("生成缩略图", R.drawable.ic_grid));
+        if (remote) entries.add(new Entry("移除网络相册", R.drawable.ic_remove));
+        int resetCover = entries.size();
+        if (!inside && AlbumCovers.hasLocalCover(this, key))
+            entries.add(new Entry("还原封面", R.drawable.ic_restore));
         choose(
                 title(key),
-                labels.toArray(String[]::new),
+                entries.stream().map(Entry::name).toArray(String[]::new),
+                i -> menuDrawable(entries.get(i).icon()),
                 subfolders,
                 index -> {
                     if (index == resetCover) {
@@ -862,10 +932,11 @@ public class Gallery extends Screen {
     }
 
     private void addHeader(LinearLayout body, boolean home) {
-        String heading = album != null ? title(album) : tab ? "相册" : "S Picture";
+        String heading = album != null ? title(album) : inMore ? "更多" : tab ? "相册" : "S Picture";
         if (net.folders.inside()) heading = AlbumFolders.name(net.folders.path());
-        LinearLayout top = bar(heading, home ? null : this::onBackPressed);
+        LinearLayout top = scrollableHeader(heading, home ? null : this::onBackPressed, this::scrollCurrentToTop);
         body.addView(top, -1, dp(home ? PAGE_HEADER : 56));
+        if (inMore && album == null) return;
         if (!tab) {
             if (width() < 360) {
                 ((TextView) top.getChildAt(0))
@@ -888,6 +959,7 @@ public class Gallery extends Screen {
                                         choose(
                                                 "已删除",
                                                 new String[] {deletion.clearLabel()},
+                                                menuIcons(R.drawable.ic_trash),
                                                 i -> deletion.clear())),
                         dp(48),
                         dp(48));
@@ -1013,8 +1085,10 @@ public class Gallery extends Screen {
             }
         }
         renderedAlbum = album;
-        albumAnchor.remember(grid);
-        if (grid != null && grid.getAdapter() instanceof Tiles old && old.albums) coverRatios.flush();
+        if (grid != null && grid.getAdapter() instanceof Tiles old && old.albums) {
+            (old.hiddenOnly ? moreAnchor : albumAnchor).remember(grid);
+            coverRatios.flush();
+        }
         if (currentPhotoLayout >= 0 && grid != null) {
             PhotoAnchor position = PhotoAnchor.capture(grid, photos);
             if (position != null) photoPositions.put(currentPhotoLayout, position);
@@ -1025,7 +1099,7 @@ public class Gallery extends Screen {
         orderIcon = null;
         if (settingsPage != null) settingsPage.detach(!settingsVisible);
         root.removeAllViews();
-        boolean home = album == null;
+        boolean home = !inMore && album == null;
         LinearLayout shell = box(!wide()), body = box(true);
         root.addView(shell);
 
@@ -1061,7 +1135,7 @@ public class Gallery extends Screen {
         if (!changing && !selection.active) reveal(content);
         if (!changing && !tab && !drillDown && photoPositions.containsKey(currentPhotoLayout))
             photoPositions.get(currentPhotoLayout).restore(grid, tiles);
-        if (tiles.albums) albumAnchor.restore(grid, tiles);
+        if (tiles.albums) (tiles.hiddenOnly ? moreAnchor : albumAnchor).restore(grid, tiles);
         if (!changing && album != null && albumPosition != null && !drillDown)
             grid.getLayoutManager().onRestoreInstanceState(albumPosition);
         if (tiles.getItemCount() == 0) {
@@ -1090,7 +1164,7 @@ public class Gallery extends Screen {
                 title.setGravity(CENTER);
                 pad(title, 0, 10);
                 panel.addView(title, -1, -2);
-                var hint = label("打开照片或视频，在“更多”中点“收藏”", 14, false);
+                var hint = label("在照片或视频的“更多”中点“收藏”", 14, false);
                 hint.setGravity(CENTER);
                 hint.setTextColor(0xff526476);
                 panel.addView(hint, -1, -2);
@@ -1114,7 +1188,8 @@ public class Gallery extends Screen {
             }
             TextView empty =
                     label(
-                            allowed() ? ("已删除".equals(album) ? "回收站为空" : "暂无照片和视频") : "允许访问照片和视频",
+                            !allowed() ? "允许访问照片和视频" : tiles.hiddenOnly ? "暂无隐藏相册"
+                                    : "已删除".equals(album) ? "回收站为空" : "暂无照片和视频",
                             16,
                             false);
             empty.setGravity(CENTER);

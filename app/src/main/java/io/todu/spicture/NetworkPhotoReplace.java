@@ -74,7 +74,7 @@ final class NetworkPhotoReplace {
         }
         Media staged = entry(name, size, files.width, files.height, files.outputMime);
         try {
-            files.failure = "服务器原片已变化或不允许改名";
+            files.failure = "服务器原片已更改或无法改名";
             if (stopped.getAsBoolean()) throw new InterruptedIOException();
             backup = id + ".bak";
             uncertain = true;
@@ -120,7 +120,7 @@ final class NetworkPhotoReplace {
     }
 
     String warning() {
-        return uncertain ? "请核对服务器原片及同目录备份 " + backup : null;
+        return uncertain ? "请检查服务器原片和同目录下的备份 " + backup : null;
     }
 
     void publish() {

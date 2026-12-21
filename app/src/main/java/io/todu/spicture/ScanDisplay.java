@@ -110,7 +110,8 @@ final class ScanDisplay {
             var labels = new ArrayList<String>();
             labels.add("重试全部");
             for (String path : scan.failed) labels.add(path.substring(scan.root.length()));
-            g.choose("未能读取的目录", labels.toArray(String[]::new), i -> {
+            g.choose("未能读取的目录", labels.toArray(String[]::new),
+                    index -> g.menuDrawable(index == 0 ? R.drawable.ic_replay : R.drawable.ic_folder), i -> {
                 if (scan != retry) return;
                 scan.retry(i - 1);
                 g.net.retry(scan);

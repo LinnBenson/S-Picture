@@ -21,11 +21,12 @@ final class SettingsOptions {
     void browsing(LinearLayout card) {
         var update = option(card, "自动刷新", LibraryUpdates.LABELS[g.updates.mode()]);
         g.taps.bind((View) update.getParent(), v ->
-                g.sortSheet("自动刷新", LibraryUpdates.LABELS, g.updates.mode(), i -> {
+                g.sortSheet("自动刷新", LibraryUpdates.LABELS, index -> index == 0 ? R.drawable.ic_close
+                        : index == 1 ? R.drawable.ic_replay : R.drawable.ic_clock, g.updates.mode(), i -> {
                     g.updates.setMode(i);
                     update.setText(LibraryUpdates.LABELS[i]);
                 }));
-        toggle(card, "点击振动", TapFeedback.HAPTIC);
+        toggle(card, "点击振动", TapFeedback.HAPTIC, true);
     }
 
     void privacy(LinearLayout card) {
@@ -54,8 +55,9 @@ final class SettingsOptions {
     }
 
     void playback(LinearLayout card) {
-        toggle(card, "自动播放", Playback.AUTO_PLAY);
-        toggle(card, "默认静音", Playback.OPEN_MUTED);
+        toggle(card, "自动播放", Playback.AUTO_PLAY, true);
+        toggle(card, "自动循环", Playback.AUTO_LOOP, false);
+        toggle(card, "默认静音", Playback.OPEN_MUTED, true);
         swipeOption(card);
         timeOption(card, "双击跳转", Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
                 "关闭", new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
@@ -79,7 +81,7 @@ final class SettingsOptions {
         var limit = option(card, title, labels[g.thumbnails.limitIndex()]);
         var cache = option(card(block), "清除缓存", lastBytes < 0 ? "…" : cacheLabel());
         g.taps.bind((View) limit.getParent(), v ->
-                g.sortSheet(title, labels, g.thumbnails.limitIndex(), index -> {
+                g.sortSheet(title, labels, i -> R.drawable.ic_photos, g.thumbnails.limitIndex(), index -> {
                     int previous = g.thumbnails.limitIndex();
                     if (previous == index) return;
                     g.thumbnails.setLimit(g.prefs, index);
@@ -95,7 +97,7 @@ final class SettingsOptions {
         var value = option(video, "左右滑动",
                 choices[g.prefs.getBoolean(Playback.SWIPE_SEEK, false) ? 1 : 0]);
         g.taps.bind((View) value.getParent(), v ->
-                g.sortSheet("左右滑动", choices,
+                g.sortSheet("左右滑动", choices, index -> index == 0 ? R.drawable.ic_albums : R.drawable.ic_seek,
                         g.prefs.getBoolean(Playback.SWIPE_SEEK, false) ? 1 : 0, i -> {
                             g.prefs.edit().putBoolean(Playback.SWIPE_SEEK, i == 1).apply();
                             value.setText(choices[i]);
@@ -110,7 +112,7 @@ final class SettingsOptions {
         String title = "缩略图并发数";
         var value = option(storage, title, labels[queue.threadSetting()]);
         g.taps.bind((View) value.getParent(), v ->
-                g.sortSheet(title, labels, queue.threadSetting(), index -> {
+                g.sortSheet(title, labels, i -> R.drawable.ic_grid, queue.threadSetting(), index -> {
                     queue.setThreads(index);
                     value.setText(labels[index]);
                 }));
@@ -178,7 +180,8 @@ final class SettingsOptions {
                 if (values[i] == seconds) selected = i;
             }
             labels[values.length] = selected == values.length ? "自定义 · " + seconds + " 秒" : "自定义";
-            g.sortSheet(title, labels, selected, index -> {
+            g.sortSheet(title, labels, i -> i == values.length ? R.drawable.ic_edit : R.drawable.ic_clock,
+                    selected, index -> {
                 if (index < values.length) save.accept(values[index]);
                 else customSeconds(title, seconds == 0 ? (fallback == 0 ? 30 : fallback) : seconds,
                         min, max, save);
@@ -226,10 +229,10 @@ final class SettingsOptions {
         return row;
     }
 
-    private void toggle(LinearLayout card, String title, String key) {
+    private void toggle(LinearLayout card, String title, String key, boolean defaultValue) {
         var row = line(card);
         SwitchCompat control = g.toggleControl(title);
-        control.setChecked(g.taps.enabled(key));
+        control.setChecked(g.prefs.getBoolean(key, defaultValue));
         control.setSoundEffectsEnabled(false);
         control.setHapticFeedbackEnabled(false);
         control.setOnCheckedChangeListener((v, enabled) -> g.taps.change(key, enabled, v));

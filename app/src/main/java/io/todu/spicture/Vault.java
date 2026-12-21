@@ -52,10 +52,10 @@ final class Vault {
         boolean restore = open();
         boolean remote = items.get(0).remote != null;
         String detail = restore
-                ? "优先还原到原目录。原目录不可用时，将保存到本机 " + VaultStore.FALLBACK
-                : remote ? "全部加密并校验成功后，将自动永久删除服务器上的 " + items.size()
-                        + " 个原件。卸载应用或清除应用数据会丢失加密相册。"
-                : "加密后会请求删除原件。若保留原件，其他应用仍能访问它。卸载应用或清除应用数据会丢失加密相册。";
+                ? "若无法还原到原目录，将保存到本机 " + VaultStore.FALLBACK
+                : remote ? "全部加密并通过校验后，将自动永久删除服务器上的 " + items.size()
+                        + " 个原件。\n卸载应用或清除数据会丢失加密相册。"
+                : "加密后会询问是否删除原件。保留的原件仍可被其他应用访问。\n卸载应用或清除数据会丢失加密相册。";
         g.prompt(restore ? "解除加密并还原" : "添加到加密相册",
                 g.label(detail, 16, false), restore ? "还原" : remote ? "加密并删除原件" : "加密", () -> {
                     if (!busy && open() == restore && g.security.enabled())

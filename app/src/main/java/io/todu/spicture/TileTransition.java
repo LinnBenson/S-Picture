@@ -48,6 +48,7 @@ final class TileTransition {
                 || !(grid.getAdapter() instanceof Tiles old) || g.anchor >= 0
                 || old.windowWidth != g.width()
                 || old.windowHeight != g.getResources().getConfiguration().screenHeightDp
+                || old.hiddenOnly != (g.inMore && g.album == null)
                 || old.albums != (g.tab && g.album == null)
                 || old.water != (g.tab ? g.album != null : g.flow)
                 || old.timeline && old.level != (g.selection.active ? 2 : g.level)) return null;

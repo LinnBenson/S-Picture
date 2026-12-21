@@ -31,7 +31,9 @@ final class ScanRange {
         depth = initial;
         row = g.box(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        g.flex(row, g.label("扫描范围", 16, false));
+        var label = g.label("扫描范围", 16, false);
+        if (key != null) g.menuIcon(label, g.menuDrawable(R.drawable.ic_folder), false);
+        g.flex(row, label);
         var value = g.label(LABELS[depth], 15, true);
         value.setTextColor(Screen.BLUE);
         if (key == null) {
@@ -42,7 +44,7 @@ final class ScanRange {
             value.setPaddingRelative(g.dp(12), 0, 0, 0);
         }
         row.addView(value);
-        g.taps.bind(row, v -> g.sortSheet("扫描范围", LABELS, depth, next -> {
+        g.taps.bind(row, v -> g.sortSheet("扫描范围", LABELS, i -> R.drawable.ic_folder, depth, next -> {
             depth = next;
             value.setText(LABELS[next]);
             if (key == null) return;

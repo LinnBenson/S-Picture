@@ -33,18 +33,26 @@ final class RemoteDownloads {
         worker.execute(task);
     }
 
-    private record Listener(Runnable done, Runnable failed) {}
+    private record Listener(Runnable done, Runnable failed, java.util.function.IntConsumer progress) {}
 
     // 当前页和邻图可能同时需要同一个文件，最后一个订阅者离开时才停止传输。
-    Runnable fetch(Server server, Media media, Runnable done, Runnable failed, boolean ahead) {
+    Runnable fetch(Server server, Media media, Runnable done, Runnable failed, boolean ahead,
+            java.util.function.IntConsumer progress) {
         var transfer = pending.computeIfAbsent(media, item -> new Transfer(server, item));
-        var listener = new Listener(done, failed);
+        var listener = new Listener(done, failed, progress);
         transfer.listeners.add(listener);
+        if (progress != null) {
+            transfer.reporting = true;
+            progress.accept(transfer.percent);
+        }
         if (transfer.listeners.size() == 1) (ahead ? prefetch : foreground).execute(transfer);
         // 已开始的预取沿用原传输，尚未开始的直接提升至前台队列。
         else if (!ahead && prefetch.remove(transfer)) foreground.execute(transfer);
         return () -> {
-            if (!transfer.listeners.remove(listener) || !transfer.listeners.isEmpty()) return;
+            if (!transfer.listeners.remove(listener)) return;
+            if (progress != null)
+                transfer.reporting = transfer.listeners.stream().anyMatch(l -> l.progress() != null);
+            if (!transfer.listeners.isEmpty()) return;
             pending.remove(media, transfer);
             transfer.cancelled = true;
             transfer.read.abort();
@@ -81,7 +89,19 @@ final class RemoteDownloads {
         final Server server;
         final Media media;
         final List<Listener> listeners = new ArrayList<>();
-        volatile boolean cancelled;
+        volatile boolean cancelled, reporting;
+        volatile int percent;
+
+        // 下载和预取共用传输，只有分享面板订阅时才向主线程发送进度。
+        private void report(int value, boolean checking) {
+            percent = value;
+            if (!reporting) return;
+            gallery.runOnUiThread(() -> {
+                if (cancelled || gallery.isDestroyed() || pending.get(media) != this) return;
+                for (var listener : listeners)
+                    if (listener.progress() != null) listener.progress().accept(percent);
+            });
+        }
         final long ticket = CacheCleanup.revision();
         final ReadCancellation read = new ReadCancellation(this::stopped);
 
@@ -115,7 +135,7 @@ final class RemoteDownloads {
                         in = preview(in);
                     var bytes = new TransferBytes(media.size, server.sftp()
                             || (server.dav != null && !WebDav.strong(media.remoteTag)), this::stopped);
-                    bytes.copy(in, output);
+                    bytes.report(this::report).copy(in, output);
                     if (media.transferredDigest == null) bytes.remember(media);
                 }
                 if (media.video() && !cancelled) {

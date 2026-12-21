@@ -169,7 +169,7 @@ final class Network {
 
     private void chooseConnection(List<SavedConnection> saved) {
         String[] labels = saved.stream().map(item -> item.label(g)).toArray(String[]::new);
-        g.choose("已有连接", labels, i -> {
+        g.choose("已有连接", labels, index -> g.menuDrawable(R.drawable.ic_cloud), i -> {
             var item = saved.get(i);
             g.security.access(item.key(), () -> loadConnection(item, false));
         });
@@ -410,7 +410,7 @@ final class Network {
                     if (label.isEmpty()
                             || g.networkNameTaken(label, editing)
                             || (!dav && !ssh && path.equals("/"))) {
-                        g.toast("请选择目录并填写唯一的相册名称");
+                        g.toast("请选择目录并填写不重复的相册名");
                         return;
                     }
                     String data =
@@ -516,7 +516,7 @@ final class Network {
                         // 新建密码相册时仍允许仅保存地址，编辑已有配置或导入私钥则保留原值。
                         if (original != null || secret.identity != null) {
                             String message = failure instanceof SftpIdentity.Invalid
-                                    ? failure.getMessage() : "无法安全保存登录凭据";
+                                    ? failure.getMessage() : "无法安全保存登录信息";
                             g.runOnUiThread(() -> {
                                 if (token != generation || g.isDestroyed()) return;
                                 hideProgress();
@@ -548,7 +548,7 @@ final class Network {
                                     edit.putBoolean(SavedConnection.PREFIX + key, true);
                                     if (changed) edit.remove(AlbumCovers.slot(key));
                                 } else if (!key.equals("net:" + label)) edit.putString("albumDefault:" + key, label);
-                                if (value == null && secret.remember) g.toast("密码未能安全保存，下次打开需重新输入");
+                                if (value == null && secret.remember) g.toast("密码未保存，下次需重新输入");
                                 secret.store(edit, key, value);
                                 edit.apply();
                                 if (changed) {
@@ -670,7 +670,7 @@ final class Network {
                                 if (secret == null) {
                                     g.runOnUiThread(() -> {
                                         if (token != generation || g.isDestroyed()) return;
-                                        failAlbum("已保存的登录凭据不可用");
+                                        failAlbum("登录信息已失效，请重新登录");
                                         editLogin(key);
                                     });
                                     return;
@@ -732,17 +732,17 @@ final class Network {
         for (Throwable e = error; e != null; e = e.getCause()) {
             if (e instanceof SftpIdentity.Invalid) return e.getMessage();
             if (e instanceof WebDav.Failure) return e.getMessage();
-            if (e instanceof javax.net.ssl.SSLException) return "无法验证 HTTPS 连接，请检查证书";
+            if (e instanceof javax.net.ssl.SSLException) return "HTTPS 验证失败，请检查证书";
             if (e instanceof jcifs.smb.SmbAuthException
                     || (e instanceof com.jcraft.jsch.JSchException
                             && String.valueOf(e.getMessage()).startsWith("Auth ")))
-                return "身份验证失败，请检查用户名和登录凭据";
+                return "登录失败，请检查账号和认证方式";
             if (e instanceof java.net.UnknownHostException) return "找不到服务器，请检查地址";
             if (e instanceof java.net.ConnectException
                     || e instanceof java.net.SocketTimeoutException
                     || e instanceof java.net.NoRouteToHostException) return "无法连接，请检查地址和端口";
         }
-        return listing ? "无法读取目录，请检查连接和访问权限" : "连接失败，请检查协议、地址和端口";
+        return listing ? "无法读取目录，请检查连接和权限" : "连接失败，请检查协议、地址和端口";
     }
 
     private void report(int token, Exception error, String directory) {
@@ -767,7 +767,7 @@ final class Network {
                     String chain = SmbFailure.chain(error);
                     android.util.Log.w("SPicture.SMB", summary + " · " + chain);
                     var dialog = g.sheet();
-                    var body = g.sheetBody(dialog, "SMB 连接未完成");
+                    var body = g.sheetBody(dialog, "SMB 连接失败");
                     var hint = g.label(reason.hint(), 16, false);
                     g.pad(hint, 20, 8);
                     body.addView(hint, -1, -2);
@@ -824,7 +824,7 @@ final class Network {
                                             return;
                                         }
                                         if (key != null && entered != null && entered.remember) {
-                                            if (updated == null) g.toast("登录凭据未能安全保存");
+                                            if (updated == null) g.toast("登录信息未保存");
                                             else {
                                                 var edit = g.prefs.edit();
                                                 entered.store(edit, key, updated);
@@ -1170,11 +1170,16 @@ final class Network {
     }
 
     Runnable fetch(Media m, Runnable done, Runnable failed, boolean ahead) {
+        return fetch(m, done, failed, ahead, null);
+    }
+
+    Runnable fetch(Media m, Runnable done, Runnable failed, boolean ahead,
+            java.util.function.IntConsumer progress) {
         if (server == null) {
             failed.run();
             return () -> {};
         }
-        return transfers().fetch(server, m, done, failed, ahead);
+        return transfers().fetch(server, m, done, failed, ahead, progress);
     }
 
     private AppSheet fileOperation;
@@ -1234,8 +1239,8 @@ final class Network {
                 target = current.renameFolder(root, directory, name);
             } catch (Exception failure) {
                 String error = failure instanceof java.nio.file.FileAlreadyExistsException
-                        ? "同名目录或文件已存在" : failure instanceof IllegalArgumentException
-                        ? "服务器不支持此名称" : "无法确认改名结果，请检查权限并刷新目录";
+                        ? "已有同名文件或目录" : failure instanceof IllegalArgumentException
+                        ? "服务器不支持此名称" : "改名结果未知，请刷新目录";
                 g.runOnUiThread(() -> finishFolder(token, old, null, error));
                 return;
             }
@@ -1313,10 +1318,10 @@ final class Network {
         fileOperation = null;
         if (error != null) {
             if (key.equals(g.album)) g.render();
-            if (error instanceof java.nio.file.FileAlreadyExistsException) g.toast("同名文件已存在或原件已变化");
-            else if (error instanceof RemoteActions.Changed) g.toast("无法核实原件，请刷新相册");
+            if (error instanceof java.nio.file.FileAlreadyExistsException) g.toast("文件重名或原件已更改");
+            else if (error instanceof RemoteActions.Changed) g.toast("无法确认原件，请刷新相册");
             else if (error instanceof IllegalArgumentException) g.toast("服务器不支持此名称");
-            else g.toast("无法确认改名结果，请检查写入权限并刷新相册");
+            else g.toast("改名结果未知，请刷新相册");
             return;
         }
         var files = new ArrayList<>(g.albums.getOrDefault(key, List.of()));
@@ -1366,7 +1371,7 @@ final class Network {
             if (fileOperation != null || token != generation || !key.equals(g.album)) return;
             if (batch ? !items.equals(g.selection.snapshot())
                     : g.viewer == null || g.viewer.m != items.get(0)) {
-                if (encrypted) g.toast("已加密，选择已变化，服务器原件已保留");
+                if (encrypted) g.toast("已加密，所选内容有变，已保留服务器原件");
                 return;
             }
             scan = null;
@@ -1381,9 +1386,9 @@ final class Network {
         }
         String target = items.size() == 1 ? "「" + items.get(0).remote.substring(dir.length()) + "」" : "选中的 " + items.size() + " 项";
         String messageText = copied
-                ? target + "已复制到" + destination + "。继续将永久删除服务器原件，取消则保留两份。"
-                : "将从服务器删除" + target + "。不会进入本机回收站，无法在应用内恢复。";
-        g.prompt(copied ? "完成移动" : "删除服务器原文件",
+                ? target + "已复制到" + destination + "。\n确认后将永久删除服务器原件，取消则保留两份。"
+                : "将从服务器删除" + target + "，不会移入本机回收站，无法在应用内恢复。";
+        g.prompt(copied ? "完成移动" : "删除服务器原件？",
                 g.label(messageText, 16, false),
                 "彻底删除", () -> {
                     remove.run();

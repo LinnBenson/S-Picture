@@ -7,17 +7,15 @@ import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 
 /** 顶部重排以列表起点为准，中途浏览则由布局管理器维持可见内容的位置。 */
 final class WaterfallLayout extends StaggeredGridLayoutManager {
-    private final boolean sheet;
     private boolean fromStart;
 
-    WaterfallLayout(int columns, boolean sheet) {
+    WaterfallLayout(int columns) {
         super(columns, RecyclerView.VERTICAL);
-        this.sheet = sheet;
         setGapStrategy(GAP_HANDLING_NONE);
     }
 
     @Override public boolean isAutoMeasureEnabled() {
-        return sheet;
+        return false;
     }
 
     // 必须在旧位置仍有效时判断。插入首项后，原来的第一张照片已经不在第零行。

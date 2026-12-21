@@ -22,7 +22,7 @@ final class MotionExtract {
                 save(g, item, server, root);
                 notice = "视频已保存到原目录";
             } catch (Exception failure) {
-                notice = "提取失败，请检查原片和目录写入权限";
+                notice = "提取失败，请检查原片和写入权限";
             } finally {
                 busy.set(false);
             }

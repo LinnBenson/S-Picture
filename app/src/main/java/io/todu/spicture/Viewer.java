@@ -657,7 +657,7 @@ final class Viewer {
     private void editPhoto() {
         if (editor != null || transition.busy() || g.viewer != this) return;
         if (m.uri == null) {
-            g.toast("请等待原图加载完成");
+            g.toast("原图加载中，请稍后再试");
             return;
         }
         gestures.cancel();

@@ -60,7 +60,7 @@ final class TrashDeletion {
 
     private void confirm(List<Media> items, boolean all) {
         if (items.isEmpty()) {
-            finish("没有可删除的项目");
+            finish("没有可删除的内容");
             return;
         }
         Set<Uri> unique = new HashSet<>();
@@ -70,18 +70,18 @@ final class TrashDeletion {
                     || m.uri == null
                     || !"media".equals(m.uri.getAuthority())
                     || !unique.add(m.uri)) {
-                finish("项目已变化，请刷新后重试");
+                finish("内容已更改，请刷新后重试");
                 return;
             }
         }
         targets = List.copyOf(items);
         int total = targets.size();
-        String scope = all ? "回收站中本应用可访问的全部" : viewer == null ? "已选的" : "当前的";
-        String text = "将彻底删除" + scope + " " + total + " 项照片和视频，删除后无法恢复。";
-        if (all && access != MediaAccess.FULL) text += "\n当前权限受限，其他项目不会删除。";
-        if (total > LIMIT) text += "\n分 " + ((total - 1) / LIMIT + 1) + " 批确认，取消不影响已完成的批次。";
+        String scope = all ? "回收站中所有可访问的" : viewer == null ? "已选的" : "当前的";
+        String text = "将彻底删除" + scope + " " + total + " 项，无法恢复。";
+        if (all && access != MediaAccess.FULL) text += "\n未授权的内容会保留。";
+        if (total > LIMIT) text += "\n分 " + ((total - 1) / LIMIT + 1) + " 批确认，已删除的内容无法撤销。";
         g.prompt(
-                all ? clearLabel() : "删除确认",
+                all ? clearLabel() : "彻底删除？",
                 g.label(text, 16, false),
                 "彻底删除",
                 () -> {
@@ -103,7 +103,7 @@ final class TrashDeletion {
                                 || original.size != now.size
                                 || original.time != now.time
                                 || !original.name.equals(now.name)) {
-                            finish("项目已变化，已停止删除");
+                            finish("内容已更改，已停止删除");
                             return;
                         }
                         files.add(original.uri);
@@ -137,7 +137,7 @@ final class TrashDeletion {
                                 if (result == null
                                         || g.access() != access
                                         || viewer != g.viewer
-                                        || !"已删除".equals(g.album)) finish("无法核实删除范围，已停止");
+                                        || !"已删除".equals(g.album)) finish("无法确认删除范围，已停止删除");
                                 else next.accept(result);
                             });
                 });
@@ -177,7 +177,7 @@ final class TrashDeletion {
     void failedRead() {
         if (!checking()) return;
         reset();
-        g.toast("无法核实删除结果，请刷新回收站");
+        g.toast("删除结果未知，请刷新回收站");
     }
 
     void reconcile(List<Media> library) {

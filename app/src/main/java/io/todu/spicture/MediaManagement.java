@@ -58,6 +58,7 @@ final class MediaManagement {
         }
         if (enabled(g) && !originalAllowed(g)) {
             g.choose("媒体管理权限", new String[]{"允许读取照片位置信息", "管理系统授权"},
+                    g.menuIcons(R.drawable.ic_location, R.drawable.ic_settings),
                     index -> {
                         if (index == 0) {
                             if (!g.prefs.getBoolean("askedMediaLocation", false)
@@ -78,7 +79,7 @@ final class MediaManagement {
         try {
             g.startActivityForResult(intent, enabled(g) ? REVIEW : SETTINGS);
         } catch (ActivityNotFoundException | SecurityException unavailable) {
-            g.toast("请在系统的特殊应用权限中开启媒体管理");
+            g.toast("请在“特殊应用权限”中开启媒体管理");
         }
     }
 

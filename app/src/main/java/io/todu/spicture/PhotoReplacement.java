@@ -81,7 +81,7 @@ final class PhotoReplacement implements Transformer.Listener {
             });
             return;
         }
-        stage = "无法请求系统修改权限";
+        stage = "无法请求修改权限";
         try {
             var write = MediaStore.createWriteRequest(g.getContentResolver(), List.of(item.uri));
             waiting = true;
@@ -118,9 +118,9 @@ final class PhotoReplacement implements Transformer.Listener {
             } catch (PhotoMetadata.Mismatch mismatch) {
                 reason = "拍摄信息不一致（" + mismatch.tag + "）";
             } catch (EditedPhoto.ImageTooLarge e) {
-                reason = "原图尺寸超出单张位图限制";
+                reason = "原图尺寸过大";
             } catch (OutOfMemoryError e) {
-                reason = "保存时内存不足";
+                reason = "内存不足，无法保存";
             } catch (Exception e) {
                 reason = files == null ? stage : files.failure;
                 if (e instanceof SecurityException) reason = "没有原片读写权限";
@@ -150,8 +150,8 @@ final class PhotoReplacement implements Transformer.Listener {
         boolean unverified = files != null && files.originalUnverified;
         cancel();
         if (network != null && network.warning() != null) editor.failed(network.warning());
-        else if (recovery) editor.failed("未能恢复原片，已保留应用内备份");
-        else if (unverified) editor.failed("原片已变化或无法读取，请重新打开照片");
+        else if (recovery) editor.failed("原片恢复失败，备份已保留在应用内");
+        else if (unverified) editor.failed("原片已更改或无法读取，请重新打开");
         else editor.replacementFailed(reason + "，原片已保留");
     }
 

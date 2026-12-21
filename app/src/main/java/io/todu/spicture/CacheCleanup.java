@@ -131,7 +131,7 @@ final class CacheCleanup {
     }
 
     static void confirm(Gallery g, Runnable refresh) {
-        g.prompt("清除缓存", g.label("清除目录索引、缩略图、预览图、封面缓存和临时下载。正在播放或分享的文件暂时保留。原文件及封面选择会保留。", 16, false),
+        g.prompt("清除缓存？", g.label("将清除目录索引、缩略图、预览图、封面缓存和临时下载。\n原文件和封面设置不变。正在播放或分享的文件暂不清除。", 16, false),
                 "清除", () -> {
                     if (!begin()) return true;
                     g.generating.stopAll();
@@ -153,7 +153,7 @@ final class CacheCleanup {
                         } finally {
                             finish();
                         }
-                        String result = ok ? "缓存已清除" : "部分缓存未能清除";
+                        String result = ok ? "缓存已清除" : "部分缓存未清除";
                         g.runOnUiThread(() -> {
                             if (g.isDestroyed()) return;
                             refresh.run();

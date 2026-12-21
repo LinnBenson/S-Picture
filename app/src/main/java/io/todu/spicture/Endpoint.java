@@ -12,7 +12,7 @@ record Endpoint(String host, int port, okhttp3.HttpUrl base) {
         var base = okhttp3.HttpUrl.parse(url);
         if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                 || base.query() != null || base.fragment() != null)
-            throw new IllegalArgumentException("请填写 WebDAV 地址，账号和密码单独填写");
+            throw new IllegalArgumentException("WebDAV 地址中请勿包含账号或密码");
         var builder = base.newBuilder();
         if (!input.isEmpty()) builder.port(number(input));
         if (!base.encodedPath().endsWith("/")) builder.addPathSegment("");
@@ -31,7 +31,7 @@ record Endpoint(String host, int port, okhttp3.HttpUrl base) {
         int port = parts.length == 2 ? number(parts[1]) : defaultPort(ssh);
         if (!input.trim().isEmpty()) {
             int entered = number(input.trim());
-            if (parts.length == 2 && entered != port) throw new IllegalArgumentException("两个端口不一致");
+            if (parts.length == 2 && entered != port) throw new IllegalArgumentException("两处填写的端口不一致");
             port = entered;
         }
         return new Endpoint(parts[0], port, null);

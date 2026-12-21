@@ -128,7 +128,7 @@ final class VaultTransfer {
         }
         if (!success || !visible || cancelled || (album.isEmpty() && !g.foreground())) {
             String reason = cancelled ? "已取消" : "加密或校验未完成";
-            g.toast(reason + "，已加密 " + completed + " 项，原件已保留");
+            g.toast(reason + (completed > 0 ? "，已加密 " + completed + " 项" : "") + "，原件已保留");
             return;
         }
         if (!album.isEmpty()) {
@@ -141,7 +141,7 @@ final class VaultTransfer {
             var uris = new ArrayList<Uri>();
             for (var item : items) uris.add(item.uri);
             var request = MediaStore.createDeleteRequest(g.getContentResolver(), uris);
-            g.toast("已加密，取消删除将保留本机原件");
+            g.toast("已加密，取消删除可保留本机原件");
             new Actions(g, items.get(0)).confirm(request, () -> {
                 g.discardLocal(items);
                 g.selection.clear();

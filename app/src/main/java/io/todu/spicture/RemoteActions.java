@@ -23,7 +23,7 @@ final class RemoteActions {
     static void share(Gallery g, Media item) {
         File file = localFile(g, item);
         if (file == null || !file.isFile()) {
-            g.toast("请等待文件加载完成后重试");
+            g.toast("文件加载中，请稍后再试");
             return;
         }
         try {
@@ -43,14 +43,14 @@ final class RemoteActions {
     }
 
     static String failure(Exception error) {
-        if (error instanceof WebDav.MissingVersion) return "无法核实 WebDAV 文件版本，已保留原件";
+        if (error instanceof WebDav.MissingVersion) return "无法确认 WebDAV 文件版本，已保留原件";
         if (error instanceof WebDav.Failure) return error.getMessage();
-        if (error instanceof Changed) return "文件已变化或无法安全删除，请重新打开相册";
+        if (error instanceof Changed) return "文件已更改或无法安全删除，请重开相册";
         if (error instanceof SftpException e && e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED
                 || error instanceof jcifs.smb.SmbException smb
                         && smb.getNtStatus() == jcifs.smb.NtStatus.NT_STATUS_ACCESS_DENIED)
-            return "没有删除此服务器文件的权限";
-        return "无法确认删除结果，请重新打开相册核实";
+            return "无权删除此服务器文件";
+        return "删除结果未知，请重新打开相册";
     }
 
     static final class Changed extends IOException {}

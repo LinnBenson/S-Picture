@@ -15,7 +15,7 @@ record SavedConnection(String key, String data, boolean ssh, Endpoint endpoint,
     static void clear(Gallery g, Runnable refresh) {
         var entries = list(g, true, false);
         if (entries.isEmpty()) {
-            g.toast("没有已保存的连接");
+            g.toast("暂无已保存的连接");
             return;
         }
         String protectedKey = entries.stream().map(SavedConnection::key)
@@ -28,16 +28,17 @@ record SavedConnection(String key, String data, boolean ssh, Endpoint endpoint,
         var names = new ArrayList<String>();
         names.add("全部连接");
         for (var item : entries) names.add(item.label(g));
-        g.choose("清除网络连接配置", names.toArray(String[]::new), index -> {
+        g.choose("清除连接配置", names.toArray(String[]::new),
+                i -> g.menuDrawable(i == 0 ? R.drawable.ic_albums : R.drawable.ic_cloud), index -> {
             var selected = index == 0 ? entries : List.of(entries.get(index - 1));
             var passwords = new android.widget.CheckBox(g);
-            passwords.setText("同时清除登录凭据（含私钥）");
+            passwords.setText("同时清除登录信息（含私钥）");
             if (selected.stream().noneMatch(item -> g.prefs.getBoolean(PREFIX + item.key, true))) {
                 passwords.setChecked(true);
                 passwords.setEnabled(false);
-                passwords.setText("清除登录凭据（含私钥）");
+                passwords.setText("清除登录信息（含私钥）");
             }
-            g.security.prompt(protectedKey, () -> g.prompt(index == 0 ? "清除全部配置，保留相册" : "清除此配置，保留相册", passwords,
+            g.security.prompt(protectedKey, () -> g.prompt(index == 0 ? "清除全部配置并保留相册？" : "清除此配置并保留相册？", passwords,
                     "清除", () -> {
                         var edit = g.prefs.edit();
                         for (var entry : selected) {

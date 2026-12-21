@@ -10,7 +10,6 @@ final class SelectionBar {
     private final Gallery g;
     private final TextView count, all;
     private final LinearLayout actions;
-    private final ImageView favorite;
 
     private final LinearLayout body, header;
     private final View navigation;
@@ -57,19 +56,14 @@ final class SelectionBar {
         actions.setBackgroundColor(android.graphics.Color.WHITE);
         g.pad(actions, Screen.GUTTER - 8, 0);
         if (g.vault.open()) {
-            favorite = null;
             g.iconAction(actions, R.drawable.ic_restore, "解除加密并还原",
                     () -> g.vault.transfer(g.selection.snapshot()));
         } else if (g.album != null && g.album.startsWith("net:")) {
-            favorite = null;
-            shareOrEncrypt(() -> new RemoteBatch(g).start());
-            g.iconAction(actions, R.drawable.ic_copy, "复制到相册", () -> transfer(false));
-            g.iconAction(actions, R.drawable.ic_move, "移动到相册", () -> transfer(true));
+            addTransferActions(() -> new RemoteBatch(g).start());
             var erase = g.iconAction(actions, R.drawable.ic_trash, "删除服务器文件",
                     () -> g.net.confirmDelete(g.selection.snapshot()));
             g.tint(erase, Screen.DANGER);
         } else if ("已删除".equals(g.album)) {
-            favorite = null;
             g.iconAction(actions, R.drawable.ic_restore, "恢复", g.batch::restore);
             var erase =
                     g.iconAction(
@@ -79,14 +73,14 @@ final class SelectionBar {
                             () -> g.deletion.selected(g.selection.snapshot()));
             g.tint(erase, Screen.DANGER);
         } else {
-            shareOrEncrypt(g.batch::share);
-            g.iconAction(actions, R.drawable.ic_copy, "复制到相册", () -> transfer(false));
-            g.iconAction(actions, R.drawable.ic_move, "移动到相册", () -> transfer(true));
-            favorite =
-                    g.iconAction(actions, R.drawable.ic_heart, "收藏", () -> g.batch.request(false));
-            g.iconAction(actions, R.drawable.ic_trash, "删除", () -> g.batch.request(true));
+            addTransferActions(g.batch::share);
+            g.iconAction(actions, R.drawable.ic_trash, "删除", g.batch::trash);
         }
         int actionHeight = navigation != null && !g.wide() ? navigation.getHeight() : g.dp(60);
+        if (actionHeight != g.dp(60)) {
+            for (int i = 0; i < actions.getChildCount(); i++)
+                g.sizeActionIcon(actions.getChildAt(i), actionHeight);
+        }
         body.addView(actions, -1, actionHeight);
         update();
     }
@@ -101,11 +95,13 @@ final class SelectionBar {
         return true;
     }
 
-    private void shareOrEncrypt(Runnable share) {
+    private void addTransferActions(Runnable share) {
         if (g.security.enabled())
             g.iconAction(actions, R.drawable.ic_lock, "添加到加密相册",
                     () -> g.vault.transfer(g.selection.snapshot()));
-        else g.iconAction(actions, R.drawable.ic_share, "分享", share);
+        g.iconAction(actions, R.drawable.ic_copy, "复制到", () -> transfer(false));
+        g.iconAction(actions, R.drawable.ic_share, "分享", share);
+        g.iconAction(actions, R.drawable.ic_move, "移动到", () -> transfer(true));
     }
 
     private void transfer(boolean move) {
@@ -126,7 +122,6 @@ final class SelectionBar {
         int n = g.selection.size();
         count.setText(n == 1 ? g.selection.snapshot().get(0).name : g.getString(R.string.selected_count, n));
         all.setText(n == g.photos.size() ? "取消全选" : "全选");
-        if (favorite != null) g.bindFavorite(favorite, g.selection.allFavorite());
         actions.setAlpha(n == 0 ? .4f : 1f);
         for (int i = 0; i < actions.getChildCount(); i++) actions.getChildAt(i).setEnabled(n > 0);
     }

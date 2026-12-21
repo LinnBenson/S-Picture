@@ -1,7 +1,6 @@
 package io.todu.spicture;
 
 import android.app.Activity;
-import android.app.PendingIntent;
 import android.content.*;
 import android.net.Uri;
 import android.provider.MediaStore;
@@ -51,56 +50,50 @@ final class BatchActions {
             g.startActivity(Intent.createChooser(intent, "分享"));
             if (items.get(0).remote != null) DownloadCache.shared(g, items);
         } catch (ActivityNotFoundException e) {
-            g.toast("没有可用的分享应用");
+            g.toast("未找到可分享的应用");
         } catch (RuntimeException e) {
-            g.toast("无法分享，请检查权限或减少选择数量");
+            g.toast("无法分享，请检查权限或分批分享");
         }
     }
 
     void restore() {
         if (!"已删除".equals(g.album)) return;
-        submit(true, true);
+        submit(true);
     }
 
-    void request(boolean trash) {
+    void trash() {
         if ("已删除".equals(g.album)) return;
-        submit(trash, false);
+        submit(false);
     }
 
-    private void submit(boolean trash, boolean restore) {
+    private void submit(boolean restore) {
         if (success != null || restoring != null || g.selection.size() == 0) return;
-        boolean favorite = !g.selection.allFavorite();
         var selected = g.selection.snapshot();
         if (selected.size() > 2000) {
-            g.toast("每次最多处理 2000 项，请分批选择");
+            g.toast("每次最多选 2000 项");
             return;
         }
-        if (trash && !restore) {
-            MediaManagement.confirmTrash(g, selected, () -> send(selected, true, false, false));
-        } else send(selected, trash, restore, favorite);
+        if (restore) send(selected, true);
+        else MediaManagement.confirmTrash(g, selected, () -> send(selected, false));
     }
 
-    private void send(List<Media> selected, boolean trash, boolean restore, boolean favorite) {
+    private void send(List<Media> selected, boolean restore) {
         if (success != null || restoring != null) return;
         var files = uris(selected);
         try {
-            var resolver = g.getContentResolver();
-            PendingIntent request =
-                    trash
-                            ? MediaStore.createTrashRequest(resolver, files, !restore)
-                            : MediaStore.createFavoriteRequest(resolver, files, favorite);
+            var request = MediaStore.createTrashRequest(g.getContentResolver(), files, !restore);
             if (restore) restoring = files;
-            else success = trash ? "已移入回收站" : favorite ? "已收藏" : "已取消收藏";
+            else success = "已移入回收站";
             g.startIntentSenderForResult(request.getIntentSender(), REQUEST, null, 0, 0, 0);
-            if (trash && !restore) trashing = selected;
+            if (!restore) trashing = selected;
         } catch (SecurityException e) {
             restoring = null;
             success = null;
-            g.toast("无法访问所选项目，请检查照片和视频权限");
+            g.toast("无法访问所选内容，请检查相册权限");
         } catch (IntentSender.SendIntentException | RuntimeException e) {
             restoring = null;
             success = null;
-            g.toast("无法提交操作，请检查所选项目或分批重试");
+            g.toast("提交失败，请分批重试");
         }
     }
 
@@ -112,7 +105,7 @@ final class BatchActions {
         if (message == null && restoring == null) return;
         if (code != Activity.RESULT_OK) {
             restoring = null;
-            g.toast("操作未获确认，已保留选择");
+            g.toast("操作未确认，已保留选择");
             return;
         }
         if (restoring != null) {
@@ -132,7 +125,7 @@ final class BatchActions {
     boolean restoreReadFailed() {
         if (restoring == null) return false;
         restoring = null;
-        g.toast("无法核实恢复结果，请检查权限并刷新媒体库");
+        g.toast("恢复结果未知，请检查权限并刷新");
         return true;
     }
 
