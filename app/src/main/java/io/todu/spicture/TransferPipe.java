@@ -6,7 +6,9 @@ import java.util.function.IntConsumer;
 
 /** 单个文件只有一个读者和一个写者。写入始终在调用线程上按顺序执行。 */
 final class TransferPipe {
-    private static final Executor READERS = new ThreadPoolExecutor(0, 3, 10, TimeUnit.SECONDS,
+    static final int SMB_LIMIT = 8;
+    static final int PARALLEL_MIN = 1 << 20;
+    private static final Executor READERS = new ThreadPoolExecutor(0, 4, 10, TimeUnit.SECONDS,
             new SynchronousQueue<>(), r -> new Thread(r, "TransferRead"),
             new ThreadPoolExecutor.CallerRunsPolicy());
     private final TransferBytes bytes;
@@ -23,7 +25,8 @@ final class TransferPipe {
         unit = smb ? 60 << 10 : 64 << 10;
         Runtime vm = Runtime.getRuntime();
         long free = vm.maxMemory() - vm.totalMemory() + vm.freeMemory();
-        int blocks = length < (8L << 20) || free < (32L << 20) ? 1
+        int blocks = length < PARALLEL_MIN || free < (32L << 20) ? 1
+                : length < (8L << 20) ? 2
                 : length < (256L << 20) || free < (96L << 20) ? 4 : 8;
         capacity = (int) Math.max(1, Math.min(length, blocks * unit));
         window = Math.min(unit, capacity);
@@ -43,7 +46,7 @@ final class TransferPipe {
     void copy(InputStream in, OutputStream out, IntConsumer progress) throws IOException {
         if (length <= 0) throw new IOException("文件大小已变化");
         byte[] current = new byte[capacity];
-        byte[] spare = length >= (2L << 20) ? new byte[capacity] : null;
+        byte[] spare = length >= PARALLEL_MIN ? new byte[capacity] : null;
         long written = 0, next = 0;
         int count = fill(in, current, window);
         while (true) {

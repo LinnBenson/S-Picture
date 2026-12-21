@@ -28,6 +28,8 @@ final class WebDav {
     }
 
     static final class Failure extends IOException {
+        final int status;
+
         Failure(int code) {
             super(switch (code) {
                 case 401 -> "请检查 WebDAV 账号和密码";
@@ -42,6 +44,7 @@ final class WebDav {
                 case 301, 302, 307, 308 -> "请填写跳转后的完整地址";
                 default -> "WebDAV 请求失败（" + code + "）";
             });
+            status = code;
         }
     }
 
@@ -141,9 +144,16 @@ final class WebDav {
 
     InputStream read(String path, long position, long length, ReadCancellation signal, String tag)
             throws IOException {
+        return read(path, position, length, signal, tag, -1);
+    }
+
+    // 请求区间为 [position, endExclusive)。只有原件传输会主动拆分响应。
+    InputStream read(String path, long position, long length, ReadCancellation signal, String tag, long endExclusive)
+            throws IOException {
         var builder = request(path);
         if (tag != null) builder.header("If-Match", tag);
-        if (position > 0) builder.header("Range", "bytes=" + position + "-");
+        if (endExclusive > 0) builder.header("Range", "bytes=" + position + "-" + (endExclusive - 1));
+        else if (position > 0) builder.header("Range", "bytes=" + position + "-");
         if (closed) throw new InterruptedIOException();
         var call = reader.newCall(builder.build());
         if (signal != null) signal.opened(call);
@@ -152,7 +162,7 @@ final class WebDav {
             // 续传绝不能把完整的 200 响应或其他版本拼到已经写入的内容后面。
             if (tag != null) {
                 String actual = response.header("ETag");
-                if ((position > 0 && response.code() != 206)
+                if ((position > 0 && response.code() == 200) || response.code() == 412
                         || (actual != null && !tag.equals(actual))) throw new RemoteActions.Changed();
             }
             var stream = response.body().byteStream();
@@ -171,6 +181,8 @@ final class WebDav {
                 return stream;
             }
             if (response.code() != 206) throw new Failure(response.code());
+            if (endExclusive > 0 && !Objects.equals(tag, response.header("ETag")))
+                throw new IOException("无法确认分段版本");
             var range = RANGE.matcher(response.header("Content-Range", "").trim());
             if (!range.matches() || DavProperties.length(range.group(1)) != position
                     || DavProperties.length(range.group(3)) != length)

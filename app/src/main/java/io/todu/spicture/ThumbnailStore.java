@@ -30,6 +30,27 @@ final class ThumbnailStore {
     // 主线程只读此表，磁盘扫描、排序和清理只串行化后台写入。
     private final ConcurrentHashMap<String, Entry> lookup = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> revisions = new ConcurrentHashMap<>();
+    // 自动任务可能跨过目录扫描。单独跟踪其文件版本，解码中止时不持有任务或位图。
+    private final Set<PendingPreview> pending = Collections.newSetFromMap(new WeakHashMap<>());
+
+    private static final class PendingPreview {
+        final Media item;
+        volatile boolean invalid;
+
+        PendingPreview(Media item) {
+            this.item = item;
+        }
+    }
+
+    private List<PendingPreview> pending(String scope) {
+        var result = new ArrayList<PendingPreview>();
+        synchronized (pending) {
+            for (var preview : pending)
+                if (scope.equals(preview.item.scope)) result.add(preview);
+        }
+        return result;
+    }
+
     private long bytes, displayBytes;
     private static final long DISPLAY_LIMIT = 32L << 20;
 
@@ -221,6 +242,9 @@ final class ThumbnailStore {
         open();
         // 清理前已提交的写入不能在清理后重新登记。
         revisions.replaceAll((scope, value) -> value + 1);
+        synchronized (pending) {
+            for (var preview : pending) preview.invalid = true;
+        }
         files.clear();
         lookup.clear();
         synchronized (hits) { hits.clear(); }
@@ -326,6 +350,8 @@ final class ThumbnailStore {
     // 已确认删除的项目不依赖目录扫描完整性，也不能被后续刷新取消。
     synchronized void removeItems(String scope, Set<String> ids) {
         open();
+        for (var preview : pending(scope))
+            if (ids.contains(preview.item.thumbnailId())) preview.invalid = true;
         String prefix = scope + ".";
         var it = files.entrySet().iterator();
         while (it.hasNext()) {
@@ -358,6 +384,8 @@ final class ThumbnailStore {
         Set<String> folders = new HashSet<>();
         for (String path : listed) folders.add(hash(path));
         Set<String> tracked = new HashSet<>();
+        var writing = pending(scope);
+        for (var preview : writing) tracked.add(preview.item.thumbnailId());
         synchronized (this) {
             for (String key : files.keySet()) {
                 if (!key.startsWith(scope + ".")) continue;
@@ -373,6 +401,13 @@ final class ThumbnailStore {
         }
         synchronized (this) {
             if (revisions.get(scope) != revision) return;
+            // 扫描结束并不代表照片已变更。只拦截已换版或确认从本次扫描目录消失的文件。
+            for (var preview : writing) {
+                var item = preview.item;
+                var current = versions.get(item.thumbnailId());
+                if (current == null ? complete || listed.contains(item.path) : !current.equals(item.contentKey()))
+                    preview.invalid = true;
+            }
             flushHits();
             long now = System.currentTimeMillis();
             var it = files.entrySet().iterator();
@@ -403,6 +438,15 @@ final class ThumbnailStore {
         return new Writer(this, item, scope, name, revisions.computeIfAbsent(scope, k -> 0L));
     }
 
+    Writer previewWriter(Media item, String name) {
+        var writer = writer(item, name);
+        writer.preview = new PendingPreview(item);
+        synchronized (pending) {
+            pending.add(writer.preview);
+        }
+        return writer;
+    }
+
     // 压缩在后台执行，回收站或目录变动后拒绝旧任务回写。
     private void persist(Writer job, Bitmap bitmap, java.util.function.BooleanSupplier cancelled) {
         if (job.item.removed || cancelled.getAsBoolean()) return;
@@ -427,7 +471,9 @@ final class ThumbnailStore {
                 }
             }
             synchronized (this) {
-                if (job.item.removed || cancelled.getAsBoolean() || revisions.getOrDefault(job.scope, 0L) != job.revision) return;
+                if (job.item.removed || cancelled.getAsBoolean()) return;
+                if (job.preview != null ? job.preview.invalid
+                        : revisions.getOrDefault(job.scope, 0L) != job.revision) return;
                 if (!CacheCleanup.publish(job.ticket, temp, dest)) return;
                 register(dest, dest.length(), System.currentTimeMillis());
                 trim();
@@ -444,6 +490,7 @@ final class ThumbnailStore {
         private final Media item;
         private final String scope, name;
         private final long revision;
+        private PendingPreview preview;
         private final long ticket = CacheCleanup.revision();
 
         Writer(ThumbnailStore store, Media item, String scope, String name, long revision) {
@@ -462,7 +509,13 @@ final class ThumbnailStore {
         }
 
         void savePreview(Bitmap bitmap, java.util.function.BooleanSupplier cancelled) {
-            store.persist(this, bitmap, cancelled);
+            try {
+                if (preview == null || !preview.invalid) store.persist(this, bitmap, cancelled);
+            } finally {
+                if (preview != null) synchronized (store.pending) {
+                    store.pending.remove(preview);
+                }
+            }
         }
 
         void saveDisplay(Bitmap bitmap) {

@@ -281,8 +281,10 @@ final class RemoteSource extends MediaDataSource {
             channel = (ChannelSftp) session.openChannel("sftp");
             // 缩略图限制投机读取，播放时允许更多在途请求覆盖网络往返时间。
             if (preview) channel.setBulkRequests(4);
-            else if (transferring) channel.setBulkRequests(length >= (8L << 20) ? 32 : 8);
-            else if (ranges != null) channel.setBulkRequests(server.playbackRequests());
+            else if (transferring) {
+                // 独立下载通道在握手前设置流水线深度，不改变浏览、缩略图和播放的通道。
+                channel.setBulkRequests(length >= (8L << 20) ? 64 : length >= (1L << 20) ? 32 : 8);
+            } else if (ranges != null) channel.setBulkRequests(server.playbackRequests());
             if (cancelled instanceof ReadCancellation signal) signal.opened(channel);
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             channel.connect(12000);

@@ -13,6 +13,31 @@ final class ServerUpload {
     private final Server server;
     private final ChannelSftp channel;
     private final String directory;
+    private final java.util.ArrayList<ServerUpload> extras = new java.util.ArrayList<>();
+    private boolean limited;
+
+    // 按本批文件数逐条打开 SFTP 独立通道。服务器拒绝扩容时，保留已经可用的通道。
+    int prepareBatch(int width) {
+        if (channel == null) return width;
+        int target = Math.min(width, TransferBatch.MAX_FILES);
+        while (!limited && extras.size() + 1 < target) {
+            ChannelSftp extra = null;
+            try {
+                extra = (ChannelSftp) channel.getSession().openChannel("sftp");
+                extra.connect(12000);
+                extras.add(new ServerUpload(server, extra, directory));
+            } catch (com.jcraft.jsch.JSchException | IOException unavailable) {
+                if (extra != null) extra.disconnect();
+                limited = true;
+            }
+        }
+        return Math.min(target, extras.size() + 1);
+    }
+
+    ServerUpload forSlot(int slot) {
+        return slot == 0 || channel == null ? this : extras.get(slot - 1);
+    }
+
     // 只在本批次复用已确认的冲突位置，候选名称仍需向服务器确认。
     private final java.util.concurrent.ConcurrentHashMap<String, Integer> conflicts =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -96,8 +121,11 @@ final class ServerUpload {
             file.createNewFile();
             boolean published = false;
             try {
-                try (var out = file.openOutputStream()) {
-                    bytes.copy(input, out);
+                if (!SmbUpload.copy(file, input, bytes, item.size)) {
+                    bytes.check();
+                    try (var out = file.openOutputStream()) {
+                        bytes.copy(input, out);
+                    }
                 }
                 // 重新打开以避开创建时的文件属性缓存。
                 try (var written = server.smbFile(temp)) {
@@ -152,10 +180,13 @@ final class ServerUpload {
                     // 服务端不支持 SETSTAT 时仍允许完成写入。
                 }
             }
-            String target = available(item.name, bytes);
-            bytes.check();
-            SftpFiles.rename(channel, temp, target);
-            published = true;
+            // 各通道只并行写各自的临时文件，选名与改名使用同一把锁。
+            synchronized (server) {
+                String target = available(item.name, bytes);
+                bytes.check();
+                SftpFiles.rename(channel, temp, target);
+                published = true;
+            }
         } finally {
             if (!published) {
                 try {

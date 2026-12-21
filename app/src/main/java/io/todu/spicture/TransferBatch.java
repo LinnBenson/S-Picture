@@ -8,7 +8,8 @@ import java.util.function.BooleanSupplier;
 
 /** 只并发读写独立文件。整组收尾后才归还目标会话和判断是否可以提示移除原件。 */
 final class TransferBatch {
-    private static final Executor WORKERS = new ThreadPoolExecutor(0, 2, 10, TimeUnit.SECONDS,
+    static final int MAX_FILES = 4;
+    private static final Executor WORKERS = new ThreadPoolExecutor(0, MAX_FILES - 1, 10, TimeUnit.SECONDS,
             new SynchronousQueue<>(), r -> new Thread(r, "AlbumCopy"),
             new ThreadPoolExecutor.CallerRunsPolicy());
 
@@ -32,14 +33,14 @@ final class TransferBatch {
         this.progress = progress;
         percent = new int[width];
         reads = new TransferRead[width];
-        for (int i = 0; i < width; i++) reads[i] = new TransferRead(this::cancelled);
+        for (int i = 0; i < width; i++) reads[i] = new TransferRead(this::cancelled, width);
     }
 
     // 相同名称保持原顺序。大文件独占连接，不与其他文件的预读叠加。
     static int width(List<Media> items, int first) {
         long largest = items.get(first).size;
         int count = 1;
-        while (count < 3 && first + count < items.size()) {
+        while (count < MAX_FILES && first + count < items.size()) {
             Media item = items.get(first + count);
             largest = Math.max(largest, item.size);
             if (largest >= (32L << 20) || (count >= 2 && largest >= (2L << 20))) break;

@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 final class SmbReadLane {
     private static final int BLOCK = SmbStartup.BLOCK;
     private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(
-            0, 6, 10, TimeUnit.SECONDS, new SynchronousQueue<>(),
+            0, 7, 10, TimeUnit.SECONDS, new SynchronousQueue<>(),
             task -> new Thread(task, "SmbVideoRead"));
     private final Server server;
     private final String path;

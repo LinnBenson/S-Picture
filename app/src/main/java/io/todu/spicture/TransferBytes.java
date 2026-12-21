@@ -10,6 +10,20 @@ final class TransferBytes {
     private final BooleanSupplier cancelled;
     private TransferPipe pipe;
     private boolean moving;
+    private int uploadLanes;
+
+    // 批量照片共享八路写入预算，小文件优先沿用文件间并发。
+    void localSmb(int width) {
+        if (size >= TransferPipe.PARALLEL_MIN && digest == null) uploadLanes = TransferPipe.SMB_LIMIT / width;
+    }
+
+    int uploadLanes() {
+        return uploadLanes;
+    }
+
+    void uploadProgress(long confirmed) {
+        if (progress != null) progress.accept((int) (100d * confirmed / size), false);
+    }
 
     // 仅相册普通传输使用双缓冲。加密与原片替换仍沿用摘要校验。
     void network(boolean smb, boolean move, Runnable abort) {

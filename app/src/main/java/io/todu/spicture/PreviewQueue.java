@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -29,7 +30,10 @@ final class PreviewQueue {
             new ArrayBlockingQueue<>(3), task -> new Thread(() -> {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
                 task.run();
-            }, "PreviewCache"), new ThreadPoolExecutor.CallerRunsPolicy());
+            }, "PreviewCache"), (task, pool) -> task.run());
+    // 只在写盘期间持有已解码图片，快速返回相册时无需再次访问服务器。
+    private record Saving(Bitmap frame, long ticket) {}
+    private final ConcurrentHashMap<String, Saving> saving = new ConcurrentHashMap<>();
     private boolean fast;
     private volatile int directory;
     private Media cover;
@@ -72,6 +76,10 @@ final class PreviewQueue {
         }
         var reference = recent.get(item.contentKey());
         Bitmap bitmap = reference == null ? null : reference.get();
+        if (bitmap == null) {
+            var pending = saving.get(item.contentKey());
+            if (pending != null && CacheCleanup.current(pending.ticket)) bitmap = pending.frame;
+        }
         if (bitmap == null || bitmap.isRecycled()) return false;
         view.setImageBitmap(bitmap);
         return true;
@@ -121,7 +129,7 @@ final class PreviewQueue {
         return Math.max(priorityUntil, seekUntil) > now();
     }
 
-    // 每次重新显示列表都使用新标记，快速返回也不能恢复之前的解码或写盘任务。
+    // 每次重新显示列表都使用新标记，旧解码任务不能更新新页面。
     static final class Session implements java.util.function.BooleanSupplier {
         volatile boolean ended = true;
 
@@ -217,6 +225,8 @@ final class PreviewQueue {
 
     private void enqueue(Media item, int width) {
         if (item.removed || item.remote == null || cooling(item) || pending(item) != null) return;
+        var pending = saving.get(item.contentKey());
+        if (pending != null && CacheCleanup.current(pending.ticket)) return;
         Long until = warmMisses.get(item.contentKey());
         if (until != null && now() < until) return;
         var ref = recent.get(item.contentKey());
@@ -258,7 +268,6 @@ final class PreviewQueue {
         if (paused()) {
             fast = false;
             stopNearby();
-            writes.getQueue().clear();
             for (Job job : running) {
                 job.interrupted = true;
                 job.stopRead();
@@ -284,7 +293,6 @@ final class PreviewQueue {
         warmMisses.evictAll();
         fast = false;
         nearby.clear();
-        writes.getQueue().clear();
         recent.evictAll();
         arrivals.clear();
         waiting.clear();
@@ -299,7 +307,7 @@ final class PreviewQueue {
     void shutdown() {
         g.root.removeCallbacks(restorePreviews);
         clear();
-        writes.shutdownNow();
+        writes.shutdown();
         if (workers != null) workers.shutdownNow();
         if (readers != null) readers.shutdownNow();
         pauses.clear();
@@ -434,7 +442,7 @@ final class PreviewQueue {
             this.job = job;
             attempt = job.attempt;
             video = job.media.video();
-            writer = g.thumbnails.writer(job.media, job.key);
+            writer = g.thumbnails.previewWriter(job.media, job.key);
         }
 
         boolean stopped() {
@@ -452,8 +460,13 @@ final class PreviewQueue {
             if (!admitted.compareAndSet(true, false)) return;
             g.root.removeCallbacks(timeout);
             slots.release(false, video);
+            // 只有正常完成的一方能提交位图，迟到的超时或离屏取消不再撤销本地保存。
+            Saving pending = frame != null && !stopped() && CacheCleanup.current(job.ticket)
+                    ? new Saving(frame, job.ticket) : null;
+            if (pending != null) saving.put(job.media.contentKey(), pending);
             // 即使是主线程发起的取消，也必须等遍历 running 完成后再移除任务。
             g.root.post(() -> finish(job, cancelled ? null : frame));
+            if (pending != null) writes.execute(() -> save(pending));
         }
 
         @Override public void run() {
@@ -478,16 +491,20 @@ final class PreviewQueue {
             } finally {
                 complete(result);
             }
-            Bitmap frame = result;
-            if (frame == null || stopped()) return;
-            java.util.function.BooleanSupplier stale = () -> active.ended || paused()
-                    || folder != directory || stopped() || g.net.generation != generation;
-            if (!stale.getAsBoolean()) writes.execute(() -> {
-                if (stale.getAsBoolean()) return;
-                writer.savePreview(frame, stale);
-                if (!stale.getAsBoolean() && job.media.autoCoverAlbum != null)
-                    NetworkCover.usePreview(g, job.media);
-            });
+        }
+
+        private void save(Saving pending) {
+            // 已完成的缩略图属于文件版本，不属于当前页面。封面仍须匹配原来的页面。
+            var item = job.media;
+            try {
+                writer.savePreview(pending.frame, () -> item.removed || pending.frame.isRecycled()
+                        || !CacheCleanup.current(pending.ticket));
+                if (item.autoCoverAlbum != null && !active.ended && !paused() && !stopped()
+                        && folder == directory && g.net.generation == generation
+                        && CacheCleanup.current(pending.ticket)) NetworkCover.usePreview(g, item);
+            } finally {
+                saving.remove(item.contentKey(), pending);
+            }
         }
     }
 
@@ -532,7 +549,7 @@ final class PreviewQueue {
         final long ticket = CacheCleanup.revision();
         final ArrayList<Consumer<Bitmap>> listeners = new ArrayList<>(1);
         volatile boolean cancelled, interrupted, foreground;
-        // 重试会复用订阅对象，旧线程写盘前还需核对本次调度序号。
+        // 重试会复用订阅对象，旧线程完成时还需核对本次调度序号。
         volatile int attempt;
         Request request;
 

@@ -250,10 +250,10 @@ final class AlbumTransfer {
                         nativeTransfer = null;
                         relaying = true;
                     }
-                    // 目录提供方及 SFTP 上传共享写游标，直接操作与中转不能混排。
-                    boolean parallel = network && !direct && folder == null
-                            && (target == null || !target.sftp());
+                    // 文档提供方共享目录状态，直接操作与中转不能混排。
+                    boolean parallel = network && !direct && folder == null;
                     int width = parallel ? TransferBatch.width(items, completed) : 1;
+                    if (writer != null && width > 1) width = writer.prepareBatch(width);
                     copyGroup(width, writer, folder, destination);
                     continue;
                 }
@@ -284,11 +284,12 @@ final class AlbumTransfer {
                 Media item = items.get(index);
                 if (fromNetwork || writer != null)
                     bytes.network(writer != null && writer.smbTarget(), move, read::abort);
+                if (!fromNetwork && writer != null && writer.smbTarget()) bytes.localSmb(width);
                 bytes.check();
                 try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read.signal, read)
                         : g.getContentResolver().openInputStream(item.uri)) {
                     if (input == null) throw new IOException("无法打开原件");
-                    if (writer != null) writer.put(item, input, false, bytes);
+                    if (writer != null) writer.forSlot(index - completed).put(item, input, false, bytes);
                     else if (folder != null) folder.copy(item, input, bytes);
                     else new Actions(g, item).copy(destination, input, bytes);
                 }

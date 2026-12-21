@@ -10,15 +10,25 @@ final class SmbStartup {
     private final String path;
     private final long length;
     private final VideoRanges ranges;
-    private final SmbReadLane[] lanes = new SmbReadLane[3];
+    private final SmbReadLane[] lanes;
     private final long bytesPerSecond;
     private volatile boolean stopped, sustained;
     private int remaining = (8 << 20) / BLOCK;
     private int depth = 1;
     private long expected = -1;
     private int consecutive;
+    private int sampled, previousDepth;
+    private long sampleStart;
+    private double previousRate;
+    private boolean settled;
 
     SmbStartup(Server server, Media media, VideoRanges ranges, boolean sustained, boolean prime) {
+        this(server, media, ranges, sustained, prime, 3);
+    }
+
+    // 同批文件分摊辅助句柄，播放器保持原有三路辅助读取上限。
+    SmbStartup(Server server, Media media, VideoRanges ranges, boolean sustained, boolean prime, int helpers) {
+        lanes = new SmbReadLane[helpers];
         this.server = server;
         this.sustained = sustained;
         path = media.remote;
@@ -45,12 +55,35 @@ final class SmbStartup {
     // 以单块往返耗时估算单通道吞吐，连续读取稳定后再增加句柄。
     private void adjust() {
         if (lanes[0] == null || consecutive < 4) return;
+        if (lanes.length > 3) {
+            adjustDownload();
+            return;
+        }
         long ms = lanes[0].latency();
         long demand = Math.max(bytesPerSecond, sustained ? 6L << 20 : 2L << 20);
         long inFlight = ms * Math.min(demand, 128L << 20) / 1000;
         int desired = inFlight >= 2L * BLOCK ? 3 : inFlight >= BLOCK ? 2 : 1;
-        if (desired > depth) depth++;
+        if (desired > depth && depth < lanes.length) depth++;
         else if (desired < depth && consecutive % 32 == 0) depth--;
+    }
+
+    // 仅单文件下载按连续交付速度从两路逐步试到八路。增益不足时退回上一档。
+    private void adjustDownload() {
+        if (settled || consecutive - sampled < 8) return;
+        long now = System.nanoTime();
+        double rate = (double) (consecutive - sampled) / Math.max(1, now - sampleStart);
+        if (previousRate > 0 && rate < previousRate * 1.05) {
+            depth = previousDepth;
+            settled = true;
+        } else if (depth == lanes.length) {
+            settled = true;
+        } else {
+            previousRate = rate;
+            previousDepth = depth;
+            depth = Math.min(lanes.length, depth + 2);
+        }
+        sampled = consecutive;
+        sampleStart = now;
     }
 
     int take(long position, byte[] target) throws InterruptedIOException {
@@ -62,6 +95,12 @@ final class SmbStartup {
         if (expected == position) consecutive++;
         else {
             consecutive = 0;
+            if (lanes.length > 3) {
+                sampled = 0;
+                previousRate = 0;
+                sampleStart = System.nanoTime();
+                settled = false;
+            }
             // 缓存命中可能略过若干块，仍在新窗口内的预读可以继续使用。
             if (expected >= 0 && (position < expected || position - expected > 4L * BLOCK))
                 reset();
