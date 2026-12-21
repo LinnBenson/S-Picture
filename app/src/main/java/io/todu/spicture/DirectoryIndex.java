@@ -5,6 +5,12 @@ import java.util.*;
 
 /** 每个网络相册仅保留一份完整索引，扫描范围变化、取消或读取失败时不混用。 */
 final class DirectoryIndex {
+    private static final long DAY = 86400000L;
+
+    static boolean expired(File file, long now) {
+        return file.lastModified() < now - 30 * DAY;
+    }
+
     record Snapshot(List<Media> items, List<AlbumFolders.Child> folders) {}
 
     private static File file(Gallery g, String scope) {
@@ -21,6 +27,8 @@ final class DirectoryIndex {
     static Snapshot read(Gallery g, DirectoryScan scan) {
         File file = file(g, scan.scope);
         if (scan.depth == 0 || !file.isFile()) return null;
+        long now = System.currentTimeMillis();
+        if (expired(file, now)) return null;
         try (var in = new DataInputStream(new BufferedInputStream(CacheCipher.input(file)))) {
             if (in.readInt() != scan.depth) return null;
             var items = new ArrayList<Media>();
@@ -50,6 +58,8 @@ final class DirectoryIndex {
             for (int i = 0; i < size; i++)
                 folders.add(new AlbumFolders.Child(in.readUTF(), in.readUTF(), in.readLong()));
             if (in.read() != -1) return null;
+            // 只在索引完整解密、读取成功后续期。
+            if (file.lastModified() < now - DAY) file.setLastModified(now);
             AlbumOrder.sortFolders(folders);
             return new Snapshot(items, folders);
         } catch (IOException | RuntimeException ignored) {
@@ -63,7 +73,7 @@ final class DirectoryIndex {
         File dest = file(g, scan.scope);
         File temp = null;
         try {
-            temp = File.createTempFile("dir-index-", ".part", g.getCacheDir());
+            temp = CacheParts.create("dir-index-", "", g.getCacheDir());
             try (var out = new DataOutputStream(new BufferedOutputStream(CacheCipher.output(temp, dest)))) {
                 out.writeInt(scan.depth);
                 out.writeInt(snapshot.items.size());
@@ -98,7 +108,7 @@ final class DirectoryIndex {
         } catch (IOException ignored) {
             // 写入失败时保留上一次完整索引。
         } finally {
-            if (temp != null) temp.delete();
+            CacheParts.finish(temp);
         }
     }
 }

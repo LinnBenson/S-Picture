@@ -67,27 +67,21 @@ final class CacheCleanup {
         DownloadCache.prune(g, cutoff);
         var files = g.getCacheDir().listFiles();
         if (files == null) return;
-        long total = size(RemoteDownloads.directory(g), DOWNLOAD);
-        var unused = new java.util.ArrayList<File>();
+        long now = System.currentTimeMillis();
         for (var file : files) {
+            if (!current(ticket)) return;
             String name = file.getName();
-            if (!TEMP.test(name) || !file.isFile()) continue;
-            if (!covers.contains(file) && (file.lastModified() < cutoff
-                    || name.endsWith(".media") && !name.endsWith(".sealed.media"))) {
+            if (!TEMP.test(name) || !file.isFile() || covers.contains(file)) continue;
+            if (name.endsWith(".part")) {
+                CacheParts.remove(file, false);
+            } else if (name.startsWith("dir-index-")) {
+                synchronized (CacheCleanup.class) {
+                    if (DirectoryIndex.expired(file, now)) file.delete();
+                }
+            } else if (file.lastModified() < cutoff
+                    || name.endsWith(".media") && !name.endsWith(".sealed.media")) {
                 file.delete();
-                continue;
             }
-            total += file.length();
-            if (!covers.contains(file) && (name.endsWith(".sealed.media") || name.startsWith("dir-index-"))) unused.add(file);
-        }
-        // 原图封面和正在分享的下载不参与提前淘汰，空间紧张时先回收孤立封面。
-        long limit = Math.min(256L << 20, g.getCacheDir().getUsableSpace() / 20);
-        if (total <= limit) return;
-        unused.sort(java.util.Comparator.comparingLong(File::lastModified));
-        for (var file : unused) {
-            if (total <= limit || !current(ticket)) break;
-            long length = file.length();
-            if (file.delete()) total -= length;
         }
     }
 
@@ -97,7 +91,7 @@ final class CacheCleanup {
         File temp = null;
         try {
             if (target.isFile()) return;
-            temp = File.createTempFile("cover-net-", ".part", g.getCacheDir());
+            temp = CacheParts.create("cover-net-", "", g.getCacheDir());
             try (var in = new java.io.FileInputStream(old); var out = CacheCipher.output(temp, target)) {
                 CacheCipher.copy(in, out);
             }
@@ -105,7 +99,7 @@ final class CacheCleanup {
         } catch (java.io.IOException ignored) {
             // 原件仍在服务器，迁移失败后打开相册时按原选择恢复。
         } finally {
-            if (temp != null) temp.delete();
+            CacheParts.finish(temp);
             old.delete();
         }
     }
@@ -131,7 +125,7 @@ final class CacheCleanup {
     }
 
     static void confirm(Gallery g, Runnable refresh) {
-        g.prompt("清除缓存？", g.label("将清除目录索引、缩略图、预览图、封面缓存和临时下载。\n原文件和封面设置不变。正在播放或分享的文件暂不清除。", 16, false),
+        g.prompt("清除缓存？", g.label("将清除目录索引、缩略图、预览图、封面缓存和临时下载。\n原文件和封面设置不变。使用中或已分享的文件暂不清除。", 16, false),
                 "清除", () -> {
                     if (!begin()) return true;
                     g.generating.stopAll();
@@ -141,19 +135,22 @@ final class CacheCleanup {
                     glide.clearMemory();
                     new Thread(() -> {
                         boolean ok;
+                        boolean protectedFiles = false;
                         try {
                             FolderPreview.clear(g, null);
                             ok = g.thumbnails.clearCache();
-                            ok &= DownloadCache.clear(g);
+                            var downloads = DownloadCache.clear(g);
+                            ok &= downloads.success();
+                            protectedFiles = downloads.retained();
                             ok &= remove(g.getCacheDir(), TEMP);
                             glide.clearDiskCache();
-                            ok &= size(g) == 0;
                         } catch (RuntimeException failure) {
                             ok = false;
                         } finally {
                             finish();
                         }
-                        String result = ok ? "缓存已清除" : "部分缓存未清除";
+                        String result = !ok ? "部分缓存未清除"
+                                : protectedFiles ? "已清理，使用中的文件已保留" : "缓存已清除";
                         g.runOnUiThread(() -> {
                             if (g.isDestroyed()) return;
                             refresh.run();
@@ -169,8 +166,9 @@ final class CacheCleanup {
         if (files == null) return !directory.exists();
         boolean ok = true;
         for (File file : files) {
-            if (file.isFile() && matches.test(file.getName()) && !file.delete() && file.exists())
-                ok = false;
+            if (!file.isFile() || !matches.test(file.getName())) continue;
+            if (file.getName().endsWith(".part")) ok &= CacheParts.remove(file, true);
+            else if (!file.delete() && file.exists()) ok = false;
         }
         return ok;
     }

@@ -24,14 +24,34 @@ final class RemoteActions {
     static InputStream transferInput(Gallery g, Server server, Media item, ReadCancellation signal)
             throws Exception {
         if (signal.getAsBoolean()) throw new InterruptedIOException();
-        File cached = localFile(g, item);
-        if (cached != null && cached.isFile() && cached.length() == item.size
-                && (item.time > 0 || WebDav.strong(item.remoteTag))) {
-            server.checkVersion(item);
+        File cached = item.size > 0 && (item.time > 0 || WebDav.strong(item.remoteTag))
+                ? DownloadCache.acquire(g, item) : null;
+        if (cached != null) {
+            boolean opened = false;
             try {
-                return new FileInputStream(cached);
-            } catch (FileNotFoundException cleared) {
-                // 清理任务可能恰好移除了副本，改从原路径读取。
+                server.checkVersion(item);
+                if (signal.getAsBoolean()) throw new InterruptedIOException();
+                try {
+                    var input = new FilterInputStream(new FileInputStream(cached)) {
+                        private boolean closed;
+
+                        @Override public synchronized void close() throws IOException {
+                            if (closed) return;
+                            closed = true;
+                            try {
+                                super.close();
+                            } finally {
+                                DownloadCache.release(g, cached);
+                            }
+                        }
+                    };
+                    opened = true;
+                    return input;
+                } catch (FileNotFoundException cleared) {
+                    // 系统可能刚好回收了副本，改从原路径读取。
+                }
+            } finally {
+                if (!opened) DownloadCache.release(g, cached);
             }
         }
         if (signal.getAsBoolean()) throw new InterruptedIOException();

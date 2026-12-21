@@ -70,7 +70,7 @@ final class NetworkCover {
         long ticket = CacheCleanup.revision();
         File temp = null;
         try {
-            temp = File.createTempFile("cover-net-", ".part", g.getCacheDir());
+            temp = CacheParts.create("cover-net-", "", g.getCacheDir());
             try (var in = CacheCipher.input(original); var out = CacheCipher.output(temp, target)) {
                 CacheCipher.copy(in, out);
             }
@@ -78,7 +78,7 @@ final class NetworkCover {
         } catch (java.io.IOException ignored) {
             // 缓存已清理时，下次进入相册按新路径补建封面。
         } finally {
-            if (temp != null) temp.delete();
+            CacheParts.finish(temp);
             original.delete();
         }
     }
@@ -193,7 +193,7 @@ final class NetworkCover {
         if (preview == null) return false;
         File temp = null;
         try {
-            temp = File.createTempFile("cover-net-", ".part", g.getCacheDir());
+            temp = CacheParts.create("cover-net-", "", g.getCacheDir());
             try (var in = CacheCipher.input(preview); var out = CacheCipher.output(temp, target)) {
                 CacheCipher.copy(in, out);
             }
@@ -204,7 +204,7 @@ final class NetworkCover {
         } catch (java.io.IOException unavailable) {
             return false;
         } finally {
-            if (temp != null) temp.delete();
+            CacheParts.finish(temp);
         }
     }
 
@@ -227,7 +227,7 @@ final class NetworkCover {
         java.util.function.BooleanSupplier cancelled =
                 () -> ticket != CacheCleanup.revision() || obsolete.getAsBoolean() || g.isDestroyed() || (!explicit && (session.ended || g.net.previews.paused()));
         try {
-            temp = File.createTempFile("cover-net-", ".part", g.getCacheDir());
+            temp = CacheParts.create("cover-net-", "", g.getCacheDir());
             Bitmap frame;
             if (entry.mime().startsWith("video/")) {
                 frame = RemotePreview.video(g, server, remote, entry.size(), null, EDGE, cancelled);
@@ -259,7 +259,7 @@ final class NetworkCover {
         } catch (Exception ignored) {
             return false;
         } finally {
-            if (temp != null) temp.delete();
+            CacheParts.finish(temp);
         }
     }
 }

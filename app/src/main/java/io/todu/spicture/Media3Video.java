@@ -36,8 +36,13 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         media = viewer.m;
         setOpaque(false);
         Server server = viewer.videoServer;
-        if (media.uri == null && server != null)
-            handles.startup = server.startVideo(media, server.ranges(media));
+        if (media.uri == null && server != null) {
+            var blocks = viewer.videoRanges;
+            handles.startup = server.startVideo(media, blocks);
+            long gap = blocks.afterCached(0);
+            if (gap < media.size && gap <= VideoRanges.BLOCK && (gap == 0 || handles.startup == null))
+                handles.prime(server.source(media.remote, media.size, read).reuse(blocks), viewer.g.io);
+        }
         // 首选解码器初始化失败时继续尝试设备提供的其他解码器。
         var renderers = new DefaultRenderersFactory(viewer.g).setEnableDecoderFallback(true);
         player = new ExoPlayer.Builder(viewer.g, renderers).setLoadControl(bufferControl()).build();
@@ -77,7 +82,7 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
             viewer.movieError(this);
             return;
         }
-        var blocks = server.ranges(media);
+        var blocks = viewer.videoRanges;
         var factory = new ProgressiveMediaSource.Factory(
                 () -> new VideoDataSource(server, media.remote, media.size, read, blocks, null).reuse(handles));
         // 地址只标识媒体类型，实际访问由当前会话完成。

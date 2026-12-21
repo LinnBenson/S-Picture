@@ -332,6 +332,18 @@ public class Gallery extends Screen {
 
     // 仅在前台定时清理，切后台后不唤醒进程。
     private long nextCacheSweep;
+    private final Runnable downloadTrim = () -> {
+        if (!io.isShutdown()) io.execute(() -> DownloadCache.trim(this, 0));
+    };
+    private final java.util.concurrent.atomic.AtomicBoolean trimPending = new java.util.concurrent.atomic.AtomicBoolean();
+
+    // 连续翻页或批量分享后合并目录遍历，避免每个原件都扫描一次磁盘。
+    void scheduleDownloadTrim() {
+        if (trimPending.compareAndSet(false, true)) root.postDelayed(() -> {
+            trimPending.set(false);
+            downloadTrim.run();
+        }, 2000);
+    }
     private final Runnable cacheSweep = new Runnable() {
         @Override public void run() {
             long now = android.os.SystemClock.elapsedRealtime();

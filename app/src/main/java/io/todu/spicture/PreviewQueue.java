@@ -82,6 +82,23 @@ final class PreviewQueue {
     private int parallelism, videoLimit;
     private volatile boolean visible;
     private volatile boolean paused;
+    private Viewer startingVideo;
+    private volatile long priorityUntil;
+
+    // 限制手动批量补图的新任务，不中止正在生成的缩略图。暂停打开时也会自动解除。
+    void videoStarting(Viewer viewer, boolean starting) {
+        if (starting) {
+            startingVideo = viewer;
+            priorityUntil = now() + 6000;
+        } else if (startingVideo == viewer) {
+            startingVideo = null;
+            priorityUntil = 0;
+        }
+    }
+
+    boolean videoPriority() {
+        return priorityUntil > now();
+    }
 
     // 每次重新显示列表都使用新标记，快速返回也不能恢复之前的解码或写盘任务。
     static final class Session implements java.util.function.BooleanSupplier {

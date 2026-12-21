@@ -26,16 +26,16 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     private long cursor = -1, end;
     private boolean queued;
 
-    private MpgInput(Server server, Media item, BooleanSupplier cancelled, int seconds,
+    private MpgInput(Server server, Media item, VideoRanges ranges, BooleanSupplier cancelled, int seconds,
             Runnable bufferChanged) {
         this.bufferChanged = bufferChanged;
         this.seconds = seconds;
         length = item.size;
         stopped = cancelled;
-        source = server.source(item.remote, length, cancelled).reuse(server.ranges(item));
+        source = server.source(item.remote, length, cancelled).reuse(ranges);
     }
 
-    static ParcelFileDescriptor open(Gallery g, Server server, Media item,
+    static ParcelFileDescriptor open(Gallery g, Server server, Media item, VideoRanges ranges,
             BooleanSupplier cancelled, Runnable bufferChanged, java.util.function.Consumer<MpgInput> opened) throws IOException {
         if (item.uri != null) {
             var file = g.getContentResolver().openFileDescriptor(item.uri, "r");
@@ -46,7 +46,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
         int seconds = g.prefs.getInt(Media3Video.BUFFER_KEY, 0);
         if (seconds < Media3Video.MIN_BUFFER || seconds > Media3Video.MAX_BUFFER)
             seconds = Math.max(10, g.prefs.getInt(Playback.SKIP_KEY, Playback.DEFAULT_SKIP)) + 10;
-        var input = new MpgInput(server, item, cancelled, seconds, bufferChanged);
+        var input = new MpgInput(server, item, ranges, cancelled, seconds, bufferChanged);
         input.thread.start();
         try {
             input.handler = new Handler(input.thread.getLooper());

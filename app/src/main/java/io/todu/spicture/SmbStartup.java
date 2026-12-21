@@ -26,6 +26,7 @@ final class SmbStartup {
     private long offset = -1;
     private int count;
     private boolean pending;
+    private long waitMillis = 12;
     private int remaining = (8 << 20) / BLOCK;
 
     SmbStartup(Server server, Media media, VideoRanges ranges) {
@@ -33,8 +34,9 @@ final class SmbStartup {
         path = media.remote;
         length = media.size;
         this.ranges = ranges;
-        // 播放器初始化期间就可以打开文件、读取文件头。已缓存的头部直接复用。
-        request(0);
+        // 主读取负责首块，辅助句柄同时获取下一块。文件头已缓存时直接接上缺口。
+        long next = ranges.afterCached(0);
+        if (next <= VideoRanges.BLOCK) request(next == 0 ? BLOCK : next);
     }
 
     private void run() {
@@ -49,9 +51,13 @@ final class SmbStartup {
                     if (stopped) return;
                     position = offset;
                 }
+                long startedAt = System.nanoTime();
                 int n = source.readAt(position, data, 0, BLOCK);
+                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
                 if (n <= 0) return;
                 synchronized (this) {
+                    // 慢链路给在途块留出少量时间，避免主读取重复发送同一请求。
+                    waitMillis = Math.max(4, Math.min(64, elapsed / 2 + 2));
                     count = n;
                     pending = false;
                     notifyAll();
@@ -71,7 +77,8 @@ final class SmbStartup {
     }
 
     private void request(long position) {
-        if (pending || stopped || position >= length || ranges.contains(position)) return;
+        if (pending || stopped || position >= length || ranges.contains(position)
+                || (position == offset && count > 0)) return;
         if (remaining <= 0) {
             stop();
             return;
@@ -94,7 +101,7 @@ final class SmbStartup {
     synchronized int take(long position, byte[] target) throws InterruptedIOException {
         if (stopped) return 0;
         if (position == offset && pending) {
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(position == 0 ? 120 : 12);
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
             try {
                 long left;
                 while (pending && !stopped && (left = deadline - System.nanoTime()) > 0)
@@ -109,9 +116,14 @@ final class SmbStartup {
             System.arraycopy(data, 0, target, 0, count);
             int n = count;
             count = 0;
+            // 下一块由主句柄读取，辅助句柄提前再读一块，与解码和主读取重叠。
+            if (length - position > n + BLOCK) {
+                request(position + n + BLOCK);
+                notifyAll();
+            }
             return n;
         }
-        if (position > 0 && length - position > BLOCK) {
+        if (length - position > BLOCK) {
             request(position + BLOCK);
             notifyAll();
         }

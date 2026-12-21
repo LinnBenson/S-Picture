@@ -54,7 +54,29 @@ final class RemoteSource extends MediaDataSource {
     private SmbRandomAccessFile random;
     private ChannelSftp channel;
     private InputStream stream;
-    private boolean closed;
+    private boolean closed, claimed;
+
+    // 初始化播放器时预热同一个读取器。加载线程先到则跳过，绝不在界面线程等连接。
+    synchronized void prime() {
+        if (closed || claimed || cancelled.getAsBoolean()) return;
+        long gap = ranges.afterCached(0);
+        if (gap >= length || gap > VideoRanges.BLOCK) return;
+        try {
+            // 避免在未确认支持 Range 时请求缓存之后的数据。
+            if (gap == 0 || server.dav == null || ranges.davPartial) refill(gap);
+        } catch (IOException unavailable) {
+            try {
+                close();
+            } catch (IOException ignored) {
+                // 预热失败由正式加载重新建立连接。
+            }
+        }
+    }
+
+    synchronized boolean claim() {
+        claimed = true;
+        return !closed;
+    }
 
     RemoteSource(Server server, Session session, String path, long length, BooleanSupplier cancelled) {
         this.server = server;
@@ -166,6 +188,7 @@ final class RemoteSource extends MediaDataSource {
             stream = null;
             stream = server.dav.read(path, position, length,
                     cancelled instanceof ReadCancellation signal ? signal : null);
+            if (ranges != null && position > 0) ranges.davPartial = stream instanceof DavSegment;
         }
         return stream.read(buffer, 0, limit);
     }

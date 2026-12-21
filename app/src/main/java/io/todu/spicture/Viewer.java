@@ -34,6 +34,7 @@ final class Viewer {
     VideoStartup startup;
     VideoControl player;
     Server videoServer;
+    VideoRanges videoRanges;
     private java.io.File heldDownload;
     Media m;
     LinearLayout top, controls, shortcuts;
@@ -141,6 +142,7 @@ final class Viewer {
         stopMovie();
         DownloadCache.release(g, heldDownload);
         heldDownload = null;
+        videoRanges = null;
         floating.remove();
         resumeTime = 0;
     }
@@ -167,6 +169,7 @@ final class Viewer {
     void videoFrame(View view) {
         if (view != video || !ownsPlayback() || !openingVideo) return;
         openingVideo = false;
+        if (videoServer != null) g.net.previews.videoStarting(this, false);
         // 首帧可能早于就绪事件，仍在缓冲时保留超时保护。
         if (!(view instanceof Media3Video remote) || !remote.buffering()) loading.clear();
         if (frameListener != null) frameListener.detach();
@@ -183,6 +186,7 @@ final class Viewer {
 
     private void stopMovie() {
         openingVideo = false;
+        if (videoServer != null) g.net.previews.videoStarting(this, false);
         if (frameListener != null) frameListener.detach();
         frameListener = null;
         loading.clear();
@@ -400,9 +404,10 @@ final class Viewer {
             small.stop();
         }
         if (videoServer != null) {
-            heldDownload = RemoteActions.localFile(g, m);
-            DownloadCache.hold(heldDownload);
+            // 播放器切换时继续复用同一份索引和首段数据，不受缩略图缓存淘汰影响。
+            videoRanges = videoServer.ranges(m);
         }
+        if (m.remote != null) heldDownload = DownloadCache.acquire(g, m);
         // 每段视频独立读取初始音量，手动切换静音只影响当前视频。
         muted = m.video() && g.taps.enabled(Playback.OPEN_MUTED);
         boolean reuse = incoming != null && incoming.getTag() == m && incoming.getDrawable() != null
@@ -438,6 +443,8 @@ final class Viewer {
                 true,
                 () -> {
                     if (m != target || g.viewer != this) return;
+                    if (m.remote != null && heldDownload == null && m.uri != null)
+                        heldDownload = DownloadCache.acquire(g, m);
                     if (m.video()) movie(m.uri, true);
                     else if (m.live()) showLiveBadge();
                     else if (Motion.needsDetection(m) || m.remote != null && m.motion < 0 && m.uri != null) {
@@ -873,6 +880,7 @@ final class Viewer {
     private void movie(Uri uri, boolean initial) {
         if (initial) triedVlc = triedSystem = triedMedia3 = false;
         openingVideo = true;
+        if (videoServer != null && m.uri == null) g.net.previews.videoStarting(this, true);
         if (startup != null) startup.preparing();
         videoBar = new Playback(this);
         loading.waitFor(0);

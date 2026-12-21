@@ -1023,7 +1023,8 @@ final class Network {
         var result = session.result;
         var items = result.items();
         // 分层浏览时只看到了部分文件，不能把其他目录的缩略图当作已删除。
-        g.thumbnails.schedule(g.io, session.scope, items, session.depth == ScanRange.ALL && !session.incomplete);
+        g.thumbnails.schedule(g.io, session.scope, items,
+                session.depth == ScanRange.ALL && !session.incomplete, Set.copyOf(session.listed));
         if (!folders.inside()) {
             long latest = items.isEmpty() ? 0 : items.get(0).time;
             for (var child : result.folders()) latest = Math.max(latest, child.time());

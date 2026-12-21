@@ -17,9 +17,15 @@ final class WaterfallTile extends FrameLayout {
         return width - (sideNavigation ? 72 : 0) - 2 * (Screen.GUTTER - Tiles.TILE_INSET);
     }
 
-    static int columns(int available) {
+    static int columns(int available, boolean foldableLandscape) {
         if (available < 252) return 1;
-        return Math.max(2, available / 164);
+        if (available < 492) return 2;
+        if (available < 688) return 3;
+        // 横向大屏折叠设备保留四列，避免进入相册后因侧栏消失又多出一列。
+        if (foldableLandscape || available < 1024) return 4;
+        if (available < 1120) return 5;
+        if (available < 1232) return 6;
+        return Math.max(7, available / 164);
     }
 
     WaterfallTile(Context context) {

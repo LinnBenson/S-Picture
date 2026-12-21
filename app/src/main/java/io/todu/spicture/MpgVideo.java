@@ -35,9 +35,10 @@ final class MpgVideo extends TextureView implements VideoControl {
     void prepare() {
         var g = viewer.g;
         Server server = viewer.videoServer;
+        VideoRanges ranges = viewer.videoRanges;
         g.io.execute(() -> {
             try {
-                var file = MpgInput.open(g, server, item, read, this::bufferChanged,
+                var file = MpgInput.open(g, server, item, ranges, read, this::bufferChanged,
                         value -> remoteInput = value);
                 try {
                     var options = new ArrayList<String>();

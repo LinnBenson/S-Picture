@@ -21,6 +21,8 @@ final class DirectoryScan {
     final List<String> failed = new ArrayList<>();
     final Map<String, Media> previous = new HashMap<>();
     final List<Media> additions = new ArrayList<>();
+    // 只登记已取得完整列表的目录，包括没有照片的空目录。
+    final Set<String> listed = new HashSet<>();
     private final Set<String> seen = new HashSet<>();
     long lastAppend;
     DirectoryIndex.Snapshot cached, result;
@@ -70,6 +72,7 @@ final class DirectoryScan {
             failed.add(directory);
             return;
         }
+        if (depth != ScanRange.ALL) listed.add(directory);
         for (var item : page.media()) {
             if (!seen.add(item.remote)) continue;
             Media old = previous.get(item.remote);

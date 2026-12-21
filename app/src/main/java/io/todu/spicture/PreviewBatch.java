@@ -41,7 +41,7 @@ final class PreviewBatch {
                 int limit = server.previewRate.visible(threads);
                 var vm = Runtime.getRuntime();
                 long free = vm.maxMemory() - vm.totalMemory() + vm.freeMemory();
-                if (free < (48L << 20)) limit = 1;
+                if (free < (48L << 20) || g.net.previews.videoPriority()) limit = 1;
                 while (running.size() < limit && !stopped.getAsBoolean()) {
                     boolean second = next == items.size();
                     if (second && retry.isEmpty()) break;

@@ -18,7 +18,12 @@ final class ThumbnailStore {
     private static final String LIMIT_KEY = "thumbnailLimitMiB";
     private static final int[] LIMITS = {100, 300, 500, 1024, 2048, 5120};
     private static final int DEFAULT_MB = 1024;
-    static final long MAX_AGE = 14L * 86400000;
+    private static final long DAY = 86400000L;
+    private static final long MAX_AGE = 30 * DAY;
+
+    private static long age(String key) {
+        return display(key) ? 14 * DAY : MAX_AGE;
+    }
     private final Context context;
     private volatile long limit = (long) DEFAULT_MB << 20;
     private final LinkedHashMap<String, Entry> files = new LinkedHashMap<>(64, .75f, true);
@@ -47,7 +52,7 @@ final class ThumbnailStore {
 
     private File directory;
 
-    private record Entry(File file, long length, long created, long duration, float ratio) {}
+    private record Entry(File file, long length, long created, long duration, float ratio, String folder) {}
 
     ThumbnailStore(Context context) {
         this.context = context;
@@ -106,11 +111,11 @@ final class ThumbnailStore {
         directory.mkdirs();
         File[] existing = directory.listFiles();
         if (existing == null) return;
-        long cutoff = System.currentTimeMillis() - MAX_AGE;
+        long now = System.currentTimeMillis();
 
         for (File file : existing) {
             if (file.getName().endsWith(".part")) {
-                file.delete();
+                CacheParts.remove(file, false);
                 continue;
             }
             if (!file.getName().endsWith(".thumb")) continue;
@@ -118,7 +123,7 @@ final class ThumbnailStore {
                 // 一次读取长度和修改时间，避免每个文件重复查询四次。
                 var stat = android.system.Os.stat(file.getPath());
                 long created = stat.st_mtime * 1000L;
-                if (!file.getName().endsWith(".sealed.thumb") || created < cutoff || stat.st_size == 0) {
+                if (!file.getName().endsWith(".sealed.thumb") || created < now - age(file.getName()) || stat.st_size == 0) {
                     file.delete();
                     continue;
                 }
@@ -142,12 +147,15 @@ final class ThumbnailStore {
         int marker = name.indexOf('~');
         long duration = 0;
         float ratio = 0;
+        String folder = null;
         if (marker > 0) {
             try {
                 // 网络缩略图用同一条索引保存时长和比例，随缓存一起失效。
                 int split = name.indexOf('@');
                 if (split > 0 && split < marker) {
-                    ratio = Integer.parseInt(name.substring(split + 1, marker)) / 100000f;
+                    int suffix = name.indexOf('@', split + 1);
+                    if (suffix > split && suffix < marker) folder = name.substring(suffix + 1, marker);
+                    ratio = Integer.parseInt(name.substring(split + 1, folder == null ? marker : suffix)) / 100000f;
                     duration = Long.parseLong(name.substring(0, split));
                 } else duration = Long.parseLong(name.substring(0, marker));
             } catch (NumberFormatException invalid) {
@@ -156,7 +164,7 @@ final class ThumbnailStore {
             }
             name = name.substring(marker + 1);
         }
-        var entry = new Entry(file, length, created, duration, ratio);
+        var entry = new Entry(file, length, created, duration, ratio, folder);
         var old = files.put(name, entry);
         if (old != null && !old.file.equals(file)) old.file.delete();
         if (old != null) subtract(old);
@@ -166,6 +174,7 @@ final class ThumbnailStore {
     }
 
     private void trim() {
+        if (bytes > limit || displayBytes > Math.min(limit, DISPLAY_LIMIT)) flushHits();
         if (displayBytes > Math.min(limit, DISPLAY_LIMIT)) trim(true);
         if (bytes > limit) trim(false);
     }
@@ -194,11 +203,14 @@ final class ThumbnailStore {
     // 长时间不重启也回收过期条目，按访问顺序优先清掉冷数据。
     synchronized void expire() {
         open();
-        long cutoff = System.currentTimeMillis() - MAX_AGE;
+        flushHits();
+        long now = System.currentTimeMillis();
+        File[] parts = directory.listFiles((dir, name) -> name.endsWith(".part"));
+        if (parts != null) for (File part : parts) CacheParts.remove(part, false);
         var entries = files.values().iterator();
         while (entries.hasNext()) {
             var entry = entries.next();
-            if (entry.created >= cutoff) continue;
+            if (entry.created >= now - age(entry.file.getName())) continue;
             subtract(entry);
             entries.remove();
             entry.file.delete();
@@ -211,6 +223,7 @@ final class ThumbnailStore {
         revisions.replaceAll((scope, value) -> value + 1);
         files.clear();
         lookup.clear();
+        synchronized (hits) { hits.clear(); }
         bytes = displayBytes = 0;
         return CacheCleanup.remove(directory, ThumbnailStore::cacheFile);
     }
@@ -247,24 +260,43 @@ final class ThumbnailStore {
 
     File find(String name, Media item) {
         Entry hit = lookup.get(name);
-        if (hit == null || hit.created < System.currentTimeMillis() - MAX_AGE) return null;
         long now = System.currentTimeMillis();
-        // 每天最多续期一次，滚动命中时不在主线程写文件。
-        if (now - hit.created > 86400000L && context instanceof Gallery g && !g.io.isShutdown()) {
-            if (renewing.add(name)) g.io.execute(() -> renew(name, hit, now));
+        if (hit == null || hit.created < now - age(name)) return null;
+        // 只在内存里记录访问顺序，不让滚动等待磁盘清理锁。
+        synchronized (hits) {
+            hits.put(name, hit);
         }
+        if (context instanceof Gallery g && flushPending.compareAndSet(false, true))
+            g.root.postDelayed(() -> {
+                flushPending.set(false);
+                if (!g.io.isShutdown()) g.io.execute(this::flushHits);
+            }, 1000);
         if (item != null && item.video() && hit.duration > 0) item.duration = hit.duration;
         return hit.file;
     }
 
-    private final Set<String> renewing = ConcurrentHashMap.newKeySet();
+    private final LinkedHashMap<String, Entry> hits = new LinkedHashMap<>(32, .75f, true);
+    private final java.util.concurrent.atomic.AtomicBoolean flushPending = new java.util.concurrent.atomic.AtomicBoolean();
 
-    private synchronized void renew(String name, Entry hit, long now) {
-        renewing.remove(name);
-        if (files.get(name) != hit || !hit.file.setLastModified(now)) return;
-        var fresh = new Entry(hit.file, hit.length, now, hit.duration, hit.ratio);
-        files.put(name, fresh);
-        lookup.put(name, fresh);
+    // 同一批命中只续期一次，磁盘时间每天最多写一次。
+    private synchronized void flushHits() {
+        Map<String, Entry> batch;
+        synchronized (hits) {
+            if (hits.isEmpty()) return;
+            batch = new LinkedHashMap<>(hits);
+            hits.clear();
+        }
+        long now = System.currentTimeMillis();
+        for (var pair : batch.entrySet()) {
+            String name = pair.getKey();
+            Entry hit = pair.getValue();
+            if (lookup.get(name) != hit) continue;
+            files.get(name);
+            if (now - hit.created < DAY || !hit.file.setLastModified(now)) continue;
+            var fresh = new Entry(hit.file, hit.length, now, hit.duration, hit.ratio, hit.folder);
+            files.put(name, fresh);
+            lookup.put(name, fresh);
+        }
     }
 
     void discard(File file) {
@@ -312,12 +344,19 @@ final class ThumbnailStore {
     // 只有成功读完该来源后才做差集。部分授权不能把未查到的媒体当作已删除。
     void schedule(
             java.util.concurrent.Executor io, String scope, List<Media> items, boolean complete) {
-        long revision = revisions.merge(scope, 1L, Long::sum);
-        io.execute(() -> reconcile(scope, items, complete, revision));
+        schedule(io, scope, items, complete, Set.of());
     }
 
-    private void reconcile(String scope, List<Media> items, boolean complete, long revision) {
+    void schedule(java.util.concurrent.Executor io, String scope, List<Media> items,
+                  boolean complete, Set<String> listed) {
+        long revision = revisions.merge(scope, 1L, Long::sum);
+        io.execute(() -> reconcile(scope, items, complete, revision, listed));
+    }
+
+    private void reconcile(String scope, List<Media> items, boolean complete, long revision, Set<String> listed) {
         open();
+        Set<String> folders = new HashSet<>();
+        for (String path : listed) folders.add(hash(path));
         Set<String> tracked = new HashSet<>();
         synchronized (this) {
             for (String key : files.keySet()) {
@@ -334,20 +373,23 @@ final class ThumbnailStore {
         }
         synchronized (this) {
             if (revisions.get(scope) != revision) return;
-            long cutoff = System.currentTimeMillis() - MAX_AGE;
+            flushHits();
+            long now = System.currentTimeMillis();
             var it = files.entrySet().iterator();
             while (it.hasNext()) {
                 var pair = it.next();
                 String name = pair.getKey();
-                boolean expired = pair.getValue().created < cutoff;
+                boolean expired = pair.getValue().created < now - age(name);
                 if (!expired) {
                     if (!name.startsWith(scope + ".")) continue;
                     int split = name.indexOf('.', scope.length() + 1);
                     if (split < 0) continue;
-                    var current = versions.get(name.substring(0, split));
-                    if (current == null
-                            ? (!complete || !tracked.contains(name.substring(0, split)))
-                            : name.startsWith(current + ".")) continue;
+                    String id = name.substring(0, split);
+                    var current = versions.get(id);
+                    if (current == null) {
+                        // 老缓存缺少目录摘要，只有完整扫描整个相册时才能判定其已失效。
+                        if (!tracked.contains(id) || (!complete && !folders.contains(pair.getValue().folder))) continue;
+                    } else if (!current.isEmpty() && name.startsWith(current + ".")) continue;
                 }
                 subtract(pair.getValue());
                 pair.getValue().file.delete();
@@ -367,12 +409,13 @@ final class ThumbnailStore {
         open();
         File temp = null;
         try {
-            temp = File.createTempFile("thumb-", ".part", directory);
+            temp = CacheParts.create("thumb-", "", directory);
             long duration = job.item.duration;
             String prefix = duration > 0 ? duration + "~" : "";
             boolean remoteTile = job.item.remote != null && !display(job.name);
             if (remoteTile)
-                prefix = duration + "@" + Math.round(100000f * bitmap.getHeight() / bitmap.getWidth()) + "~";
+                prefix = duration + "@" + Math.round(100000f * bitmap.getHeight() / bitmap.getWidth())
+                            + "@" + hash(job.item.path) + "~";
             File dest = new File(directory, prefix + job.name);
             try (OutputStream out = new BufferedOutputStream(CacheCipher.output(temp, dest))) {
                 if (remoteTile) {
@@ -392,7 +435,7 @@ final class ThumbnailStore {
         } catch (IOException | RuntimeException ignored) {
             // 缓存空间不足不影响当前图片展示。
         } finally {
-            if (temp != null) temp.delete();
+            CacheParts.finish(temp);
         }
     }
 

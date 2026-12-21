@@ -1,6 +1,5 @@
 package io.todu.spicture;
 
-import android.net.Uri;
 
 import java.io.*;
 import androidx.exifinterface.media.ExifInterface;
@@ -125,8 +124,8 @@ final class RemoteDownloads {
                         android.webkit.MimeTypeMap.getSingleton()
                                 .getExtensionFromMimeType(media.mime);
                 file =
-                        File.createTempFile(
-                                "remote-" + media.thumbnailId() + ".", extension == null ? ".bin" : "." + extension, dir);
+                        CacheParts.create("remote-" + media.thumbnailId() + ".",
+                                extension == null ? ".bin" : "." + extension, dir);
                 try (var source = server.source(media.remote, media.size, read).observe(media);
                         var output = new FileOutputStream(file)) {
                     InputStream in = source.input();
@@ -150,17 +149,26 @@ final class RemoteDownloads {
                         // 时长缺失时仍允许播放器打开。
                     }
                 }
+                // 文件关闭后再移除 .part。交给界面前一直持有，避免清理线程提前回收。
+                String name = file.getName();
+                File complete = new File(dir, name.substring(0, name.length() - ".part".length()));
+                DownloadCache.hold(complete);
+                if (stopped() || !CacheCleanup.publish(ticket, file, complete)) {
+                    DownloadCache.release(gallery, complete);
+                    throw new IOException();
+                }
+                gallery.runOnUiThread(() -> {
+                    try {
+                        finish(complete);
+                    } finally {
+                        DownloadCache.release(gallery, complete);
+                    }
+                });
             } catch (Exception error) {
-                if (file != null) file.delete();
                 if (!cancelled) gallery.runOnUiThread(() -> finish(null));
-                return;
+            } finally {
+                CacheParts.finish(file);
             }
-            if (cancelled) {
-                file.delete();
-                return;
-            }
-            File complete = file;
-            gallery.runOnUiThread(() -> finish(complete));
         }
 
         // 从正在下载的第一段读取内嵌预览。把原字节接回流首，不二次请求文件头。
@@ -189,7 +197,7 @@ final class RemoteDownloads {
                 file.delete();
                 file = null;
             }
-            if (file != null) media.uri = Uri.fromFile(file);
+            if (file != null) DownloadCache.attach(media, file);
             for (Listener listener : new ArrayList<>(listeners)) {
                 if (listeners.remove(listener))
                     (file == null ? listener.failed() : listener.done()).run();

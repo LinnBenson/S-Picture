@@ -68,8 +68,13 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         water = g.tab ? g.album != null : g.flow;
         timeline = !g.tab && !g.flow;
         contentWidth = WaterfallTile.contentWidth(windowWidth, g.wide() && g.album == null && !hiddenOnly);
-        if (albums || water) columns = WaterfallTile.columns(contentWidth);
-        else columns = g.wide() ? Math.max(4, (windowWidth - 72) / 135) : 3;
+        if (albums || water) {
+            boolean foldableLandscape = windowWidth >= windowHeight && windowHeight >= 600
+                    && g.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE);
+            columns = WaterfallTile.columns(contentWidth, foldableLandscape);
+        } else {
+            columns = g.wide() ? Math.max(4, (windowWidth - 72) / 135) : 3;
+        }
         level = g.selection.active ? 2 : g.level;
         boolean remoteAlbum = g.album != null && g.album.startsWith("net:");
         if (water && !remoteAlbum) {

@@ -25,7 +25,24 @@ final class VideoDataSource extends BaseDataSource {
     // 每个播放器独享一个空闲句柄，解析器从尾部索引跳回文件头时无需重新打开文件。
     static final class Reuse {
         private RemoteSource idle;
+        private volatile RemoteSource warming;
         volatile SmbStartup startup;
+
+        void prime(RemoteSource input, java.util.concurrent.Executor executor) {
+            input.ahead = this;
+            idle = warming = input;
+            try {
+                executor.execute(() -> {
+                    try {
+                        input.prime();
+                    } finally {
+                        warming = null;
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException stopped) {
+                warming = null;
+            }
+        }
 
         void endStartup() {
             var current = startup;
@@ -52,8 +69,8 @@ final class VideoDataSource extends BaseDataSource {
             released = true;
             RemoteSource input = take();
             // 只有正在读取的文件需要中断，空闲文件直接关闭一次。
-            if (input == null) read.abort();
-            else ReadCancellation.closeIdle(input);
+            if (input == null || input == warming) read.abort();
+            if (input != null) ReadCancellation.closeIdle(input);
         }
     }
 
@@ -89,6 +106,7 @@ final class VideoDataSource extends BaseDataSource {
         if (spec.length != C.LENGTH_UNSET) remaining = Math.min(remaining, spec.length);
         failed = false;
         source = reuse == null ? null : reuse.take();
+        if (source != null && !source.claim()) source = null;
         if (source == null) source = server.source(path, size, cancelled).reuse(ranges).limit(budget);
         if (reuse != null) source.ahead = reuse;
         uri = spec.uri;

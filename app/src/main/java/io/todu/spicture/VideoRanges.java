@@ -4,6 +4,8 @@ package io.todu.spicture;
 final class VideoRanges {
     static final int BLOCK = 128 * 1024;
     private long fileSize;
+    // 仅在此文件收到过有效的 HTTP 206 后，才允许从缓存末尾预热新的请求。
+    volatile boolean davPartial;
     private int rotating;
     private final byte[][] bytes;
 
@@ -31,6 +33,19 @@ final class VideoRanges {
     }
     private int last = -1;
 
+    // 跳过取帧阶段已缓存的连续区段，避免两个句柄从同一偏移开始读。
+    synchronized long afterCached(long position) {
+        long before;
+        do {
+            before = position;
+            for (int i = 0; i < lengths.length; i++) {
+                if (position >= starts[i] && position - starts[i] < lengths[i])
+                    position = starts[i] + lengths[i];
+            }
+        } while (before != position);
+        return position;
+    }
+
     synchronized boolean contains(long position) {
         for (int i = 0; i < lengths.length; i++)
             if (position >= starts[i] && position - starts[i] < lengths[i]) return true;
@@ -49,22 +64,31 @@ final class VideoRanges {
         return 0;
     }
 
-    // 合并 SFTP 短读。首个区段留给文件头，其余区段按写入顺序循环使用。
+    // 短读合并到连续页。跨页时填满当前页，再写下一页，保留完整的头部和尾部。
     synchronized void remember(long position, byte[] source, int count) {
-        if (last < 0 || starts[last] + lengths[last] != position || lengths[last] + count > BLOCK) {
-            // 头部和尾部索引分别留一个位置，顺序播放只轮换中间的缓存。
-            int end = fileSize > BLOCK && bytes.length >= 4 ? bytes.length - 1 : bytes.length;
-            if (position == 0) last = 0;
-            else if (end < bytes.length && position >= fileSize - BLOCK) last = end;
-            else {
-                rotating = rotating + 1 >= end ? 1 : rotating + 1;
-                last = rotating;
+        int tail = fileSize > BLOCK && bytes.length >= 4 ? bytes.length - 1 : bytes.length;
+        int used = 0;
+        while (used < count) {
+            boolean atTail = tail < bytes.length && position >= fileSize - BLOCK && position >= BLOCK;
+            if (last < 0 || starts[last] + lengths[last] != position || lengths[last] == BLOCK
+                    || (atTail && last != tail)) {
+                if (position == 0) last = 0;
+                else if (atTail) last = tail;
+                else {
+                    rotating = rotating + 1 >= tail ? 1 : rotating + 1;
+                    last = rotating;
+                }
+                if (bytes[last] == null) bytes[last] = new byte[BLOCK];
+                starts[last] = position;
+                lengths[last] = 0;
             }
-            if (bytes[last] == null) bytes[last] = new byte[BLOCK];
-            starts[last] = position;
-            lengths[last] = 0;
+            int n = Math.min(count - used, BLOCK - lengths[last]);
+            if (tail < bytes.length && position < fileSize - BLOCK && fileSize >= 2L * BLOCK)
+                n = (int) Math.min(n, fileSize - BLOCK - position);
+            System.arraycopy(source, used, bytes[last], lengths[last], n);
+            lengths[last] += n;
+            position += n;
+            used += n;
         }
-        System.arraycopy(source, 0, bytes[last], lengths[last], count);
-        lengths[last] += count;
     }
 }

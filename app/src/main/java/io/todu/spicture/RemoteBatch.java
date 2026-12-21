@@ -18,6 +18,7 @@ final class RemoteBatch {
     private final ProgressBar progress;
     private final Media single;
     private final ArrayList<Uri> files = new ArrayList<>();
+    private final List<java.io.File> held = new ArrayList<>();
     private Runnable cancel;
     private int index;
 
@@ -49,6 +50,8 @@ final class RemoteBatch {
         body.addView(phase, -1, -2);
         dialog.setOnDismissListener(d -> {
             if (cancel != null) cancel.run();
+            for (var file : held) DownloadCache.release(g, file);
+            held.clear();
             g.net.previews.pause(false);
         });
         g.net.previews.pause(true);
@@ -71,32 +74,38 @@ final class RemoteBatch {
     private void next() {
         if (!active()) return;
         if (index == items.size()) {
-            dialog.dismiss();
             g.batch.share(items, files);
+            dialog.dismiss();
             return;
         }
         var item = items.get(index);
         status.setText(item.name);
-        var local = RemoteActions.localFile(g, item);
-        if (local != null && local.isFile()) {
+        var local = DownloadCache.acquire(g, item);
+        if (local != null) {
             phase.setText("已完成 " + index + " / " + items.size());
-            ready(item);
-        } else cancel = g.net.fetch(item, () -> ready(item), this::failed, false, this::report);
+            ready(item, local);
+        } else cancel = g.net.fetch(item, () -> {
+            if (active()) ready(item, DownloadCache.acquire(g, item));
+        }, this::failed, false, this::report);
     }
 
-    private void ready(Media item) {
-        if (!active()) return;
+    private void ready(Media item, java.io.File file) {
+        if (file == null) {
+            failed();
+            return;
+        }
+        held.add(file);
         cancel = null;
         if (single != null) {
             progress.setProgress(progress.getMax());
-            dialog.dismiss();
             RemoteActions.share(g, single);
+            dialog.dismiss();
             return;
         }
         g.io.execute(() -> {
             try {
                 files.add(FileProvider.getUriForFile(g, g.getPackageName() + ".files",
-                        RemoteActions.localFile(g, item), item.name));
+                        file, item.name));
                 g.runOnUiThread(() -> {
                     if (!active()) return;
                     index++;
