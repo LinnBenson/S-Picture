@@ -1,0 +1,4 @@
+<resources>
+    <string name="load_retry">%1$s\n点击重试</string>
+    <string name="selected_count">已选 %1$d 项</string>
+</resources>

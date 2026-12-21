@@ -1,0 +1,6 @@
+<resources>
+    <style name="GalleryTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorControlHighlight">@android:color/transparent</item>
+        <item name="android:colorAccent">#214F7B</item>
+    </style>
+</resources>

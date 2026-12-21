@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="465"
+    android:viewportHeight="465">
+    <!-- 桌面常用的 72dp 可视区域内，丝带和圆点合计占高约 65%。 -->
+    <group android:translateX="148.5" android:translateY="131">
+        <path android:pathData="M7,203 C-2,185 2,163 24,153 C39,146 71,141 103,132 C125,128 151,139 155,154 Q158,169 134,174 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="9" android:startY="186" android:endX="149" android:endY="146">
+                    <item android:offset="0" android:color="#10B7FF" />
+                    <item android:offset="0.42" android:color="#0687FA" />
+                    <item android:offset="1" android:color="#0017AF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M8,61 C25,54 44,61 67,69 C93,77 124,85 144,94 C165,103 172,120 165,145 Q160,165 140,172 C157,166 152,153 135,146 C107,134 44,119 20,105 C3,96 -1,77 8,61 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="24" android:startY="71" android:endX="150" android:endY="143">
+                    <item android:offset="0" android:color="#090BA8" />
+                    <item android:offset="0.58" android:color="#464BE8" />
+                    <item android:offset="1" android:color="#607CFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M122,9 C121,35 113,54 91,60 C68,66 41,70 24,81 C12,88 9,98 20,105 C-3,94 -5,69 7,50 C22,26 54,24 122,9 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="6" android:startY="85" android:endX="115" android:endY="12"
+                    android:startColor="#13B8FF" android:endColor="#0066FF" />
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#0EADFF" android:pathData="M133,16 A15.5,15.5 0,1 0,164,16 A15.5,15.5 0,1 0,133,16 Z" />
+    </group>
+</vector>

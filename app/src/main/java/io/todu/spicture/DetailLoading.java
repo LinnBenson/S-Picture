@@ -1,0 +1,73 @@
+package io.todu.spicture;
+
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+
+/** 快速命中缓存时不创建转圈控件，翻页时同时撤销延迟显示和超时回调。 */
+final class DetailLoading {
+    private final Viewer viewer;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable show = this::display;
+    private final Runnable timeout = this::expired;
+    private ProgressBar spinner;
+    private boolean pending;
+
+    DetailLoading(Viewer viewer) {
+        this.viewer = viewer;
+    }
+
+    void waitFor(int delay) {
+        if (pending || spinner != null) return;
+        pending = true;
+        if (delay == 0) display();
+        else main.postDelayed(show, delay);
+    }
+
+    private void display() {
+        pending = false;
+        Gallery g = viewer.g;
+        if (!viewer.ownsPlayback() || g.isDestroyed()) return;
+        spinner = new ProgressBar(g);
+        spinner.setContentDescription(viewer.m.video() ? "正在加载视频" : "正在加载原图");
+        position();
+        if (viewer.m.video()) main.postDelayed(timeout, 30000);
+    }
+
+    // 两种播放栏都在按钮内部显示加载状态，画面全屏时单独居中显示。
+    void position() {
+        if (spinner == null) return;
+        Gallery g = viewer.g;
+        Playback bar = viewer.videoBar;
+        boolean inline = bar != null && (!viewer.dark || viewer.floating.active());
+        FrameLayout host = inline ? bar.playSlot
+                : viewer.floating.active() ? viewer.floating.window : viewer.canvas;
+        if (spinner.getParent() == host) return;
+        if (spinner.getParent() instanceof android.view.ViewGroup old) old.removeView(spinner);
+        if (bar != null) bar.showLoading(inline);
+        int size = g.dp(inline ? 20 : 52);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(inline ? 0xff174b81 : Color.WHITE));
+        spinner.setBackground(inline ? null : g.shape(0x99000000, 26));
+        int inset = inline ? 0 : 12;
+        g.pad(spinner, inset, inset);
+        host.addView(spinner, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+    }
+
+    private void expired() {
+        if (viewer.video != null && viewer.ownsPlayback()) viewer.movieError(viewer.video);
+    }
+
+    void clear() {
+        main.removeCallbacks(show);
+        main.removeCallbacks(timeout);
+        pending = false;
+        if (spinner != null && spinner.getParent() instanceof android.view.ViewGroup host)
+            host.removeView(spinner);
+        if (viewer.videoBar != null) viewer.videoBar.showLoading(false);
+        spinner = null;
+    }
+}

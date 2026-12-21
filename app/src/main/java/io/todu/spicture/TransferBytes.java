@@ -1,0 +1,83 @@
+package io.todu.spicture;
+
+import java.io.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.function.BooleanSupplier;
+
+/** 传输时核对字节数。移动还要回读目标文件，确认内容一致后才允许删除源文件。 */
+final class TransferBytes {
+    private final BooleanSupplier cancelled;
+    private final byte[] buffer = new byte[65536];
+    private final long size;
+    private final MessageDigest digest;
+    private byte[] original;
+    private java.util.function.BiConsumer<Integer, Boolean> progress;
+
+    TransferBytes report(java.util.function.BiConsumer<Integer, Boolean> listener) {
+        progress = listener;
+        return this;
+    }
+
+    TransferBytes(long size, boolean move, BooleanSupplier cancelled) {
+        this.size = size;
+        this.cancelled = cancelled;
+        try {
+            digest = move ? MessageDigest.getInstance("SHA-256") : null;
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    void copy(InputStream in, OutputStream out) throws IOException {
+        if (in == null || out == null) throw new IOException();
+        original = stream(in, out);
+        if (progress != null) progress.accept(100, false);
+    }
+
+    void verify(InputStream in) throws IOException {
+        if (in == null || original == null || !MessageDigest.isEqual(original, stream(in, null)))
+            throw new IOException("目标内容不一致");
+        if (progress != null) progress.accept(100, true);
+    }
+
+    private byte[] stream(InputStream in, OutputStream out) throws IOException {
+        long total = 0;
+        long next = 0;
+        if (progress != null) progress.accept(0, out == null);
+        while (true) {
+            check();
+            int n = in.read(buffer);
+            if (n < 0) break;
+            total += n;
+            if (out != null) out.write(buffer, 0, n);
+            if (digest != null) digest.update(buffer, 0, n);
+            // 大文件按时间节流，完成时再报告 100%，避免每个数据块触发界面刷新。
+            if (progress != null && size > 0 && total < size) {
+                long now = System.nanoTime();
+                if (now >= next) {
+                    progress.accept((int) (100d * total / size), out == null);
+                    next = now + 150_000_000L;
+                }
+            }
+        }
+        if (total != size || total == 0) throw new IOException("文件大小已变化");
+        return digest == null ? null : digest.digest();
+    }
+
+    // 移动目标校验通过后保留源摘要，用户确认删除前源文件仍可能改变。
+    void remember(Media item) {
+        if (original != null) item.transferredDigest = original;
+    }
+
+    static void verifySource(Media item, InputStream input) throws IOException {
+        var check = new TransferBytes(item.size, true, () -> false);
+        if (!MessageDigest.isEqual(item.transferredDigest, check.stream(input, null)))
+            throw new RemoteActions.Changed();
+    }
+
+    void check() throws InterruptedIOException {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
+            throw new InterruptedIOException();
+    }
+}

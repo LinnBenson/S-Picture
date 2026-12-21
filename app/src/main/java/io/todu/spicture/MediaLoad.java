@@ -1,0 +1,439 @@
+package io.todu.spicture;
+
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.TextView;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.Priority;
+import com.bumptech.glide.RequestBuilder;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.load.resource.bitmap.BitmapTransitionOptions;
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
+import com.bumptech.glide.signature.ObjectKey;
+
+/** 绑定当前视图的加载状态，防止异步回调覆盖已经复用的单元格。 */
+final class MediaLoad {
+    static final int FADE_MS = 100;
+    private Runnable cancel;
+    private java.util.function.Consumer<Bitmap> showFirst;
+    private java.lang.ref.WeakReference<Bitmap> temporary;
+
+    static boolean pendingFrame(TextView state, ImageView image) {
+        return state.getTag() instanceof MediaLoad token && token.temporary != null
+                && image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable drawable
+                && token.temporary.get() == drawable.getBitmap();
+    }
+
+    private void observeFirstFrame(Gallery g, Media item, ImageView image, TextView state) {
+        showFirst = bitmap -> g.runOnUiThread(() -> {
+            if (g.isDestroyed() || state.getTag() != this || image.getDrawable() != null) return;
+            image.setImageBitmap(bitmap);
+            temporary = new java.lang.ref.WeakReference<>(bitmap);
+        });
+        item.firstFrame = new java.lang.ref.WeakReference<>(showFirst);
+    }
+
+    static void unbind(TextView state) {
+        if (state.getTag() instanceof MediaLoad previous && previous.cancel != null)
+            previous.cancel.run();
+        state.setTag(null);
+    }
+
+    static void bind(
+            Gallery g, Media m, ImageView image, TextView state, boolean detail, Runnable ready) {
+        bind(g, m, image, state, detail, ready, 256);
+    }
+
+    static void bind(
+            Gallery g,
+            Media m,
+            ImageView image,
+            TextView state,
+            boolean detail,
+            Runnable ready,
+            int edge) {
+        unbind(state);
+        MediaLoad token = new MediaLoad();
+        state.setTag(token);
+        state.setVisibility(View.GONE);
+        if (detail && g.viewer != null) g.viewer.photoLoading(image, true);
+        boolean remoteTile = m.remote != null && !detail;
+        if (!remoteTile)
+            g.taps.bind(state, v -> bind(g, m, image, state, detail, ready, edge));
+        Runnable failure =
+                () -> {
+                    if (state.getTag() != token || g.isDestroyed()) return;
+                    token.cancel = null;
+                    if (detail && g.viewer != null) g.viewer.photoLoading(image, false);
+                    if (m.remote != null && m.uri == null) {
+                        // 详情下载失败时只显示文件名，重新打开时正常发起请求。
+                        state.setOnClickListener(null);
+                        state.setClickable(false);
+                        state.setText(m.name);
+                        state.setVisibility(View.VISIBLE);
+                        return;
+                    }
+                    String reason =
+                            m.uri == null
+                                    ? "下载失败"
+                                    : detail
+                                            ? "无法解码 "
+                                                    + m.mime.substring(m.mime.indexOf('/') + 1)
+                                                            .toUpperCase(java.util.Locale.ROOT)
+                                            : "加载失败";
+                    state.setText(g.getString(R.string.load_retry, reason));
+                    state.setVisibility(View.VISIBLE);
+                };
+        Runnable load =
+                () -> {
+                    if (state.getTag() != token || g.isDestroyed()) return;
+                    token.cancel = null;
+                    // 取帧器会顺带解析时长，完成后仍缺失才让列表补读。
+                    boolean waitForDuration = !detail && m.video() && m.duration <= 0;
+                    if (!waitForDuration) ready.run();
+                    if (detail) {
+                        if (!m.video() && image.getTag() == m && image.getDrawable() != null) {
+                            image.post(() -> {
+                                if (state.getTag() == token && g.viewer != null) g.viewer.loaded(image);
+                            });
+                            return;
+                        }
+                        if (m.video()) return;
+                        if ("image/webp".equals(m.mime) || PhotoHdr.needsOriginal(g, m)) {
+                            token.decodePhoto(g, m, image, state, failure);
+                            return;
+                        }
+                        request(
+                                full(g, m, true).priority(Priority.IMMEDIATE),
+                                image,
+                                () -> {
+                                    if (state.getTag() != token || g.isDestroyed()) return;
+                                    String key =
+                                            ThumbnailStore.displayKey(
+                                                    m, windowWidth(g), windowHeight(g));
+                                    if (g.thumbnails.find(key, m) == null) {
+                                        failure.run();
+                                        return;
+                                    }
+                                    g.io.execute(
+                                            () -> {
+                                                g.thumbnails.discard(key);
+                                                g.runOnUiThread(
+                                                        () -> {
+                                                            if (state.getTag() == token
+                                                                    && !g.isDestroyed())
+                                                                bind(
+                                                                        g, m, image, state,
+                                                                        true, ready);
+                                                        });
+                                            });
+                                },
+                                () -> {
+                                    if (state.getTag() == token
+                                            && g.viewer != null
+                                            && !g.isDestroyed()) {
+                                        g.viewer.loaded(image);
+                                        g.recent.retain(
+                                                m,
+                                                image.getWidth(),
+                                                image.getHeight(),
+                                                image.getDrawable());
+                                    }
+                                });
+                    } else {
+                        var original = original(g, m, edge);
+                        request(
+                                original,
+                                image,
+                                failure,
+                                () -> {
+                                    if (state.getTag() != token || g.isDestroyed()) return;
+                                    if (waitForDuration) ready.run();
+                                    if (!m.removed && m.vault == null && !m.trash && m.remote == null && edge <= 512)
+                                        g.recent.keepTile(name(m, edge), original, image.getDrawable(), edge);
+                                });
+                    }
+                };
+        Runnable source =
+                () -> {
+                    if (state.getTag() != token || g.isDestroyed()) return;
+                    if (!detail && !remoteTile && m.video()) token.observeFirstFrame(g, m, image, state);
+                    if (remoteTile) {
+                        token.cancel = g.net.previews.add(m, edge, name(m, edge), bitmap -> {
+                            if (state.getTag() != token || g.isDestroyed()) return;
+                            token.cancel = null;
+                            m.previewFailed = bitmap == null;
+                            if (bitmap == null) {
+                                image.setImageDrawable(null);
+                            } else image.setImageBitmap(bitmap);
+                            ready.run();
+                        });
+                    } else if (detail && m.remote != null && m.video()) load.run();
+                    else if (m.uri == null) token.cancel = g.net.fetch(m, load, failure);
+                    else load.run();
+                };
+        if (detail
+                || !cached(
+                        g,
+                        m,
+                        edge,
+                        image,
+                        false,
+                        () -> {
+                            if (state.getTag() == token && !g.isDestroyed()) ready.run();
+                        },
+                        source)) source.run();
+    }
+
+    // 由系统直接按窗口大小解码，保留增益图和动画，避免二次绘制到普通位图。
+    private void decodePhoto(Gallery g, Media item, ImageView image, TextView state, Runnable failure) {
+        var uri = item.uri;
+        int width = windowWidth(g), height = windowHeight(g);
+        var cached = g.recent.hdrImage(item, width, height);
+        if (cached != null) {
+            image.setImageBitmap(cached.image());
+            // 等当前页完成邻图和下载窗口的交接，再启动高光动画。
+            image.post(() -> {
+                if (state.getTag() == this && g.viewer != null && !g.isDestroyed())
+                    g.viewer.loaded(image, cached.base());
+            });
+            return;
+        }
+        var task = g.io.submit(() -> {
+            Drawable result;
+            try {
+                var source = "file".equals(uri.getScheme())
+                        ? ImageDecoder.createSource(new java.io.File(uri.getPath()))
+                        : ImageDecoder.createSource(g.getContentResolver(), uri);
+                result = ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                    item.sourceEdge = Math.max(w, h);
+                    float scale = Math.min((float) width / w, (float) height / h);
+                    if (scale > 0 && scale < 1)
+                        decoder.setTargetSize(Math.max(1, Math.round(w * scale)),
+                                Math.max(1, Math.round(h * scale)));
+                });
+            } catch (java.io.IOException | RuntimeException | OutOfMemoryError unavailable) {
+                result = null;
+            }
+            Drawable decoded = result;
+            Bitmap base = PhotoHdr.baseLayer(decoded);
+            g.runOnUiThread(() -> {
+                if (g.isDestroyed() || state.getTag() != this || g.viewer == null) return;
+                cancel = null;
+                if (decoded == null) {
+                    request(full(g, item, true).dontTransform().priority(Priority.IMMEDIATE),
+                            image, failure, () -> {
+                                if (state.getTag() == this && g.viewer != null) g.viewer.loaded(image);
+                            });
+                    return;
+                }
+                Glide.with(g).clear(image);
+                image.setImageDrawable(decoded);
+                g.recent.rememberHdr(item, width, height, decoded, base);
+                if (android.os.Build.VERSION.SDK_INT >= 34
+                        && decoded instanceof android.graphics.drawable.BitmapDrawable still
+                        && !PhotoHdr.hasHdr(decoded) && still.getBitmap().getColorSpace() != null
+                        && still.getBitmap().getColorSpace().isSrgb()) item.checkedSdr = true;
+                if (decoded instanceof AnimatedImageDrawable animation) cancel = animation::stop;
+                g.viewer.loaded(image, base);
+            });
+        });
+        cancel = () -> task.cancel(true);
+    }
+
+    private static int windowWidth(Gallery g) {
+        return g.root.getWidth();
+    }
+
+    private static int windowHeight(Gallery g) {
+        return g.root.getHeight();
+    }
+
+    // 大图仅使用源文件或同一版本、相同显示尺寸的无损解码结果。
+    static RequestBuilder<Drawable> full(Gallery g, Media m) {
+        return full(g, m, false);
+    }
+
+    private static RequestBuilder<Drawable> full(Gallery g, Media m, boolean primary) {
+        var builder =
+                Glide.with(g)
+                        .load(m.uri)
+                        .signature(new ObjectKey(m.contentKey()))
+                        .diskCacheStrategy(DiskCacheStrategy.NONE)
+                        .skipMemoryCache(m.vault != null || m.trash || m.remote != null)
+                        .centerInside();
+        int w = windowWidth(g), h = windowHeight(g);
+        // 缺缩略图时需要从当前解码结果缩出一张小图，避免再解码原文件。
+        if (primary && m.remote != null && previewFile(g, m) == null) builder.disallowHardwareConfig();
+        if (w <= 0 || h <= 0) return builder;
+        builder.override(w, h);
+        if (m.vault != null || m.trash || m.remote != null || !m.mime.equals("image/jpeg") || (long) w * h > 2600000L)
+            return builder;
+        builder.disallowHardwareConfig();
+        if (g.recent.source(m)) return builder;
+        String name = ThumbnailStore.displayKey(m, w, h);
+        var file = g.thumbnails.find(name, m);
+        if (file == null) return builder;
+        var display =
+                Glide.with(g)
+                        .load(file)
+                        .diskCacheStrategy(DiskCacheStrategy.NONE)
+                        .override(w, h)
+                        .dontTransform()
+                        .downsample(DownsampleStrategy.NONE);
+        return primary ? display : display.error(builder);
+    }
+
+    // 邻图先显示磁盘缩略图。标准尺寸的静态照片只解码一次，翻页后直接接管该视图。
+    static void neighbor(Gallery g, Media item, ImageView view) {
+        int w = windowWidth(g), h = windowHeight(g);
+        boolean reusable = item.mime.equals("image/jpeg") && !PhotoHdr.needsOriginal(g, item)
+                && w > 0 && h > 0
+                && (long) w * h <= 2600000 && !item.trash;
+        var next = full(g, item).priority(Priority.LOW);
+        if (!reusable) next.override(720, 960);
+        else next.disallowHardwareConfig();
+        var cached = previewFile(g, item);
+        if (cached != null)
+            next.thumbnail(Glide.with(g).load(cached).diskCacheStrategy(DiskCacheStrategy.NONE));
+        request(next, view, () -> {}, reusable ? () -> view.setTag(item) : null);
+    }
+
+    static void cover(Gallery g, Media m, ImageView image, int edge) {
+        image.setTag(m);
+        Runnable source =
+                () -> {
+                    if (!g.net.previews.session().ended && image.getTag() == m && !g.isDestroyed()) original(g, m, edge).into(image);
+                };
+        if (!cached(g, m, edge, image, true, () -> {}, source)) source.run();
+    }
+
+    // 打开详情及左右滑动时只查本地缩略图，不抢占当前原图的网络请求。
+    static java.io.File previewFile(Gallery g, Media m) {
+        if (m.vault != null) return null;
+        for (int edge : new int[] {512, 256, 1024}) {
+            var file = g.thumbnails.find(name(m, edge), m);
+            if (file != null) return file;
+        }
+        return null;
+    }
+
+    static boolean preview(Gallery g, Media m, ImageView view) {
+        if (m.remote != null && g.net.previews.showRecent(m, view)) return true;
+        var file = previewFile(g, m);
+        if (file == null) return false;
+        Glide.with(g).asBitmap().load(file).diskCacheStrategy(DiskCacheStrategy.NONE)
+                .override(com.bumptech.glide.request.target.Target.SIZE_ORIGINAL)
+                .dontTransform().into(view);
+        return true;
+    }
+
+    static String name(Media m, int edge) {
+        return m.contentKey() + "." + edge + ".sealed.thumb";
+    }
+
+    private static boolean cached(
+            Gallery g, Media m, int edge, ImageView image, boolean cover, Runnable ready, Runnable source) {
+        if (m.vault != null || m.trash) return false;
+        if (m.remote != null && g.net.previews.showRecent(m, image)) {
+            ready.run();
+            return true;
+        }
+        String requested = name(m, edge);
+        if (m.remote == null && g.recent.tile(requested)) return false;
+        var file = g.thumbnails.find(requested, m);
+        // 跨网格尺寸复用已有的 512 像素缩略图。
+        if (file == null && edge != 512) file = g.thumbnails.find(name(m, 512), m);
+        if (file == null && m.remote != null && edge != 256)
+            file = g.thumbnails.find(name(m, 256), m);
+        if (file == null && m.remote != null && edge != 1024)
+            file = g.thumbnails.find(name(m, 1024), m);
+        if (file == null) return false;
+        var cachedFile = file;
+        var cached =
+                Glide.with(g)
+                        .asBitmap()
+                        .load(file)
+                        .diskCacheStrategy(DiskCacheStrategy.NONE)
+                        .override(edge, edge)
+                        .dontTransform()
+                        .downsample(DownsampleStrategy.NONE);
+        if (cover) cached = cached.disallowHardwareConfig();
+        // 网络相册在解码完成后隐藏占位并记录下次排版需要的比例。
+        if (m.remote == null) ready.run();
+        request(
+                cached,
+                image,
+                () -> {
+                    // 缓存损坏或被系统回收时，离开 Glide 回调后再回退到源文件。
+                    if (g.isDestroyed()) return;
+                    g.io.execute(
+                            () -> {
+                                g.thumbnails.discard(cachedFile);
+                                g.runOnUiThread(source);
+                            });
+                },
+                m.remote == null ? null : ready);
+        return true;
+    }
+
+    private static RequestBuilder<Bitmap> original(Gallery g, Media m, int edge) {
+        var request =
+                Glide.with(g)
+                        .asBitmap()
+                        .load(m.uri)
+                        .diskCacheStrategy(DiskCacheStrategy.NONE)
+                        .signature(new ObjectKey(m.contentKey()))
+                        .override(edge, edge)
+                        .downsample(DownsampleStrategy.CENTER_INSIDE);
+        // 指定时间以绕过系统预制的缩略图，保留 Glide 默认视频解码作为兜底。
+        if (m.video()) request.frame(0).set(VideoThumbnail.VIDEO, m)
+                .set(VideoThumbnail.CANCELLED, g.net.previews.session());
+        if (m.vault != null || m.trash || (m.remote != null && m.scope.equals("local")))
+            return request.skipMemoryCache(true).fitCenter();
+        return request.disallowHardwareConfig()
+                .transform(g.thumbnails.writer(m, name(m, edge)).during(g.net.previews.session()))
+                .transition(BitmapTransitionOptions.withCrossFade(FADE_MS));
+    }
+
+    private static <T> void request(
+            RequestBuilder<T> request, ImageView image, Runnable failure, Runnable loaded) {
+        request.listener(
+                        new RequestListener<T>() {
+                            @Override
+                            public boolean onLoadFailed(
+                                    GlideException error,
+                                    Object model,
+                                    Target<T> target,
+                                    boolean first) {
+                                failure.run();
+                                return false;
+                            }
+
+                            @Override
+                            public boolean onResourceReady(
+                                    T resource,
+                                    Object model,
+                                    Target<T> target,
+                                    DataSource source,
+                                    boolean first) {
+                                if (loaded != null)
+                                    new android.os.Handler(android.os.Looper.getMainLooper())
+                                            .post(loaded);
+                                return false;
+                            }
+                        })
+                .into(image);
+    }
+}

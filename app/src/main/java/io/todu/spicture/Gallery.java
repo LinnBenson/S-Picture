@@ -1,0 +1,1137 @@
+package io.todu.spicture;
+
+import static android.view.Gravity.*;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+
+import androidx.recyclerview.widget.*;
+
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class Gallery extends Screen {
+    List<Media> all = List.of(), photos = new ArrayList<>();
+    private LibrarySnapshot snapshot;
+    volatile LivePairs livePairs = new LivePairs(List.of());
+    Map<String, List<Media>> albums = new LinkedHashMap<>();
+    String album;
+    boolean tab, flow;
+    private boolean settingsVisible;
+    private SettingsPage settingsPage;
+    private boolean started;
+
+    boolean foreground() {
+        return started;
+    }
+
+    // 在详情页创建播放器之前撤销列表订阅，不等被遮挡的网格再次绘制。
+    void updatePreviewVisibility() {
+        boolean visible = started && !settingsVisible && viewer == null;
+        net.previews.listVisible(visible);
+        if (grid != null && grid.getAdapter() instanceof Tiles tiles) {
+            if (visible) tiles.refreshViewport();
+            else tiles.suspendVisible();
+        }
+    }
+    private static final int APP_SETTINGS = 70;
+    int level = 2, epoch;
+    int previousView, previousLevel = -1;
+    RecyclerView grid;
+    final RecentPhotos recent = new RecentPhotos(this);
+    final ThumbnailStore thumbnails = new ThumbnailStore(this);
+    final LibraryUpdates updates = new LibraryUpdates(this);
+    // 只缓存缺少索引尺寸的封面比例，返回相册时可直接按原高度排版。
+    CoverRatios coverRatios;
+    final AlbumAnchor albumAnchor = new AlbumAnchor();
+    private final Map<Integer, PhotoAnchor> photoPositions = new HashMap<>();
+    private int currentPhotoLayout = -1;
+    final Vault vault = new Vault(this);
+    final AlbumPreviews generating = new AlbumPreviews(this);
+    final Selection selection = new Selection();
+    final TrashDeletion deletion = new TrashDeletion(this);
+    final BatchActions batch = new BatchActions(this);
+    SelectionBar selectionBar;
+    private LinearLayout listBody;
+    private View listNavigation;
+    private Parcelable albumPosition;
+    private String renderedAlbum;
+    volatile int albumEpoch;
+    Viewer viewer, floatingViewer;
+    Network net;
+    AlbumSecurity security;
+    ImageView orderIcon;
+    final Set<AppSheet> securitySheets = new HashSet<>();
+    Runnable approved;
+    int anchor = -1;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        coverRatios = new CoverRatios(this);
+        thumbnails.restoreLimit(prefs);
+        settingsVisible = b != null && b.getBoolean("settings");
+        if (settingsVisible) {
+            settingsPage = new SettingsPage(this);
+            settingsPage.restore(b);
+        }
+        tab = b != null && b.getBoolean("albums");
+        AvifPreview.install(this);
+        security = new AlbumSecurity(this);
+        net = new Network(this);
+        flow = prefs.getBoolean("flow", true);
+        previousView = flow ? 1 : 0;
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
+        if (!allowed() && !prefs.contains("asked")) ask();
+        else reload();
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    MediaAccess access() {
+        int sdk = Build.VERSION.SDK_INT;
+        return MediaAccess.resolve(
+                sdk,
+                sdk < 33 && granted("android.permission.READ_EXTERNAL_STORAGE"),
+                sdk >= 33 && granted("android.permission.READ_MEDIA_IMAGES"),
+                sdk >= 33 && granted("android.permission.READ_MEDIA_VIDEO"),
+                sdk >= 34 && granted("android.permission.READ_MEDIA_VISUAL_USER_SELECTED"));
+    }
+
+    boolean allowed() {
+        return access() != MediaAccess.NONE;
+    }
+
+    void ask() {
+        prefs.edit().putBoolean("asked", true).apply();
+        requestPermissions(
+                Build.VERSION.SDK_INT < 33
+                        ? new String[] {"android.permission.READ_EXTERNAL_STORAGE"}
+                        : Build.VERSION.SDK_INT == 33
+                                ? new String[] {
+                                    "android.permission.READ_MEDIA_IMAGES",
+                                    "android.permission.READ_MEDIA_VIDEO"
+                                }
+                                : new String[] {
+                                    "android.permission.READ_MEDIA_IMAGES",
+                                    "android.permission.READ_MEDIA_VIDEO",
+                                    "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+                                },
+                1);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("settings", settingsVisible);
+        if (settingsVisible && settingsPage != null) settingsPage.save(state);
+        state.putBoolean("albums", tab);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int r, String[] p, int[] g) {
+        if (r == MediaManagement.LOCATION) {
+            MediaManagement.refresh(this);
+            if (g.length == 0 || g[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                toast("未获照片位置权限，修改文件时系统仍可能要求确认");
+            return;
+        }
+        if (r == PhotoEditor.LOCATION) {
+            if (viewer != null && viewer.editor != null)
+                viewer.editor.locationResult(g.length > 0 && g[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+            return;
+        }
+        if (r != 1) return;
+        MediaAccess state = access();
+        if (settingsVisible || state == MediaAccess.NONE)
+            toast(state == MediaAccess.NONE ? "未获得权限，可在应用权限中开启" : state.label);
+        reload();
+    }
+
+    void reload() {
+        reload(false);
+    }
+
+    void reloadChanges() {
+        reload(false, snapshot);
+    }
+
+    void reload(boolean notify) {
+        reload(notify, null);
+    }
+
+    private void reload(boolean notify, LibrarySnapshot previous) {
+        if (browsingNetwork()) {
+            deferredReload = true;
+            return;
+        }
+        updates.reading();
+        updates.listen();
+        int token = ++epoch;
+        boolean preserveWaterfall = (previous != null || deferredReload || notify)
+                && grid != null && grid.getAdapter() instanceof Tiles tiles && tiles.water;
+        LibrarySnapshot baseline = preserveWaterfall ? snapshot : null;
+        deferredReload = false;
+        refreshing = notify;
+        RecyclerView source = grid;
+        boolean initial = root.getChildCount() == 0;
+        if (initial) {
+            background(BG);
+            io.execute(thumbnails::open);
+            io.execute(() -> coverRatios.prepare(this));
+        }
+        var locked = security.lockedAlbums();
+        var permission = access();
+        io.execute(
+                () -> {
+                    LibrarySnapshot loaded;
+                    Map<String, List<Media>> groups;
+                    try {
+                        loaded = LibrarySnapshot.read(this, previous, permission == MediaAccess.FULL);
+                        if (loaded == previous) {
+                            runOnUiThread(() -> {
+                                if (token == epoch && !isDestroyed() && permission != access()) reload();
+                            });
+                            return;
+                        }
+                        if (baseline != null && (previous == null || permission != MediaAccess.FULL))
+                            loaded.reuseUnchanged(baseline);
+                        groups = loaded.group(locked);
+                    } catch (Exception e) {
+                        runOnUiThread(
+                                () -> {
+                                    if (token != epoch || isDestroyed()) return;
+                                    if (notify
+                                            && source != null
+                                            && source.getParent() instanceof PullRefresh pull)
+                                        pull.finish(false);
+                                    refreshing = false;
+                                    if (deletion.checking()) deletion.failedRead();
+                                    else if (!batch.restoreReadFailed()) toast("读取媒体库失败，请检查访问权限");
+                                    if (root.getChildCount() == 0) render();
+                                    else updates.resume();
+                                });
+                        return;
+                    }
+                    var result = loaded.items();
+                    var pairs = new LivePairs(result);
+                    pairs.refresh(result, livePairs);
+                    Runnable apply =
+                            () -> {
+                                if (token != epoch || isDestroyed()) return;
+                                refreshing = false;
+                                // 大图、多选和网络浏览仍持有旧媒体对象，退出后再读取最新状态。
+                                if (viewer != null
+                                        || browsingNetwork()
+                                        || (selection.active
+                                                && !batch.restoring()
+                                                && !deletion.checking())
+                                        || (source != grid && !initial)) {
+                                    deferredReload = true;
+                                    // 读取期间若已切到另一个本地列表，切换时的恢复回调已经过去。
+                                    if (source != grid && canAutoRefresh()) resumeLibrary();
+                                    return;
+                                }
+                                if (permission != access() || !locked.equals(security.lockedAlbums())) {
+                                    reload();
+                                    return;
+                                }
+                                boolean incremental = preserveWaterfall && source == grid
+                                        && !selection.active && !deletion.checking() && !batch.restoring();
+                                snapshot = loaded;
+                                deletion.reconcile(result);
+                                batch.reconcile(result);
+                                recent.clear();
+                                all = result;
+                                livePairs = pairs;
+                                boolean full = access() == MediaAccess.FULL;
+                                thumbnails.schedule(io, "local", result, full);
+                                albums = groups;
+                                if (!incremental || !refreshWaterfall()) render();
+                                // 增量路径不重建网格，也要接续刷新期间积累的媒体通知。
+                                else updates.resume();
+                            };
+                    runOnUiThread(
+                            () -> {
+                                if (token != epoch || isDestroyed()) return;
+                                if (notify
+                                        && source != null
+                                        && source.getParent() instanceof PullRefresh pull
+                                        && grid == source) {
+                                    pull.finish(true);
+                                    new Handler(Looper.getMainLooper()).postDelayed(apply, 480);
+                                } else apply.run();
+                            });
+                });
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (floatingViewer != null) floatingViewer.floating.resize();
+        if (viewer == null && !net.active) render();
+        else if (viewer != null) viewer.resized = true;
+    }
+
+    @Override
+    // Android 13 起在 onCreate 注册系统返回回调，旧版系统仍使用此入口。
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    public void onBackPressed() {
+        if (settingsVisible) {
+            if (settingsPage != null && settingsPage.back()) return;
+            settingsVisible = false;
+            render();
+            return;
+        }
+        if (selection.active) {
+            finishSelection();
+            return;
+        }
+        if (viewer != null) {
+            if (viewer.editor != null) viewer.editor.back();
+            else if (!viewer.dismissInfo()) viewer.transition.back();
+            return;
+        }
+        if (net.active) {
+            net.back();
+            return;
+        }
+        if (album != null) {
+            if (vault.open()) vault.leave();
+            if (album.startsWith("net:")) {
+                if (net.upFolder()) return;
+                net.close();
+                albums.remove(album);
+            }
+            album = null;
+        } else if (tab) tab = false;
+        else {
+            finish();
+            return;
+        }
+        render();
+    }
+
+    // 仅在前台定时清理，切后台后不唤醒进程。
+    private long nextCacheSweep;
+    private final Runnable cacheSweep = new Runnable() {
+        @Override public void run() {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= nextCacheSweep) {
+                nextCacheSweep = now + java.util.concurrent.TimeUnit.HOURS.toMillis(4);
+                io.execute(() -> CacheCleanup.prune(Gallery.this, net));
+            }
+            root.postDelayed(this, nextCacheSweep - now);
+        }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        root.postDelayed(cacheSweep, 3000);
+        updates.start();
+        started = true;
+        updatePreviewVisibility();
+        net.setScanVisible(true);
+        if (viewer != null) viewer.resumeNeighbors();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            recent.clear();
+            if (viewer != null) viewer.pauseNeighbors();
+            if (net != null && net.server != null) net.server.releaseBuffers();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        if (viewer != null) viewer.pauseNeighbors();
+        updatePreviewVisibility();
+        root.removeCallbacks(cacheSweep);
+        coverRatios.flush();
+        security.stop();
+        for (var sheet : List.copyOf(securitySheets)) sheet.cancel();
+        // 只关闭含受保护凭据的配置页，保留当前相册、滚动位置和播放器。
+        net.pauseForm();
+        recent.clear();
+        net.setScanVisible(false);
+        updates.stop();
+        super.onStop();
+    }
+
+    boolean canAutoRefresh() {
+        return !deletion.busy()
+                && !refreshing
+                && (grid == null || grid.getScrollState() == RecyclerView.SCROLL_STATE_IDLE)
+                && !settingsVisible
+                && !selection.active
+                && viewer == null
+                && !browsingNetwork();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (settingsVisible && settingsPage != null) settingsPage.refreshPermissions();
+        if (viewer != null) viewer.floating.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        dragSelection.stop();
+        if (viewer != null && !viewer.floating.active()) viewer.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        generating.shutdown();
+        albumEpoch++;
+        if (viewer != null) viewer.stop();
+        if (floatingViewer != null) floatingViewer.stop();
+        net.close();
+        var target = net.uploadServer;
+        if (target != null) new Thread(() -> {
+            synchronized (target) {
+                target.close();
+            }
+        }).start();
+        if (vault.open()) vault.leave();
+        net.previews.shutdown();
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request == MediaManagement.REVIEW) return;
+        if (request == MediaManagement.SETTINGS) {
+            MediaManagement.returned(this);
+            return;
+        }
+        if (request == PhotoReplacement.REQUEST) {
+            if (viewer != null && viewer.editor != null) viewer.editor.permission(result);
+            return;
+        }
+        if (request == FloatingVideo.REQUEST) return;
+        if (request == APP_SETTINGS) {
+            toast(access().label);
+            reload();
+            return;
+        }
+        if (request == TrashDeletion.REQUEST) {
+            deletion.result(result);
+            return;
+        }
+        if (request == BatchActions.REQUEST) {
+            batch.result(result);
+            return;
+        }
+        if (net.keys.result(request, result, data) || net.coverResult(request, result, data)) return;
+        Runnable action = approved;
+        approved = null;
+        if (result == RESULT_OK && action != null) action.run();
+    }
+
+    // 系统确认收藏操作后，各相册共享同一媒体对象，无需重新查询或重建大图。
+    void favoriteChanged(Media item, boolean value) {
+        boolean filtered = "收藏".equals(album);
+        int removed = filtered ? photos.indexOf(item) : -1;
+        var result = Favorites.apply(item, value, albums.get("收藏"), photos, removed);
+        if (security.locked(item.path)) albums.get("收藏").remove(item);
+        if (viewer == null) {
+            render();
+            return;
+        }
+        switch (result) {
+            case KEEP -> viewer.updateFavorite();
+            case NEXT -> {
+                if (viewer.m == item)
+                    viewer.index = Favorites.nextIndex(viewer.index, photos.size());
+                else viewer.index = photos.indexOf(viewer.m);
+                ((Tiles) grid.getAdapter()).favoriteRemoved(removed);
+                viewer.show();
+            }
+            case EMPTY -> {
+                viewer.close();
+                render();
+            }
+        }
+    }
+
+    void appSettings() {
+        try {
+            startActivityForResult(
+                    new Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())),
+                    APP_SETTINGS);
+        } catch (ActivityNotFoundException e) {
+            toast("请在系统设置中打开 S Picture 的应用权限");
+        }
+    }
+
+    void manageMedia() {
+        MediaAccess state = access();
+        if (state == MediaAccess.FULL) {
+            appSettings();
+            return;
+        }
+        if (state.limited()) {
+            choose(
+                    state.label,
+                    new String[] {"调整可访问的照片和视频", "在系统设置中管理权限"},
+                    i -> {
+                        if (i == 0) ask();
+                        else appSettings();
+                    });
+            return;
+        }
+        boolean retry =
+                Build.VERSION.SDK_INT < 33
+                        ? shouldShowRequestPermissionRationale(
+                                "android.permission.READ_EXTERNAL_STORAGE")
+                        : shouldShowRequestPermissionRationale(
+                                        "android.permission.READ_MEDIA_IMAGES")
+                                || shouldShowRequestPermissionRationale(
+                                        "android.permission.READ_MEDIA_VIDEO");
+        if (prefs.contains("asked") && !retry) {
+            appSettings();
+        } else {
+            choose(
+                    state.label,
+                    new String[] {"允许访问照片和视频", "在系统设置中管理权限"},
+                    i -> {
+                        if (i == 0) ask();
+                        else appSettings();
+                    });
+        }
+    }
+
+    void navigate(boolean albumsTab) {
+        settingsVisible = false;
+        tab = albumsTab;
+        album = null;
+        render();
+    }
+
+    void navigationSurface() {
+        boolean home = album == null && !selection.active;
+        surfaces(
+                selection.active || (home && !wide()) ? Color.WHITE : 0,
+                home && wide() ? dp(72) : 0);
+    }
+
+    View nav() {
+        boolean side = wide();
+        LinearLayout rail = box(side);
+        if (!side) pad(rail, 8, 6);
+        rail.setBackgroundColor(Color.WHITE);
+        for (int i = 0; i < 3; i++) {
+            int n = i;
+            boolean selected = i == (settingsVisible ? 2 : tab ? 1 : 0);
+            LinearLayout cell = box(side);
+            cell.setGravity(CENTER);
+            String name = new String[] {"照片", "相册", "设置"}[i];
+            ImageView icon = new ImageView(this);
+            icon(
+                    icon,
+                    new int[] {R.drawable.ic_photos, R.drawable.ic_albums, R.drawable.ic_settings}
+                            [i]);
+            int ink = selected ? BLUE : MUTED;
+            tint(icon, ink);
+            feedback(cell, side ? 18 : 24, BLUE);
+            if (side && selected) cell.setBackground(shape(ACTIVE, 18));
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (side) {
+                cell.addView(icon, dp(23), dp(23));
+                TextView text = label(name, 12, selected);
+                text.setMaxLines(1);
+                text.setPadding(0, dp(4), 0, 0);
+                text.setGravity(CENTER);
+                text.setTextColor(ink);
+                text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                cell.addView(text, -2, -2);
+            } else {
+                // 图标保持同一基线，选中标记不参与图标的居中计算。
+                var mark = new FrameLayout(this);
+                mark.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), CENTER));
+                if (selected) {
+                    View indicator = new View(this);
+                    indicator.setBackground(shape(BLUE, 2));
+                    var lp =
+                            new FrameLayout.LayoutParams(dp(16), dp(3), BOTTOM | CENTER_HORIZONTAL);
+                    lp.bottomMargin = dp(4);
+                    mark.addView(indicator, lp);
+                }
+                cell.addView(mark, dp(52), dp(50));
+            }
+            selectable(cell);
+            cell.setSelected(selected);
+            cell.setContentDescription(name);
+            taps.bind(
+                    cell,
+                    v -> {
+                        if (selected) return;
+                        if (n == 2) {
+                            settingsVisible = true;
+                            render();
+                        } else navigate(n == 1);
+                    });
+            var slot = new FrameLayout(this);
+            slot.addView(
+                    cell,
+                    new FrameLayout.LayoutParams(side ? dp(60) : -1, dp(side ? 60 : 50), CENTER));
+            if (side) rail.addView(slot, -1, dp(72));
+            else {
+                pad(slot, 3, 0);
+                flex(rail, slot);
+            }
+        }
+        if (!wide()) return rail;
+        // 导航靠上排列，极矮窗口可滚动到最后一项。
+        rail.setGravity(TOP);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.WHITE);
+        scroll.addView(rail, -1, -2);
+        return scroll;
+    }
+
+    boolean hidden(String key) {
+        return !key.startsWith("net:") && prefs.getBoolean("hide:" + key, false);
+    }
+
+    String title(String key) {
+        if (key.startsWith("net:")) {
+            String name = prefs.getString("albumName:" + key, null);
+            return name != null ? name : networkDefault(key);
+        }
+        var list = albums.get(key);
+        if (!key.contains("/") || list == null || list.isEmpty()) return key;
+        return prefs.getString("albumName:" + key, list.get(0).folder);
+    }
+
+    private String networkDefault(String key) {
+        return prefs.getString("albumDefault:" + key, key.substring(4));
+    }
+
+    boolean networkNameTaken(String name, String except) {
+        for (String key : prefs.getAll().keySet())
+            if (key.startsWith("net:") && !key.equals(except) && title(key).equals(name)) return true;
+        return false;
+    }
+
+    // 保持路径作为相册标识，名称变化不会影响文件、排序、封面和相册锁。
+    private void renameAlbum(String path) {
+        var items = albums.get(path);
+        boolean remote = path.startsWith("net:");
+        if (!remote && (items == null || items.isEmpty())) return;
+        String folder = remote ? networkDefault(path) : items.get(0).folder;
+        String slot = "albumName:" + path;
+        var input = new EditText(this);
+        input.setSingleLine();
+        input.setHint(folder);
+        input.setText(title(path));
+        input.selectAll();
+        prompt("修改相册名称", input, "保存", () -> {
+            String name = input.getText().toString().trim();
+            if (remote && networkNameTaken(name.isEmpty() ? folder : name, path)) {
+                input.setError("网络相册名称已存在");
+                return false;
+            }
+            if (!name.equals(folder) && (name.contains("/") || name.contains("\\"))) {
+                input.setError("名称不能包含路径分隔符");
+                return false;
+            }
+            var edit = prefs.edit();
+            if (name.isEmpty() || name.equals(folder)) edit.remove(slot);
+            else edit.putString(slot, name);
+            edit.apply();
+            render();
+            return true;
+        }, null);
+    }
+
+    void hiddenAlbums() {
+        var dialog = sheet();
+        LinearLayout body = sheetBody(dialog, "更多");
+        Tiles items = new Tiles(this, dialog);
+        if (items.getItemCount() == 0) {
+            TextView empty = label("暂无隐藏相册", 15, false);
+            empty.setGravity(CENTER);
+            body.addView(empty, -1, dp(96));
+        } else {
+            RecyclerView list = new RecyclerView(this);
+            pad(list, GUTTER - Tiles.TILE_INSET, 0);
+            body.addView(list, -1, -2);
+            items.attach(list);
+        }
+        dialog.present(body, false);
+    }
+
+    // 加锁后立即重建收藏索引，列表和封面都不能继续引用私密照片。
+    void refreshProtectedAlbums() {
+        var favorites = new ArrayList<Media>();
+        for (Media m : all)
+            if (m.favorite && !m.trash && !security.locked(m.path)) favorites.add(m);
+        albums.put("收藏", favorites);
+        recent.clear();
+        if (album != null && security.locked(album)) leaveProtectedAlbum();
+        render();
+    }
+
+    private void leaveProtectedAlbum() {
+        if (vault.open()) vault.leave();
+        if (viewer != null) viewer.close();
+        selection.clear();
+        if (album != null && album.startsWith("net:")) {
+            net.close();
+            albums.remove(album);
+        }
+        album = null;
+    }
+
+    void openAlbum(String key) {
+        if (key.equals("更多")) {
+            hiddenAlbums();
+            return;
+        }
+        generating.stopAll();
+        security.access(key, () -> {
+            if (VaultStore.TITLE.equals(key)) vault.enter();
+            else if (key.startsWith("net:")) net.open(key);
+            else {
+                album = key;
+                render();
+            }
+        });
+    }
+
+    void options(String key) {
+        boolean remote = key.startsWith("net:");
+        View subfolders = remote ? new ScanRange(this, key).row : null;
+        String lock = security.locked(key) ? "解除相册锁" : "加锁";
+        String toggle = hidden(key) ? "在首页显示" : "从首页隐藏";
+        // 只有相册内的更多菜单提供内容排序，首页长按只管理相册。
+        boolean inside = key.equals(album);
+        var labels = new ArrayList<String>();
+        if (inside) labels.add("排序");
+        labels.add(remote ? (inside ? (NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码") : "修改配置") : toggle);
+        labels.add(lock);
+        labels.add("修改名称");
+        boolean stop = generating.active(key);
+        if (remote && !inside) labels.add(stop ? "停止生成缩略图" : "生成缩略图");
+        if (remote) labels.add("移除网络相册");
+        int resetCover = labels.size();
+        if (!inside && AlbumCovers.hasLocalCover(this, key)) labels.add("还原封面");
+        choose(
+                title(key),
+                labels.toArray(String[]::new),
+                subfolders,
+                index -> {
+                    if (index == resetCover) {
+                        AlbumCovers.resetLocal(this, key);
+                        return;
+                    }
+                    int i = inside ? index : index + 1;
+                    if (remote && !inside && i == 4) {
+                        if (stop) generating.stop(key);
+                        else generating.start(key);
+                        return;
+                    }
+                    if (i == 0) {
+                        SortMenu.show(this, key);
+                        return;
+                    }
+                    if (i == 2) {
+                        security.toggle(key);
+                        return;
+                    }
+                    if (i == 3) {
+                        security.prompt(key, () -> renameAlbum(key));
+                        return;
+                    }
+                    if (remote && i == 1) {
+                        security.prompt(key, () -> {
+                            if (inside) net.editLogin(key);
+                            else net.editConfig(key);
+                        });
+                        return;
+                    }
+                    if (!remote) prefs.edit().putBoolean("hide:" + key, !hidden(key)).apply();
+                    else {
+                        generating.stop(key);
+                        var scope = net.cacheScope(key);
+                        if (floatingViewer != null && scope.equals(floatingViewer.m.scope)) {
+                            floatingViewer.m.removed = true;
+                            if (floatingViewer.videoServer != null) floatingViewer.videoServer.releaseBuffers();
+                        }
+                        security.forget(key);
+                        AlbumDrag.forgetNetwork(this, key);
+                        discardNetworkCache(scope);
+                    }
+                    if (remote && key.equals(album)) {
+                        net.close();
+                        albums.remove(key);
+                    }
+                    album = null;
+                    render();
+                });
+    }
+
+    // 移除相册或更换数据源时，只清理旧配置对应的缓存。
+    void discardNetworkCache(String scope) {
+        io.execute(() -> {
+            DownloadCache.remove(this, scope, null);
+            NetworkCover.removeAlbum(this, scope);
+            DirectoryIndex.remove(this, scope);
+            FolderPreview.clear(this, scope);
+        });
+        thumbnails.schedule(io, scope, List.of(), true);
+    }
+
+    // 系统确认移入回收站后立即清理，即使之后只授予部分媒体权限也不留下旧预览。
+    void discardLocal(List<Media> items) {
+        if (items.isEmpty()) return;
+        for (var item : items) item.removed = true;
+        recent.clear();
+        io.execute(() -> {
+            var ids = new HashSet<String>();
+            for (var item : items) ids.add(item.thumbnailId());
+            thumbnails.removeItems("local", ids);
+        });
+    }
+
+    private boolean refreshing, deferredReload;
+
+    // net.active 只标记相册配置表单与目录选择弹层。
+    private boolean browsingNetwork() {
+        return vault.open() || net.active || (album != null && album.startsWith("net:"));
+    }
+
+    void resumeLibrary() {
+        if (net != null && net.scanning()) root.post(net::resumeScan);
+        if (deferredReload
+                && viewer == null
+                && !selection.active
+                && !browsingNetwork()
+                && !settingsVisible) reload();
+        else updates.resume();
+    }
+
+    boolean refreshLibrary(PullRefresh pull) {
+        if (selection.active || viewer != null || settingsVisible || net.active) return false;
+        if (vault.open()) return false;
+        // 网络目录不依赖本机照片权限。
+        if (album != null && album.startsWith("net:")) return net.refreshAlbum(pull);
+        if (refreshing) return false;
+        if (!allowed()) {
+            manageMedia();
+            return false;
+        }
+        if (album == null || !album.contains("/")) {
+            reload(true);
+            return true;
+        }
+        refreshing = true;
+        int token = ++epoch;
+        AlbumScan.request(this, album, photos, () -> {
+            if (token != epoch || isDestroyed()) return;
+            refreshing = false;
+            if (pull.detached() || viewer != null || selection.active || browsingNetwork()) {
+                pull.finish(false);
+                deferredReload = true;
+                resumeLibrary();
+            } else reload(true);
+        });
+        return true;
+    }
+
+    private void addHeader(LinearLayout body, boolean home) {
+        String heading = album != null ? title(album) : tab ? "相册" : "S Picture";
+        if (net.folders.inside()) heading = AlbumFolders.name(net.folders.path());
+        LinearLayout top = bar(heading, home ? null : this::onBackPressed);
+        body.addView(top, -1, dp(home ? PAGE_HEADER : 56));
+        if (!tab) {
+            if (width() < 360) {
+                ((TextView) top.getChildAt(0))
+                        .setAutoSizeTextTypeUniformWithConfiguration(
+                                17, 29, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            }
+            ViewModes.attach(this, body, top);
+        } else if (home) {
+            top.addView(orderIcon = SortMenu.button(this), dp(48), dp(48));
+            top.addView(button(R.drawable.ic_add, "添加网络相册", () -> net.form()), dp(48), dp(48));
+        } else {
+            if (album.startsWith("net:")) net.display.attach(top);
+            top.addView(orderIcon = SortMenu.button(this), dp(48), dp(48));
+            if ("已删除".equals(album) && !albums.getOrDefault(album, List.of()).isEmpty())
+                top.addView(
+                        button(
+                                R.drawable.ic_more,
+                                "更多",
+                                () ->
+                                        choose(
+                                                "已删除",
+                                                new String[] {deletion.clearLabel()},
+                                                i -> deletion.clear())),
+                        dp(48),
+                        dp(48));
+            else if (!net.folders.inside() && (album.contains("/") || album.startsWith("net:")))
+                top.addView(button(R.drawable.ic_more, "更多", () -> options(album)), dp(48), dp(48));
+        }
+    }
+
+    private final DragSelection dragSelection = new DragSelection(this);
+
+    // 从窗口层接续长按拖选，避免与列表滚动、下拉刷新争抢触摸。
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (dragSelection.handle(event)) return true;
+        return super.dispatchTouchEvent(event);
+    }
+
+    void beginSelection(int index) {
+        Media item = photos.get(index);
+        boolean select = !selection.contains(item);
+        boolean entering = !selection.active;
+        selection.toggle(item);
+        if (entering) {
+            if (!tab && !flow && level < 2) {
+                // 年、月视图省略了部分照片，进入日视图才能逐张选择。
+                anchor = index;
+                render();
+            } else {
+                grid.stopScroll();
+                navigationSurface();
+                selectionBar = new SelectionBar(this, listBody, listNavigation, true);
+                ((Tiles) grid.getAdapter()).selectionChanged();
+            }
+        } else {
+            selectionBar.update();
+            ((Tiles) grid.getAdapter()).refreshMarks(grid);
+        }
+        dragSelection.start(index, select);
+    }
+
+    void finishSelection() {
+        dragSelection.stop();
+        selection.clear();
+        if (selectionBar == null || !selectionBar.restore()) {
+            render();
+            return;
+        }
+        selectionBar = null;
+        navigationSurface();
+        ((Tiles) grid.getAdapter()).selectionChanged();
+        resumeLibrary();
+    }
+
+    private void detachAlbumGrid() {
+        if (grid == null || renderedAlbum == null || grid.getAdapter() == null) return;
+        // 瀑布流保存的分列数组仍由旧布局管理器持有。先分离它，避免清空适配器时连同记录一起清空。
+        grid.setLayoutManager(null);
+        grid.setAdapter(null);
+    }
+
+    // 目录切换沿用同一相册标识，不能把上一层滚动位置套用到下一层。
+    void renderFolder(Parcelable position) {
+        if (grid != null && grid.getAdapter() instanceof Tiles old) old.suspendVisible();
+        detachAlbumGrid();
+        albumPosition = position;
+        render();
+    }
+
+    private List<Media> visibleMedia() {
+        var items = album == null ? new ArrayList<Media>(tab ? 0 : all.size())
+                : new ArrayList<>(albums.getOrDefault(album, List.of()));
+        if (album != null) {
+            AlbumOrder.sortMedia(this, items);
+        }
+        if (!tab) {
+            // 同一相册只取一次隐藏设置，避免为每张照片拼接偏好键。
+            Set<String> excluded = new HashSet<>(security.lockedAlbums());
+            for (String key : albums.keySet())
+                if (hidden(key)) excluded.add(key);
+            for (Media m : all)
+                if (!m.trash && !excluded.contains(m.path)) items.add(m);
+        }
+        return items;
+    }
+
+    // 只对当前本机瀑布流应用增量结果。空状态和布局模式切换仍走完整渲染。
+    private boolean refreshWaterfall() {
+        if (grid == null || settingsVisible || browsingNetwork() || photos.isEmpty()
+                || grid.isComputingLayout() || grid.isLayoutSuppressed()
+                || !(grid.getAdapter() instanceof Tiles tiles) || !tiles.water
+                || tiles.windowWidth != width() || !Objects.equals(renderedAlbum, album)) return false;
+        var next = visibleMedia();
+        return !next.isEmpty() && tiles.updateWaterfall(next);
+    }
+
+    void render() {
+        dragSelection.stop();
+        int secure = WindowManager.LayoutParams.FLAG_SECURE;
+        getWindow().setFlags(security.locked(album) ? secure : 0, secure);
+        // 离开网络相册后，丢弃仍在连接或读取目录的请求。
+        if (net != null
+                && net.server != null
+                && !net.active
+                && (settingsVisible || !tab || album == null || !album.startsWith("net:")))
+            net.close();
+        if (album != null
+                && album.equals(renderedAlbum)
+                && grid != null
+                && grid.getChildCount() > 0)
+            albumPosition = grid.getLayoutManager().onSaveInstanceState();
+        else if (!Objects.equals(renderedAlbum, album)) albumPosition = null;
+        TileTransition change = !settingsVisible && Objects.equals(renderedAlbum, album)
+                ? TileTransition.capture(this) : null;
+        // 离开相册时释放所有网格订阅，包括仍在执行的本机 Glide 请求。
+        if (grid != null && grid.getAdapter() instanceof Tiles old) old.suspendVisible();
+        detachAlbumGrid();
+        net.previews.listVisible(started && !settingsVisible && viewer == null);
+        if (!Objects.equals(renderedAlbum, album)) {
+            albumEpoch++;
+            if (security.locked(renderedAlbum)) {
+                recent.clear();
+                com.bumptech.glide.Glide.get(this).clearMemory();
+            }
+        }
+        renderedAlbum = album;
+        albumAnchor.remember(grid);
+        if (grid != null && grid.getAdapter() instanceof Tiles old && old.albums) coverRatios.flush();
+        if (currentPhotoLayout >= 0 && grid != null) {
+            PhotoAnchor position = PhotoAnchor.capture(grid, photos);
+            if (position != null) photoPositions.put(currentPhotoLayout, position);
+        }
+        currentPhotoLayout = settingsVisible || tab ? -1 : flow ? 3 : selection.active ? 2 : level;
+        background(BG);
+        navigationSurface();
+        orderIcon = null;
+        if (settingsPage != null) settingsPage.detach(!settingsVisible);
+        root.removeAllViews();
+        boolean home = album == null;
+        LinearLayout shell = box(!wide()), body = box(true);
+        root.addView(shell);
+
+        listBody = body;
+        listNavigation = !selection.active && home ? nav() : null;
+        if (listNavigation != null && wide()) shell.addView(listNavigation, dp(72), -1);
+        flex(shell, body);
+        if (listNavigation != null && !wide()) shell.addView(listNavigation, -1, dp(64));
+        if (settingsVisible) {
+            grid = null;
+            if (settingsPage == null) settingsPage = new SettingsPage(this);
+            settingsPage.attach(body);
+            return;
+        }
+        grid = new RecyclerView(this);
+        if (!selection.active) addHeader(body, home);
+        photos = visibleMedia();
+        pad(grid, GUTTER - Tiles.TILE_INSET, 0);
+        View content = grid;
+        if (!selection.active && !vault.open() && (!home || tab || !photos.isEmpty())) {
+            var pull = new PullRefresh(this, grid);
+            flex(body, pull);
+            content = pull;
+        } else {
+            flex(body, grid);
+        }
+        selectionBar = selection.active ? new SelectionBar(this, body, null, false) : null;
+        Tiles tiles = new Tiles(this);
+        boolean drillDown = anchor >= 0;
+        tiles.attach(grid);
+        resumeLibrary();
+        boolean changing = change != null && change.prepare(grid, tiles, body);
+        if (!changing && !selection.active) reveal(content);
+        if (!changing && !tab && !drillDown && photoPositions.containsKey(currentPhotoLayout))
+            photoPositions.get(currentPhotoLayout).restore(grid, tiles);
+        if (tiles.albums) albumAnchor.restore(grid, tiles);
+        if (!changing && album != null && albumPosition != null && !drillDown)
+            grid.getLayoutManager().onRestoreInstanceState(albumPosition);
+        if (tiles.getItemCount() == 0) {
+            if (content instanceof PullRefresh pull) body = pull.emptyPanel();
+            else body.removeView(grid);
+            if (album != null && album.startsWith("net:")) {
+                net.attachEmptyAlbum(body, album);
+                return;
+            }
+            if (vault.open()) {
+                var empty = label(albums.containsKey(album) ? "暂无加密照片和视频" : "正在读取", 16, false);
+                empty.setGravity(CENTER);
+                empty.setTextColor(Screen.MUTED);
+                flex(body, empty);
+                return;
+            }
+            if ("收藏".equals(album) && allowed()) {
+                LinearLayout panel = box(true);
+                panel.setGravity(CENTER);
+                pad(panel, 20, 16);
+                ImageView star = new ImageView(this);
+                icon(star, R.drawable.ic_heart);
+                tint(star, BLUE);
+                panel.addView(star, dp(36), dp(36));
+                var title = label("还没有收藏", 19, true);
+                title.setGravity(CENTER);
+                pad(title, 0, 10);
+                panel.addView(title, -1, -2);
+                var hint = label("打开照片或视频，在“更多”中点“收藏”", 14, false);
+                hint.setGravity(CENTER);
+                hint.setTextColor(0xff526476);
+                panel.addView(hint, -1, -2);
+                var browse = label("去浏览", 15, true);
+                browse.setGravity(CENTER);
+                browse.setTextColor(Color.WHITE);
+                browse.setBackground(shape(BLUE, 16));
+                taps.bind(browse, v -> navigate(false));
+                browse.setMinWidth(dp(128));
+                browse.setMinHeight(dp(48));
+                pad(browse, 16, 8);
+                var params = new LinearLayout.LayoutParams(-2, -2);
+                params.topMargin = dp(24);
+                panel.addView(browse, params);
+                // 窄屏允许说明换行，横屏或大字号时仍能滚动到按钮。
+                ScrollView scroll = new ScrollView(this);
+                scroll.setFillViewport(true);
+                scroll.addView(panel, -1, -2);
+                flex(body, scroll);
+                return;
+            }
+            TextView empty =
+                    label(
+                            allowed() ? ("已删除".equals(album) ? "回收站为空" : "暂无照片和视频") : "允许访问照片和视频",
+                            16,
+                            false);
+            empty.setGravity(CENTER);
+            taps.bind(
+                    empty,
+                    v -> {
+                        if (allowed()) reload();
+                        else manageMedia();
+                    });
+            flex(body, empty);
+        }
+    }
+
+    void open(int index) {
+        generating.stopAll();
+        viewer = new Viewer(this, index);
+        updatePreviewVisibility();
+        viewer.show();
+    }
+}

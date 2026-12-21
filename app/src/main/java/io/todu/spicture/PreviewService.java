@@ -1,0 +1,62 @@
+package io.todu.spicture;
+
+import android.app.*;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.IBinder;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/** 手动补图期间维持前台服务。通知不暴露相册名、服务器地址和文件名。 */
+public final class PreviewService extends Service {
+    private static final String CHANNEL = "album_previews";
+    private static final Set<AlbumPreviews> owners = new HashSet<>();
+    private static PreviewService running;
+
+    static boolean begin(Gallery g, AlbumPreviews owner) {
+        if (!owners.add(owner)) return true;
+        try {
+            g.startForegroundService(new Intent(g, PreviewService.class));
+            return true;
+        } catch (IllegalStateException | SecurityException unavailable) {
+            owners.remove(owner);
+            return false;
+        }
+    }
+
+    static void end(AlbumPreviews owner) {
+        owners.remove(owner);
+        if (owners.isEmpty() && running != null) running.stopSelf();
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        var manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(
+                CHANNEL, "生成缩略图", NotificationManager.IMPORTANCE_LOW));
+        var open = new Intent(this, Gallery.class).addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        var notification = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_cloud)
+                .setContentTitle("正在生成缩略图")
+                .setContentText("长按网络相册可停止")
+                .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+                .setOngoing(true).build();
+        startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        running = this;
+        if (owners.isEmpty()) stopSelf(id);
+        return START_NOT_STICKY;
+    }
+
+    @Override public void onTimeout(int id, int type) {
+        for (var owner : Set.copyOf(owners)) owner.stopAll();
+        stopSelf();
+    }
+
+    @Override public void onDestroy() {
+        if (running == this) running = null;
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+}

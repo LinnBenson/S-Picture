@@ -1,0 +1,6 @@
+本应用使用 VideoLAN 发布的 LibVLC Android 3.7.8 共享库，未经修改。
+Copyright © VLC authors and VideoLAN
+许可原文见 libvlc-LGPL-2.1.txt。该组件不提供任何担保。
+项目源码 https://code.videolan.org/videolan/libvlcjni
+上游源码 https://code.videolan.org/videolan/vlc
+构建依赖 https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/

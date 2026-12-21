@@ -1,0 +1,141 @@
+package io.todu.spicture;
+
+import com.jcraft.jsch.ChannelSftp;
+import com.jcraft.jsch.SftpException;
+
+import java.io.*;
+import java.util.UUID;
+
+import jcifs.smb.SmbFile;
+
+/** 在同一目录写入独立临时文件，关闭并核实后再改名，避免留下可见的半成品。 */
+final class ServerUpload {
+    private final Server server;
+    private final ChannelSftp channel;
+    private final String directory;
+
+    ServerUpload(Server server, ChannelSftp channel, String directory) throws IOException {
+        this.server = server;
+        this.channel = channel;
+        this.directory = directory;
+        if (!directory.startsWith("/") || !directory.endsWith("/") || directory.contains("/../")
+                || directory.contains("/./") || unsafe(directory)
+                || (server.dav == null && channel == null && directory.equals("/"))) throw new IOException();
+    }
+
+    private boolean unsafe(String value) {
+        if (server.dav != null || channel != null) return value.contains("\\");
+        return value.contains("*") || value.contains("?") || value.contains("\\")
+                || value.contains("#") || value.contains("%") || value.contains(":");
+    }
+
+    void put(Media item, InputStream input, boolean move, TransferBytes bytes) throws Exception {
+        put(item, input, move, bytes, 0);
+    }
+
+    void put(Media item, InputStream input, boolean move, TransferBytes bytes, long modified) throws Exception {
+        String name = item.name;
+        if (name.isEmpty() || name.startsWith(".") || name.contains("/") || unsafe(name))
+            throw new IOException("文件名无效");
+        String temp = directory + ".spicture-" + UUID.randomUUID() + ".part";
+        if (server.dav != null) server.dav.upload(item, input, move, bytes, temp, directory, modified);
+        else if (channel != null) sftp(item, input, move, bytes, temp, modified);
+        else smb(item, input, move, bytes, temp, modified);
+    }
+
+    private String available(String name) throws Exception {
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) dot = name.length();
+        for (int i = 0; i < 10000; i++) {
+            String path = directory + (i == 0 ? name
+                    : name.substring(0, dot) + " (" + i + ")" + name.substring(dot));
+            if (channel == null) {
+                try (SmbFile file = server.smbFile(path)) {
+                    if (!file.exists()) return path;
+                }
+            } else {
+                try {
+                    channel.lstat(SftpFiles.literal(path));
+                } catch (SftpException e) {
+                    if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) return path;
+                    throw e;
+                }
+            }
+        }
+        throw new IOException("同名文件过多");
+    }
+
+    private void smb(Media item, InputStream input, boolean move, TransferBytes bytes, String temp, long modified)
+            throws Exception {
+        try (var file = server.smbFile(temp)) {
+            file.createNewFile();
+            boolean published = false;
+            try {
+                try (var out = file.openOutputStream()) {
+                    bytes.copy(input, out);
+                }
+                // 重新打开以避开创建时的文件属性缓存。
+                try (var written = server.smbFile(temp)) {
+                    if (written.length() != item.size) throw new IOException();
+                    if (move) {
+                        try (var in = written.openInputStream()) {
+                            bytes.verify(in);
+                        }
+                    }
+                }
+                // 在临时文件上设置时间，避免覆盖完成后误改其他客户端的新版本。
+                if (modified > 0) {
+                    try {
+                        file.setLastModified(modified);
+                    } catch (IOException ignored) {
+                        // 共享目录可能允许上传但禁止更改属性。
+                    }
+                }
+                try (var target = server.smbFile(available(item.name))) {
+                    bytes.check();
+                    file.renameTo(target, false);
+                    published = true;
+                }
+            } finally {
+                if (!published) file.delete();
+            }
+        }
+    }
+
+    private void sftp(Media item, InputStream input, boolean move, TransferBytes bytes, String temp, long modified)
+            throws Exception {
+        boolean published = false;
+        try {
+            try (var out = channel.put(SftpFiles.literal(temp))) {
+                bytes.copy(input, out);
+            }
+            if (channel.lstat(SftpFiles.literal(temp)).getSize() != item.size) throw new IOException();
+            if (move) {
+                try (var in = channel.get(SftpFiles.literal(temp))) {
+                    bytes.verify(in);
+                }
+            }
+            // SFTP v3 以无符号秒数传输时间。
+            long seconds = modified / 1000;
+            if (seconds > 0 && seconds <= 0xffffffffL) {
+                try {
+                    channel.setMtime(SftpFiles.literal(temp), (int) seconds);
+                } catch (SftpException ignored) {
+                    // 服务端不支持 SETSTAT 时仍允许完成写入。
+                }
+            }
+            String target = available(item.name);
+            bytes.check();
+            SftpFiles.rename(channel, temp, target);
+            published = true;
+        } finally {
+            if (!published) {
+                try {
+                    channel.rm(SftpFiles.literal(temp));
+                } catch (SftpException ignored) {
+                    // 断线时保留原始写入错误。
+                }
+            }
+        }
+    }
+}

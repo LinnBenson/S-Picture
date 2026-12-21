@@ -1,0 +1,140 @@
+package io.todu.spicture;
+
+import android.animation.ValueAnimator;
+import android.graphics.Rect;
+import android.graphics.RenderNode;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.*;
+
+import androidx.core.view.OneShotPreDrawListener;
+import androidx.recyclerview.widget.*;
+
+import java.util.*;
+
+/** 同一列表重建时只记录可见卡片，按内容匹配新位置，不依赖可能变化的行号。 */
+final class TileTransition {
+    private record Key(int type, Object id) {}
+    private record Card(int position, Rect bounds, RenderNode node) {}
+    private final Map<Key, Card> before = new LinkedHashMap<>();
+    private final int size;
+    private final boolean atTop;
+
+    private TileTransition(RecyclerView grid, Tiles tiles) {
+        size = tiles.rows.size();
+        atTop = PhotoAnchor.atTop(grid);
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View child = grid.getChildAt(i);
+            int pos = grid.getChildAdapterPosition(child);
+            if (pos < 0 || child.getBottom() <= 0 || child.getTop() >= grid.getHeight()) continue;
+            Key key = key(tiles, pos);
+            if (key == null) continue;
+            Rect rect = new Rect();
+            child.getHitRect(rect);
+            if (rect.isEmpty()) continue;
+            // 记录绘制命令，避免为高分辨率屏幕分配整屏位图。
+            RenderNode node = new RenderNode("Tile");
+            node.setPosition(0, 0, child.getWidth(), child.getHeight());
+            child.draw(node.beginRecording());
+            node.endRecording();
+            before.put(key, new Card(pos, rect, node));
+        }
+    }
+
+    static TileTransition capture(Gallery g) {
+        RecyclerView grid = g.grid;
+        if (grid == null || !grid.isShown() || !grid.isHardwareAccelerated()
+                || !ValueAnimator.areAnimatorsEnabled() || grid.getChildCount() == 0
+                || !(grid.getAdapter() instanceof Tiles old) || g.anchor >= 0
+                || old.windowWidth != g.width()
+                || old.windowHeight != g.getResources().getConfiguration().screenHeightDp
+                || old.albums != (g.tab && g.album == null)
+                || old.water != (g.tab ? g.album != null : g.flow)
+                || old.timeline && old.level != (g.selection.active ? 2 : g.level)) return null;
+        return new TileTransition(grid, old);
+    }
+
+    private static Key key(Tiles tiles, int pos) {
+        var row = tiles.rows.get(pos);
+        if (row.key() != null) return new Key(1, row.key());
+        if (row.text() != null) return new Key(2, row.text());
+        var photos = tiles.g.photos;
+        if (row.index() < 0 || row.index() >= photos.size()) return null;
+        Media m = photos.get(row.index());
+        return new Key(3, m.remote != null ? m.remote : m.uri);
+    }
+
+    // 滚动后优先锚定仍存在的照片；在列表顶部则保留展示新增首项的空间。
+    boolean prepare(RecyclerView grid, Tiles tiles, ViewGroup body) {
+        if (before.isEmpty()) return false;
+        // 年月视图可能只换了代表照片，行数不变时也要比较屏内内容。
+        if (size == tiles.rows.size() && before.entrySet().stream().allMatch(entry ->
+                entry.getKey().equals(key(tiles, entry.getValue().position)))) return false;
+        if (!tiles.albums && !atTop) {
+            // 常见的单项增删只在旧位置附近查找，避免从头遍历大型相册。
+            int first = before.values().iterator().next().position;
+            int start = Math.max(0, first - Math.abs(size - tiles.rows.size()) - 32);
+            for (int i = start; i < tiles.rows.size(); i++) {
+                Card card = before.get(key(tiles, i));
+                if (card == null) continue;
+                int offset = card.bounds.top - grid.getPaddingTop();
+                if (grid.getLayoutManager() instanceof StaggeredGridLayoutManager flow)
+                    flow.scrollToPositionWithOffset(i, offset);
+                else ((GridLayoutManager) grid.getLayoutManager()).scrollToPositionWithOffset(i, offset);
+                break;
+            }
+        }
+        OneShotPreDrawListener.add(body, () -> play(grid, tiles, body));
+        return true;
+    }
+
+    private void play(RecyclerView grid, Tiles tiles, ViewGroup body) {
+        if (tiles.g.grid != grid || grid.getAdapter() != tiles) return;
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View child = grid.getChildAt(i);
+            int pos = grid.getChildAdapterPosition(child);
+            if (pos < 0) continue;
+            Card card = before.remove(key(tiles, pos));
+            Rect from = card == null ? null : card.bounds;
+            if (from != null && from.left == child.getLeft() && from.top == child.getTop()
+                    && from.right == child.getRight() && from.bottom == child.getBottom()) continue;
+            move(child, from);
+        }
+        // 空列表隐藏网格后，最后一张卡片在刷新容器内淡出。
+        ViewGroup host = grid.isShown() ? grid
+                : grid.getParent() instanceof PullRefresh pull ? pull : body;
+        for (Card card : before.values()) fade(host, card, host == grid ? 0 : grid.getTop());
+    }
+
+    private static void move(View child, Rect from) {
+        if (child.getWidth() == 0 || child.getHeight() == 0) return;
+        AnimationSet set = new AnimationSet(true);
+        if (from == null) {
+            set.addAnimation(new AlphaAnimation(0, 1));
+            set.addAnimation(new ScaleAnimation(.95f, 1, .95f, 1,
+                    child.getWidth() / 2f, child.getHeight() / 2f));
+            set.setStartOffset(55);
+        } else {
+            set.addAnimation(new ScaleAnimation((float) from.width() / child.getWidth(), 1,
+                    (float) from.height() / child.getHeight(), 1));
+            set.addAnimation(new TranslateAnimation(from.left - child.getLeft(), 0,
+                    from.top - child.getTop(), 0));
+        }
+        set.setDuration(from == null ? 160 : 230);
+        set.setInterpolator(new DecelerateInterpolator());
+        child.startAnimation(set);
+    }
+
+    private static void fade(ViewGroup host, Card card, int offset) {
+        View ghost = new View(host.getContext()) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                if (canvas.isHardwareAccelerated()) canvas.drawRenderNode(card.node);
+            }
+        };
+        Rect r = card.bounds;
+        ghost.layout(r.left, r.top + offset, r.right, r.bottom + offset);
+        host.getOverlay().add(ghost);
+        ghost.animate().alpha(0).scaleX(.88f).scaleY(.88f).setDuration(140)
+                .withEndAction(() -> host.getOverlay().remove(ghost)).start();
+    }
+}

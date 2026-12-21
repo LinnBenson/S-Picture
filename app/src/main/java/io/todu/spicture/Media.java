@@ -1,0 +1,192 @@
+package io.todu.spicture;
+
+import android.content.*;
+import android.net.Uri;
+import android.provider.MediaStore;
+
+import java.time.*;
+import java.util.*;
+
+final class Media {
+    final String name, folder, path, mime;
+    final long time, size;
+    final int width, height;
+    volatile int sourceEdge;
+    // 仅在当前文件版本经系统原图解码后复用普通预览。
+    boolean checkedSdr;
+    final boolean trash;
+    boolean favorite;
+    final LocalDate day;
+    volatile Uri uri;
+    VaultStore.Entry vault;
+    String remote, remoteTag;
+    // 仅随当前媒体对象保留，不把传输校验值写入相册配置。
+    volatile byte[] transferredDigest, sftpHeader;
+    volatile String autoCoverAlbum;
+    // 记录最近一次缩略图加载结果，是否重试由队列按文件版本判断。
+    boolean previewFailed;
+    volatile boolean removed;
+    // 媒体列表比网格卡片存活更久，不通过回调持有已离屏的视图。
+    volatile java.lang.ref.WeakReference<java.util.function.Consumer<android.graphics.Bitmap>> firstFrame;
+    // 网络目录没有原图尺寸，复用缩略图比例，不改变缓存标识。
+    float previewRatio = 1;
+    // 只有索引或解码结果能确认比例，首次显示的正方形占位不算。
+    boolean ratioKnown;
+    String scope = "local";
+    long modified;
+    private volatile String identity, version;
+
+    // 网络和加密图片可能缺少尺寸，只读取本地文件头，避免把预览像素当作原图尺寸。
+    void readSourceEdge(ContentResolver resolver, Uri source) {
+        try (var input = resolver.openInputStream(source)) {
+            var options = new android.graphics.BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeStream(input, null, options);
+            if (source.equals(uri) && options.outWidth > 0 && options.outHeight > 0)
+                sourceEdge = Math.max(options.outWidth, options.outHeight);
+        } catch (java.io.IOException | RuntimeException ignored) {
+            // 文件已移走或格式不支持时仍允许自由缩放。
+        }
+    }
+
+    String thumbnailId() {
+        if (identity == null)
+            identity = scope + "." + ThumbnailStore.hash(remote != null ? remote : uri.toString());
+        return identity;
+    }
+
+    String contentKey() {
+        if (version == null)
+            version =
+                    thumbnailId()
+                            + "."
+                            + ThumbnailStore.hash(
+                                    modified + ":" + time + ":" + size + ":" + width + ":" + height
+                                            + ":" + mime + ":" + name + ":" + trash
+                                            + (remoteTag == null ? "" : ":" + remoteTag)
+                                            + (video() ? ":frame2" : ""));
+        return version;
+    }
+
+    // 三星 SEF 视频不一定延伸至文件尾，单独保存视频起点。
+    volatile long samsungOffset = -1;
+    volatile long motion;
+    // 独立配对的视频没有内嵌偏移，不能把它的长度交给安卓实况裁切流程。
+    volatile Media pairedVideo;
+    volatile String liveId;
+
+    boolean live() {
+        return motion > 0 || pairedVideo != null && !pairedVideo.removed;
+    }
+
+    volatile long duration;
+
+    static String clock(long ms) {
+        long seconds = ms / 1000;
+        return seconds >= 3600
+                ? String.format(
+                        Locale.ROOT,
+                        "%d:%02d:%02d",
+                        seconds / 3600,
+                        seconds / 60 % 60,
+                        seconds % 60)
+                : String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+    }
+
+    Media(
+            Uri uri,
+            String name,
+            String path,
+            String mime,
+            long time,
+            long size,
+            int width,
+            int height,
+            boolean favorite,
+            boolean trash) {
+        this.uri = uri;
+        this.name = name;
+        this.path = path;
+        String[] parts = path.split("/");
+        folder = parts.length == 0 ? "照片" : parts[parts.length - 1];
+        this.mime = mime;
+        this.time = time;
+        this.size = size;
+        this.width = width;
+        this.height = height;
+        sourceEdge = Math.max(width, height);
+        this.favorite = favorite;
+        this.trash = trash;
+        day = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
+    boolean video() {
+        return mime.startsWith("video/");
+    }
+
+    // 一次查询合并照片和视频，已删除项目只在回收站展示。
+    static android.os.Bundle queryArgs(Long since) {
+        var args = new android.os.Bundle();
+        args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE);
+        args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "media_type IN (1,3)"
+                + (since == null ? "" : " AND generation_modified > " + since));
+        return args;
+    }
+
+    static List<Media> read(ContentResolver resolver, String volumeName, Long since) {
+        List<Media> result = new ArrayList<>();
+        String[] fields = {
+            "_id",
+            "_display_name",
+            "relative_path",
+            "mime_type",
+            "datetaken",
+            "date_modified",
+            "_size",
+            "width",
+            "height",
+            "is_favorite",
+            "is_trashed",
+            "orientation",
+            "volume_name",
+            "duration",
+            "generation_modified"
+        };
+        var args = queryArgs(since);
+        try (var c =
+                resolver.query(MediaStore.Files.getContentUri(volumeName), fields, args, null)) {
+            if (c == null) throw new IllegalStateException("媒体库查询失败");
+            while (c.moveToNext()) {
+                if (c.isNull(1)) continue;
+                String name = c.getString(1);
+                String mime = MediaFormats.resolve(name, c.getString(3));
+                if (mime == null) continue;
+                String volume = c.getString(12);
+                Uri base =
+                        mime.startsWith("video/")
+                                ? MediaStore.Video.Media.getContentUri(volume)
+                                : MediaStore.Images.Media.getContentUri(volume);
+                boolean rotate = c.getInt(11) % 180 != 0;
+                long taken = c.getLong(4);
+                Media item =
+                        new Media(
+                                ContentUris.withAppendedId(base, c.getLong(0)),
+                                name,
+                                Objects.toString(c.getString(2), "照片"),
+                                mime,
+                                taken > 0 ? taken : c.getLong(5) * 1000,
+                                c.getLong(6),
+                                c.getInt(rotate ? 8 : 7),
+                                c.getInt(rotate ? 7 : 8),
+                                c.getInt(9) != 0,
+                                c.getInt(10) != 0);
+                item.duration = c.getLong(13);
+                item.modified = c.getLong(14);
+                result.add(item);
+            }
+        }
+        // 增量记录由 LibrarySnapshot 合并后统一稳定排序，保留同一时间的原始顺序。
+        if (since == null) result.sort(Comparator.comparingLong((Media m) -> m.time).reversed());
+        return result;
+    }
+}

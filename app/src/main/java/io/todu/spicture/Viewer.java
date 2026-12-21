@@ -1,0 +1,925 @@
+package io.todu.spicture;
+
+import static android.view.Gravity.*;
+
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.Priority;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+
+/** 详情页只有一个正在展示的媒体，左右各保留一张低分辨率静态预览。 */
+final class Viewer {
+    final Gallery g;
+    final PhotoHdr hdr = new PhotoHdr();
+    // Android 14 在退出实况播放或编辑后复用当前页的过渡图。
+    private Bitmap hdrBase;
+    private int measuredWidth, measuredHeight;
+    private android.graphics.Insets safe = android.graphics.Insets.NONE;
+    final FrameLayout layer, stage, canvas, mediaLayer;
+    int index;
+    boolean dark, muted, resized;
+    private final boolean waterfall;
+    private boolean autoStart;
+    final FloatingVideo floating = new FloatingVideo(this);
+    private int resumeTime;
+    View video;
+    private final DetailLoading loading = new DetailLoading(this);
+    private FirstVideoFrame frameListener;
+    private boolean openingVideo;
+    VideoStartup startup;
+    VideoControl player;
+    Server videoServer;
+    private java.io.File heldDownload;
+    Media m;
+    LinearLayout top, controls, shortcuts;
+    private ImageView favorite;
+    private TextView counter, filename;
+    ImageView image, liveBadge;
+    private ImageView previous, next, preview;
+    TextView state;
+    // 控制栏从加载开始就存在，手势和悬浮窗只使用已就绪的播放器。
+    Playback videoBar, playback;
+    Motion motion;
+    InfoPanel info;
+    final ViewerTransition transition = new ViewerTransition(this);
+    final PhotoGestures gestures;
+    final OriginalWindow originals;
+    PhotoEditor editor;
+
+    Viewer(Gallery g, int index) {
+        originals = new OriginalWindow(this, g);
+        this.g = g;
+        this.index = index;
+        waterfall = g.grid.getAdapter() instanceof Tiles tiles && tiles.water;
+        if (waterfall) {
+            // 不让惯性滚动和异步测量在大图背后改变各列的起点。
+            g.grid.stopScroll();
+            g.grid.suppressLayout(true);
+        }
+        layer =
+                new FrameLayout(g) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        int width = MeasureSpec.getSize(w), height = MeasureSpec.getSize(h);
+                        // 在测量子视图之前确定布局，旋转首帧就按新窗口预留空间。
+                        if (width != measuredWidth || height != measuredHeight) {
+                            measuredWidth = width;
+                            measuredHeight = height;
+                            if (controls != null) {
+                                resizeControls();
+                                if (info != null) info.windowSize(width, height);
+                            }
+                        }
+                        super.onMeasure(w, h);
+                    }
+                };
+        // 系统栏临时滑出时仍使用稳定边距，仅控件避让，媒体铺满窗口。
+        layer.setOnApplyWindowInsetsListener((view, insets) -> {
+            var next = insets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            if (!safe.equals(next)) {
+                safe = next;
+                fitLayer();
+                if (controls != null) resizeControls();
+            }
+            return insets;
+        });
+        stage = new FrameLayout(g);
+        canvas = new FrameLayout(g);
+        // 翻页移动整个画布，缩放仅作用于媒体和预览，加载指示器保持原尺寸。
+        mediaLayer = new FrameLayout(g);
+        layer.addView(stage);
+        stage.addView(canvas);
+        g.root.setClipToPadding(false);
+        g.root.addView(layer);
+        layer.requestApplyInsets();
+        gestures = new PhotoGestures(this);
+        mediaLayer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> gestures.videoLayout());
+        layer.setOnTouchListener(gestures);
+        g.taps.bind(layer, v -> toggleBars());
+        stage.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, or, ob) -> {
+                    if (r - l != or - ol) offset(0);
+                });
+    }
+
+    void pause() {
+        autoStart = false;
+        endLive();
+        if (playback != null) playback.pause();
+    }
+
+    void stop() {
+        if (editor != null) editor.detach();
+        clearPage();
+        originals.clear();
+    }
+
+    private void clearPage() {
+        transition.cancel();
+        gestures.cancelTap();
+        if (motion != null) {
+            motion.release();
+            motion = null;
+        }
+        hdr.reset(g);
+        hdrBase = null;
+        if (info != null) info.remove();
+        if (state != null) MediaLoad.unbind(state);
+        if (preview != null) preview.animate().cancel();
+        for (ImageView item : new ImageView[] {image, preview, previous, next})
+            if (item != null && !g.isDestroyed()) Glide.with(g).clear(item);
+        previous = next = preview = null;
+        stopMovie();
+        DownloadCache.release(g, heldDownload);
+        heldDownload = null;
+        floating.remove();
+        resumeTime = 0;
+    }
+
+    void waitForVideo() {
+        if (video != null) loading.waitFor(350);
+    }
+
+    void videoLoading(boolean active) {
+        if (active) waitForVideo();
+        else if (!openingVideo) loading.clear();
+    }
+
+    void photoLoading(ImageView target, boolean active) {
+        if (target != image || m.video()) return;
+        if (active) loading.waitFor(200);
+        else loading.clear();
+    }
+
+    void watchTexture(TextureView view) {
+        if (view == video && openingVideo) frameListener = new FirstVideoFrame(this, view);
+    }
+
+    void videoFrame(View view) {
+        if (view != video || !ownsPlayback() || !openingVideo) return;
+        openingVideo = false;
+        // 首帧可能早于就绪事件，仍在缓冲时保留超时保护。
+        if (!(view instanceof Media3Video remote) || !remote.buffering()) loading.clear();
+        if (frameListener != null) frameListener.detach();
+        frameListener = null;
+        m.previewFailed = false;
+        if (startup != null) startup.rendered();
+        DetailThumbnail.video(g, m, view);
+        if (preview == null) return;
+        ImageView cover = preview;
+        cover.animate().alpha(0).setDuration(110).withEndAction(() -> {
+            if (preview == cover) removePreview();
+        }).start();
+    }
+
+    private void stopMovie() {
+        openingVideo = false;
+        if (frameListener != null) frameListener.detach();
+        frameListener = null;
+        loading.clear();
+        if (videoBar != null) videoBar.release();
+        videoBar = playback = null;
+        if (video != null) {
+            if (video instanceof Media3Video remote) remote.release();
+            else if (video instanceof MpgVideo mpg) mpg.release();
+            else ((VideoView) video).stopPlayback();
+            if (video.getParent() instanceof ViewGroup parent) parent.removeView(video);
+        }
+        player = null;
+        video = null;
+    }
+
+    void close() {
+        gestures.cancel();
+        stop();
+        returnToAlbum();
+    }
+
+    boolean ownsPlayback() {
+        return g.viewer == this || g.floatingViewer == this;
+    }
+
+    // 移除详情层，保留已转移到独立窗口的播放器和控制条。
+    void detachForPlayback() {
+        g.floatingViewer = this;
+        transition.cancel();
+        gestures.cancel();
+        originals.clear();
+        for (ImageView neighbor : new ImageView[] {previous, next})
+            if (neighbor != null) Glide.with(g).clear(neighbor);
+        previous = next = null;
+        returnToAlbum();
+    }
+
+    private void returnToAlbum() {
+        g.immersiveMedia(false);
+        g.background(Screen.BG);
+        g.root.removeView(layer);
+        g.root.setClipToPadding(true);
+        g.viewer = null;
+        if (waterfall) g.grid.suppressLayout(false);
+        g.updatePreviewVisibility();
+        g.navigationSurface();
+        g.resumeLibrary();
+        alignAlbum();
+        if (resized) {
+            if (waterfall) restoreWaterfall();
+            else {
+                g.anchor = index;
+                g.render();
+            }
+        }
+    }
+
+    // 播放期间可能横竖屏来回切换。只有最终列宽变化才重排，沿用原来可见的卡片及其偏移。
+    private void restoreWaterfall() {
+        var grid = g.grid;
+        var tiles = (Tiles) grid.getAdapter();
+        if (tiles.windowWidth == g.width()) return;
+        int position = Integer.MAX_VALUE, offset = 0;
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            View child = grid.getChildAt(i);
+            int row = grid.getChildAdapterPosition(child);
+            if (row < 0 || row >= position || child.getBottom() <= grid.getPaddingTop()) continue;
+            position = row;
+            offset = child.getTop() - grid.getPaddingTop();
+        }
+        g.render();
+        if (position < g.grid.getAdapter().getItemCount()
+                && g.grid.getLayoutManager() instanceof androidx.recyclerview.widget.StaggeredGridLayoutManager flow)
+            flow.scrollToPositionWithOffset(position, offset);
+    }
+
+    // 翻页到屏外项目后，在相册露出前定位，避免退出动画结束时再跳动。
+    void alignAlbum() {
+        // 瀑布流返回打开前的浏览位置，不跟随大图翻页。
+        if (waterfall) return;
+        var adapter = (Tiles) g.grid.getAdapter();
+        for (int i = 0; i < adapter.rows.size(); i++) {
+            if (adapter.rows.get(i).index() == index && adapter.getItemViewType(i) == 0) {
+                if (g.grid.findViewHolderForAdapterPosition(i) == null) g.grid.scrollToPosition(i);
+                break;
+            }
+        }
+    }
+
+    void toggleBars() {
+        gestures.cancelTap();
+        if (dismissInfo()) return;
+        transition.toggle();
+    }
+
+    // 只有详情面板需要在画面下方留出位置。
+    void reserve(int bottom) {
+        var lp = (FrameLayout.LayoutParams) stage.getLayoutParams();
+        if (lp.bottomMargin != bottom) {
+            lp.bottomMargin = bottom;
+            stage.setLayoutParams(lp);
+        }
+    }
+
+    // 渐变起点留在进度条上方，不改变两行控件的触控范围。
+    private static final int VIDEO_FADE = 20;
+
+    private int controlHeight() {
+        return g.dp(m.video() ? 104 + VIDEO_FADE : 60);
+    }
+
+    private void resizeControls() {
+        int side = Math.max(safe.left, safe.right);
+        int inset = g.dp(Screen.GUTTER - 8) + side;
+        top.setPadding(inset, safe.top, inset, 0);
+        barHeight(top, g.dp(56) + safe.top);
+        // 展开屏限制操作区宽度，系统安全区仍由底栏背景覆盖。
+        int gutter = g.dp(Screen.GUTTER - 8);
+        if (m.video()) gutter = Math.max(gutter, (measuredWidth - safe.left - safe.right - g.dp(720)) / 2);
+        controls.setPadding(gutter + safe.left, m.video() ? g.dp(VIDEO_FADE) : 0,
+                gutter + safe.right, safe.bottom);
+        barHeight(controls, controlHeight() + safe.bottom);
+    }
+
+    private void barHeight(View bar, int height) {
+        var params = bar.getLayoutParams();
+        if (params.height == height) return;
+        params.height = height;
+        bar.setLayoutParams(params);
+    }
+
+    // 留白和系统栏区域随画面同步渐变，照片的透明区域始终透出同一底色。
+    void fadeBackground(float light) {
+        // 视频四周始终保持黑底，避免半透明底栏在画面边缘露出白色分界。
+        if (m.video()) return;
+        int color = androidx.core.graphics.ColorUtils.blendARGB(Color.BLACK, Screen.BG, light);
+        g.root.setBackgroundColor(color);
+        layer.setBackgroundColor(color);
+    }
+
+    // 仅查看层延伸到系统栏下，信息面板沿用相册安全区。
+    private void fitLayer() {
+        var params = (FrameLayout.LayoutParams) layer.getLayoutParams();
+        int left = info == null ? -g.root.getPaddingLeft() : 0;
+        int top = info == null ? -g.root.getPaddingTop() : 0;
+        int right = info == null ? -g.root.getPaddingRight() : 0;
+        int bottom = info == null ? -g.root.getPaddingBottom() : 0;
+        if (params.leftMargin == left && params.topMargin == top
+                && params.rightMargin == right && params.bottomMargin == bottom) return;
+        params.setMargins(left, top, right, bottom);
+        layer.setLayoutParams(params);
+    }
+
+    void style() {
+        style(false);
+    }
+
+    void style(boolean deferHide) {
+        boolean hidden = dark || info != null;
+        boolean movie = m.video() && info == null;
+        int color = dark ? Color.BLACK : movie ? Color.WHITE : Screen.BG;
+        if (info != null) g.panelSurface();
+        else g.surfaces(0, 0);
+        g.background(color);
+        top.setBackgroundColor(movie ? Color.WHITE : Screen.BG);
+        if (movie && !dark) {
+            g.getWindow().getInsetsController().setSystemBarsAppearance(
+                    0, WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
+        // 标题栏保留原有系统图标配置，视频留白独立于标题栏底色。
+        layer.setBackgroundColor(movie ? Color.BLACK : color);
+        if (preview != null && m.video()) preview.setBackgroundColor(Color.BLACK);
+        for (View bar : new View[] {top, controls}) {
+            bar.animate().cancel();
+            bar.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+            // 翻页只更新内容，显隐动画统一由全屏过渡控制。
+            bar.setTranslationY(0);
+            bar.setAlpha(hidden ? 0f : 1f);
+        }
+        if (info == null) reserve(0);
+        if (playback != null) playback.reflect();
+        fitLayer();
+        if (!dark || !deferHide) g.immersiveMedia(dark);
+        positionLiveBadge();
+        loading.position();
+    }
+
+    void show() {
+        show(null);
+    }
+
+    private void show(ImageView incoming) {
+        clearPage();
+        stage.removeAllViews();
+        canvas.removeAllViews();
+        mediaLayer.removeAllViews();
+        canvas.addView(mediaLayer);
+        stage.addView(canvas);
+        canvas.setTranslationX(0);
+        gestures.reset();
+        Media previousItem = m;
+        Media target = m = g.photos.get(index);
+        // 视频不需要接管邻图下载，在初始化播放器之前释放网络带宽。
+        if (m.video()) originals.pauseAhead();
+        startup = m.video() ? VideoStartup.begin(m) : null;
+        autoStart = m.video() && g.prefs.getBoolean(Playback.AUTO_PLAY, true);
+        videoServer = m.video() && m.remote != null ? g.net.server : null;
+        // 图片浏览不影响小窗。打开视频时转交播放权，同一视频沿用进度。
+        Viewer small = g.floatingViewer;
+        if (m.video() && small != null) {
+            if (small.m.contentKey().equals(m.contentKey()) && small.playback != null) {
+                resumeTime = small.player.getCurrentPosition();
+                autoStart = small.playback.playing();
+            }
+            small.stop();
+        }
+        if (videoServer != null) {
+            heldDownload = RemoteActions.localFile(g, m);
+            DownloadCache.hold(heldDownload);
+        }
+        // 每段视频独立读取初始音量，手动切换静音只影响当前视频。
+        muted = m.video() && g.taps.enabled(Playback.OPEN_MUTED);
+        boolean reuse = incoming != null && incoming.getTag() == m && incoming.getDrawable() != null
+                && !PhotoHdr.needsOriginal(g, m);
+        preview = reuse ? null : incoming;
+        if (!reuse && preview == null && (m.video() || m.remote != null || !g.recent.source(m))) {
+            var cached = new ImageView(g);
+            cached.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            if (MediaLoad.preview(g, m, cached) || m.video()) preview = cached;
+        }
+        if (preview != null) {
+            preview.setTranslationX(0);
+            mediaLayer.addView(preview);
+        }
+        image = reuse ? incoming : new ImageView(g);
+        image.setTranslationX(0);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription(m.name);
+        mediaLayer.addView(image);
+        state = g.label("", 15, true);
+        state.setGravity(CENTER);
+        state.setTextColor(Color.WHITE);
+        state.setBackground(g.shape(Screen.BLUE, 18));
+        g.pad(state, 22, 14);
+        canvas.addView(state, new FrameLayout.LayoutParams(-2, -2, CENTER));
+        updateBars(previousItem);
+        style();
+        MediaLoad.bind(
+                g,
+                m,
+                image,
+                state,
+                true,
+                () -> {
+                    if (m != target || g.viewer != this) return;
+                    if (m.video()) movie(m.uri, true);
+                    else if (m.live()) showLiveBadge();
+                    else if (Motion.needsDetection(m) || m.remote != null && m.motion < 0 && m.uri != null) {
+                        var pairs = m.remote == null ? g.livePairs : new LivePairs(g.photos);
+                        g.io.execute(
+                                () -> {
+                                    Motion.detect(g, target, pairs);
+                                    g.runOnUiThread(
+                                            () -> {
+                                                if (m == target && target.live())
+                                                    showLiveBadge();
+                                            });
+                                });
+                    }
+                });
+        originals.focus(index);
+        previous = neighbor(index - 1);
+        next = neighbor(index + 1);
+        offset(0);
+    }
+
+    // 仅在当前请求完成后释放预览，避免透明图片透出缩略图。
+    void loaded(ImageView target) {
+        loaded(target, null);
+    }
+
+    void loaded(ImageView target, Bitmap base) {
+        if (target != image) return;
+        loading.clear();
+        m.previewFailed = false;
+        Media item = m;
+        Uri uri = item.uri;
+        if (!item.video() && item.sourceEdge <= 0 && uri != null)
+            g.io.execute(() -> item.readSourceEdge(g.getContentResolver(), uri));
+        hdrBase = base;
+        DetailThumbnail.photo(g, m, target.getDrawable());
+        if (editor == null) resumeNeighbors();
+        removePreview();
+    }
+
+    void showEmbedded(Bitmap bitmap) {
+        if (image.getDrawable() != null || (preview != null && preview.getDrawable() != null)) return;
+        if (preview == null) {
+            preview = new ImageView(g);
+            preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            mediaLayer.addView(preview, 0);
+        }
+        preview.setImageBitmap(bitmap);
+    }
+
+    private void removePreview() {
+        if (preview == null) return;
+        ImageView old = preview;
+        preview = null;
+        mediaLayer.removeView(old);
+        Glide.with(g).clear(old);
+    }
+
+    private void showLiveBadge() {
+        top.getChildAt(1).setVisibility(View.VISIBLE);
+        liveBadge.setVisibility(View.VISIBLE);
+        positionLiveBadge();
+    }
+
+    // 复用同一个实况按钮，切换工具栏时保留按住播放和松手停止的行为。
+    private void positionLiveBadge() {
+        if (liveBadge == null || liveBadge.getVisibility() != View.VISIBLE) return;
+        if (dark && liveBadge.getParent() == top) {
+            top.removeView(liveBadge);
+            // 可见圆底缩至 28dp，外层仍保留 48dp 的按压区域。
+            liveBadge.setBackground(new android.graphics.drawable.InsetDrawable(
+                    g.shape(0x80000000, 14), g.dp(10)));
+            g.pad(liveBadge, 15, 15);
+            g.tint(liveBadge, Color.WHITE);
+            var params = new FrameLayout.LayoutParams(g.dp(48), g.dp(48), TOP | RIGHT);
+            liveBadge.setOnApplyWindowInsetsListener((view, insets) -> {
+                var safe = insets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars());
+                // 圆底自带 10dp 留白，抵消其中 8dp，保留安全区外的 2dp 间隔。
+                int inset = Math.max(0, Math.max(safe.top, safe.right) - g.dp(8));
+                if (params.topMargin != inset || params.rightMargin != inset) {
+                    params.topMargin = params.rightMargin = inset;
+                    view.setLayoutParams(params);
+                }
+                return insets;
+            });
+            layer.addView(liveBadge, params);
+            liveBadge.requestApplyInsets();
+        } else if (!dark && liveBadge.getParent() == layer) {
+            liveBadge.setOnApplyWindowInsetsListener(null);
+            layer.removeView(liveBadge);
+            liveBadge.setBackground(null);
+            g.pad(liveBadge, 12, 12);
+            liveBadge.setImageTintList(null);
+            top.addView(liveBadge, top.getChildCount() - 1,
+                    new LinearLayout.LayoutParams(g.dp(48), g.dp(48)));
+        }
+    }
+
+    // 同类照片翻页时保留整个工具栏，避免反复测量图标和自动字号。
+    private void updateBars(Media old) {
+        if (old == null || old.video() || m.video() || old.trash != m.trash
+                || (old.remote == null) != (m.remote == null) || liveBadge.getParent() != top) {
+            buildBars();
+            return;
+        }
+        liveBadge.setVisibility(View.GONE);
+        top.getChildAt(1).setVisibility(View.GONE);
+        filename.setText(m.name);
+        counter.setText((index + 1) + " / " + g.photos.size());
+        updateFavorite();
+    }
+
+    private void buildBars() {
+        if (liveBadge != null && liveBadge.getParent() == layer) layer.removeView(liveBadge);
+        if (top != null) {
+            layer.removeView(top);
+            layer.removeView(controls);
+        }
+        top = g.box(false);
+        g.pad(top, Screen.GUTTER - 8, 0);
+        top.addView(g.button(R.drawable.ic_back, "返回", transition::back), g.dp(48), g.dp(48));
+        // 实况标识出现时，左侧同步留出等宽位置，避免文件名跳动。
+        View balance = new View(g);
+        balance.setVisibility(m.video() ? View.VISIBLE : View.GONE);
+        top.addView(balance, g.dp(48), 1);
+        LinearLayout heading = g.box(true);
+        heading.setGravity(CENTER);
+        filename = g.label(m.name, Screen.BODY, true);
+        filename.setSingleLine();
+        filename.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        filename.setGravity(CENTER);
+        heading.addView(filename, -1, -2);
+        var count = g.label((index + 1) + " / " + g.photos.size(), Screen.CAPTION, false);
+        count.setTextColor(Screen.MUTED);
+        count.setPadding(0, g.dp(2), 0, 0);
+        count.setFontFeatureSettings("tnum");
+        count.setGravity(CENTER);
+        heading.addView(count, -2, -2);
+        counter = count;
+        g.flex(top, heading);
+        liveBadge = g.button(R.drawable.ic_live, "循环播放实况", () -> {
+            if (motion == null) live(true);
+            else endLive();
+        });
+        liveBadge.setHapticFeedbackEnabled(false);
+        liveBadge.setOnLongClickListener(
+                v -> {
+                    live(false);
+                    return true;
+                });
+        liveBadge.setOnTouchListener(
+                (v, e) -> {
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP
+                            || e.getActionMasked() == MotionEvent.ACTION_CANCEL) endHeldLive();
+                    return false;
+                });
+        liveBadge.setVisibility(View.GONE);
+        top.addView(liveBadge, g.dp(48), g.dp(48));
+        if (m.video())
+            top.addView(g.button(R.drawable.ic_info, "信息", this::showInfo), g.dp(48), g.dp(48));
+        top.addView(g.button(R.drawable.ic_more, "更多", this::more), g.dp(48), g.dp(48));
+        layer.addView(top, new FrameLayout.LayoutParams(-1, g.dp(56), TOP));
+        controls = g.box(true);
+        controls.setGravity(CENTER);
+        if (m.video()) {
+            controls.setBackground(Playback.controlShade());
+        } else controls.setBackgroundColor(Color.WHITE);
+
+        layer.addView(controls, new FrameLayout.LayoutParams(-1, controlHeight(), BOTTOM));
+        resizeControls();
+        shortcuts = null;
+        favorite = null;
+        if (m.video()) {
+            updateFavorite();
+            return;
+        }
+        shortcuts = g.box(false);
+        if (m.vault != null) {
+            shortcut(R.drawable.ic_restore, "解除加密并还原", 9);
+            g.iconAction(shortcuts, R.drawable.ic_info, "信息", this::showInfo);
+            controls.addView(shortcuts, -1, g.dp(60));
+            return;
+        }
+        boolean local = m.remote == null && !m.trash;
+        if (m.trash) shortcut(R.drawable.ic_restore, "恢复", 6);
+        else shortcut(R.drawable.ic_share, "分享", 0);
+        if (local) {
+            favorite = shortcut(R.drawable.ic_heart, "收藏", 4);
+        }
+        if (!m.trash) g.iconAction(shortcuts, R.drawable.ic_edit, "编辑", this::editPhoto);
+        g.iconAction(shortcuts, R.drawable.ic_info, "信息", this::showInfo);
+        var remove = shortcut(R.drawable.ic_trash, m.trash ? "彻底删除" : "删除", m.trash ? 7 : 5);
+        if (!local) g.tint(remove, Screen.DANGER);
+        controls.addView(shortcuts, -1, g.dp(60));
+        updateFavorite();
+    }
+
+    // 快捷入口与更多菜单共用同一套系统确认和结果处理。
+    private ImageView shortcut(int icon, String name, int action) {
+        return g.iconAction(
+                shortcuts,
+                icon,
+                name,
+                () -> {
+                    if (g.viewer != this) return;
+                    pause();
+                    new Actions(g, m).perform(action);
+                });
+    }
+
+    void updateFavorite() {
+        if (favorite != null) {
+            g.bindFavorite(favorite, m.favorite);
+        }
+        if (counter == null) return;
+        counter.setStateDescription(m.favorite ? "已收藏" : null);
+    }
+
+    private void editPhoto() {
+        if (editor != null || transition.busy() || g.viewer != this) return;
+        if (m.uri == null) {
+            g.toast("请等待原图加载完成");
+            return;
+        }
+        gestures.cancel();
+        editor = new PhotoEditor(this);
+        editor.open();
+    }
+
+    private void more() {
+        if (m.uri == null && m.remote == null) {
+            g.toast("请先加载媒体");
+            return;
+        }
+        pause();
+        new Actions(g, m).menu();
+    }
+
+    void showInfo() {
+        if (info != null || (m.uri == null && !m.video())) return;
+        pause();
+        gestures.reset();
+        dark = false;
+        info = new InfoPanel(this);
+        style();
+    }
+
+    boolean dismissInfo() {
+        if (info == null) return false;
+        info.hide();
+        return true;
+    }
+
+    void endHeldLive() {
+        if (motion != null && !motion.looping) endLive();
+    }
+
+    void live(boolean looping) {
+        if (!m.live() || motion != null || info != null || g.viewer != this) return;
+        if (!looping) g.taps.hold(layer);
+        hdr.reset(g);
+        motion = new Motion(this, looping);
+        liveBadge.setContentDescription(looping ? "停止播放实况" : "松开停止播放");
+        g.icon(liveBadge, R.drawable.ic_playing);
+        motion.start();
+    }
+
+    void endLive() {
+        if (motion == null) return;
+        Motion current = motion;
+        motion = null;
+        current.release();
+        updatePhotoHdr();
+        liveBadge.setContentDescription("循环播放实况");
+        g.icon(liveBadge, R.drawable.ic_live);
+    }
+
+    private ImageView neighbor(int i) {
+        if (i < 0 || i >= g.photos.size()) return null;
+        ImageView view = new ImageView(g);
+        Media item = g.photos.get(i);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        stage.addView(view);
+        // 当前页加载期间只读已有预览，视频邻页始终不启动解码器。
+        MediaLoad.preview(g, item, view);
+        return view;
+    }
+
+    void pauseNeighbors() {
+        if (image != null && image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation)
+            animation.stop();
+        originals.pauseAhead();
+        // 停止仍在解码的邻图，已完成的画面交给当前详情页继续持有。
+        for (ImageView view : new ImageView[] {previous, next}) {
+            if (view != null && view.getDrawable() == null) Glide.with(g).clear(view);
+        }
+    }
+
+    void updatePhotoHdr() {
+        if (!transition.revealing() && g.viewer == this && editor == null && motion == null && image != null
+                && m != null && !m.video() && g.foreground()) hdr.show(this, image.getDrawable(), hdrBase);
+    }
+
+    void resumeNeighbors() {
+        if (m == null || m.video() || image == null || image.getDrawable() == null
+                || editor != null || !g.foreground() || g.viewer != this) return;
+        updatePhotoHdr();
+        if (image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation
+                && !animation.isRunning()) animation.start();
+        originals.ready();
+        if (previous != null) loadNeighbor(previous, g.photos.get(index - 1));
+        if (next != null) loadNeighbor(next, g.photos.get(index + 1));
+    }
+
+    void refreshNeighbor(Media item) {
+        if (g.viewer != this) return;
+        if (previous != null && g.photos.get(index - 1) == item)
+            loadNeighbor(previous, item);
+        if (next != null && g.photos.get(index + 1) == item)
+            loadNeighbor(next, item);
+    }
+
+    private void loadNeighbor(ImageView view, Media item) {
+        if (!m.video() && !item.video() && g.foreground() && item.uri != null) {
+            int w = g.root.getWidth(), h = g.root.getHeight();
+            if (item.remote != null && !"image/webp".equals(item.mime)) {
+                MediaLoad.neighbor(g, item, view);
+                return;
+            }
+            // 小窗口直接复用大图尺寸。大屏限制预览像素，避免三张高分辨率图同时驻留。
+            if (item.mime.equals("image/jpeg") && !PhotoHdr.needsOriginal(g, item)
+                    && w > 0
+                    && h > 0
+                    && (long) w * h <= 1250000)
+                MediaLoad.full(g, item).priority(Priority.LOW).into(view);
+            else
+                Glide.with(g)
+                        .asBitmap()
+                        .load(item.uri)
+                        .signature(new com.bumptech.glide.signature.ObjectKey(item.contentKey()))
+                        .diskCacheStrategy(DiskCacheStrategy.NONE)
+                        .skipMemoryCache(item.vault != null || item.trash || item.remote != null)
+                        .override(720, 960)
+                        .centerInside()
+                        .priority(Priority.LOW)
+                        .into(view);
+        }
+    }
+
+    void offset(float dx) {
+        int span = stage.getWidth() + g.dp(10);
+        if (!transition.revealing())
+            hdr.departure(g, Math.abs(dx) / Math.max(1f, span * .8f));
+        canvas.setTranslationX(dx);
+        if (previous != null) previous.setTranslationX(dx - span);
+        if (next != null) next.setTranslationX(dx + span);
+    }
+
+    void turn(int step) {
+        ImageView incoming = step > 0 ? next : previous;
+        if (incoming == null) {
+            offset(0);
+            return;
+        }
+        if (step > 0) next = null;
+        else previous = null;
+        index += step;
+        show(incoming);
+    }
+
+    void movieError(View view) {
+        if (view != video) return;
+        // 专用解码或本机播放器失败时仅回退一次，避免反复打开损坏的文件。
+        boolean systemFallback = floating.active() && view instanceof Media3Video && m.uri != null;
+        boolean fallback = view instanceof MpgVideo
+                || (view instanceof VideoView && m.uri != null && !floating.active());
+        stopMovie();
+        if (systemFallback || fallback) {
+            movie(systemFallback ? m.uri : null, false);
+            return;
+        }
+        if (g.floatingViewer == this) {
+            stop();
+            g.toast("视频播放失败");
+            return;
+        }
+        floating.remove();
+        resumeTime = 0;
+        state.setText("视频播放失败\n点击重试");
+        state.setVisibility(View.VISIBLE);
+    }
+
+    // Media3 可以直接切换输出窗口。其他播放器在原表面销毁后需按进度重建。
+    void switchWindow(int time, boolean play) {
+        if (video instanceof Media3Video && playback != null) {
+            ((ViewGroup) video.getParent()).removeView(video);
+            videoHost().addView(video, 0, new FrameLayout.LayoutParams(-1, -1, CENTER));
+            playback.bindWindow();
+            loading.position();
+            if (playback.playing() != play) playback.toggle();
+            playback.reflect();
+            return;
+        }
+        stopMovie();
+        resumeTime = time;
+        autoStart = play;
+        movie(m.uri, true);
+    }
+
+    private FrameLayout videoHost() {
+        return floating.active() ? floating.window : mediaLayer;
+    }
+
+    private void movie(Uri uri, boolean initial) {
+        openingVideo = true;
+        if (startup != null) startup.preparing();
+        videoBar = new Playback(this);
+        loading.waitFor(0);
+        if (initial && MediaFormats.mpeg(m.name, m.mime)) {
+            var mpg = new MpgVideo(this);
+            video = mpg;
+            videoHost().addView(mpg, 0, new FrameLayout.LayoutParams(-1, -1, CENTER));
+            mpg.prepare();
+            return;
+        }
+        // 悬浮窗优先使用可随圆角裁剪的纹理表面，本机解码不支持时再用系统播放器。
+        if (uri == null || initial && floating.active()) {
+            var remote = new Media3Video(this);
+            video = remote;
+            videoHost().addView(video, 0,
+                    new FrameLayout.LayoutParams(-1, -1, CENTER));
+            watchTexture(remote);
+            remote.prepare();
+            return;
+        }
+        VideoView view = new VideoView(g);
+        video = view;
+        videoHost().addView(
+                view, 0, new FrameLayout.LayoutParams(-1, -1, CENTER));
+        view.setOnErrorListener(
+                (p, a, b) -> {
+                    movieError(view);
+                    return true;
+                });
+        view.setOnInfoListener((p, what, extra) -> {
+            if (view == video && what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
+                videoFrame(view);
+            return false;
+        });
+        view.setOnPreparedListener(p -> prepared(view, new VideoControl.Local(p)));
+        view.setOnCompletionListener(
+                p -> {
+                    if (view == video && playback != null) playback.complete();
+                });
+        view.setVideoURI(uri);
+    }
+
+    // 只在首次准备完成后消费自动播放意图。切页、暂停和退出后忽略旧回调。
+    void prepared(View view, VideoControl prepared) {
+        if (view != video || !ownsPlayback()) return;
+        videoLoading(false);
+        if (startup != null) startup.ready();
+        player = prepared;
+        if (floating.active()) floating.updateAspect(prepared.displayAspect());
+        volume();
+        if (videoBar == null) videoBar = new Playback(this);
+        else if (playback != null) {
+            playback.release();
+            videoBar = new Playback(this);
+            loading.position();
+        }
+        boolean start = autoStart && info == null;
+        playback = videoBar;
+        playback.attach(view, prepared, start);
+        // 暂停打开时部分解码器需用户点播放后才提交首帧。
+        if (!start) loading.clear();
+        if (resumeTime > 0) playback.restorePosition(resumeTime);
+        resumeTime = 0;
+        if (start) playback.toggle();
+        autoStart = false;
+    }
+
+    void volume() {
+        float v = muted ? 0 : 1;
+        if (player != null) player.volume(v);
+    }
+}

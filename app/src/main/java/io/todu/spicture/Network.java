@@ -1,0 +1,1479 @@
+package io.todu.spicture;
+
+import static android.view.Gravity.*;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+
+import java.io.*;
+import java.util.*;
+
+final class Network {
+    final Gallery g;
+    Server server;
+    volatile Server uploadServer;
+    final PreviewQueue previews;
+    boolean active, ssh, dav;
+    private DirectoryPicker picker;
+    private Server.Entry coverEntry;
+    private long latestEntry;
+    EditText host, port, user, password, name;
+    TextView folder, coverButton;
+    String path = "/", coverUri = "";
+    ScrollView form;
+    volatile int generation;
+    private RemoteDownloads downloads;
+    private CheckBox domainLogin;
+    private TextView smbTab, sftpTab, davTab, httpWarning;
+    private boolean reusedPassword;
+    boolean protectedForm;
+    private String protectedKey;
+    final SftpPicker keys;
+    SftpForm auth;
+    private String browseRoot = "/";
+    private AppSheet progress;
+    private TextView status;
+
+    private RemoteDownloads transfers() {
+        if (downloads == null) downloads = new RemoteDownloads(g);
+        return downloads;
+    }
+
+    Network(Gallery g) {
+        this.g = g;
+        keys = new SftpPicker(g);
+        display = new ScanDisplay(g);
+        previews = new PreviewQueue(g);
+    }
+
+    EditText field(LinearLayout box, String title) {
+        return field(box, g.label(title, 14, true));
+    }
+
+    EditText field(LinearLayout box, TextView label) {
+        box.addView(label, -1, g.dp(36));
+        EditText input = new EditText(g);
+        input.setId(View.generateViewId());
+        label.setLabelFor(input.getId());
+        input.setSingleLine();
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        input.setTextSize(16);
+        input.setBackground(g.shape(Screen.BG, 12));
+        g.pad(input, 14, 0);
+        box.addView(input, -1, g.dp(48));
+        return input;
+    }
+
+    TextView link(LinearLayout box, String label, int icon, Runnable action) {
+        LinearLayout row = g.box(false);
+        var t = g.label(label, 16, true);
+        t.setSingleLine();
+        t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        t.setTextColor(Screen.BLUE);
+        g.flex(row, t);
+        row.addView(g.button(icon, label, action), g.dp(48), g.dp(48));
+        g.taps.bind(row, v -> action.run());
+        box.addView(row, -1, g.dp(48));
+        return t;
+    }
+
+    void submit(LinearLayout box, String label, Runnable click) {
+        var button = g.label(label, 16, true);
+        button.setGravity(CENTER);
+        button.setTextColor(Color.WHITE);
+        button.setBackground(g.shape(Screen.BLUE, 16));
+        g.taps.bind(button, v -> click.run());
+        box.addView(button, -1, g.dp(52));
+    }
+
+    void display(View page) {
+        g.background(Screen.BG);
+        g.surfaces(0, 0);
+        g.root.removeAllViews();
+        var frame =
+                new FrameLayout(g) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        int limit = Math.min(MeasureSpec.getSize(w), g.dp(600));
+                        super.onMeasure(MeasureSpec.makeMeasureSpec(limit, MeasureSpec.EXACTLY), h);
+                    }
+                };
+        if (page.getParent() instanceof ViewGroup old) old.removeView(page);
+        frame.addView(page);
+        g.root.addView(frame, new FrameLayout.LayoutParams(-1, -1, CENTER));
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        var card = g.box(true);
+        card.setBackground(g.shape(Color.WHITE, 18));
+        card.setPadding(g.dp(14), 0, g.dp(14), g.dp(14));
+        var params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = g.dp(12);
+        parent.addView(card, params);
+        return card;
+    }
+
+    private void protocolSwitch(LinearLayout parent) {
+        var row = g.box(false);
+        row.setBackground(g.shape(0xffe5ebf2, 16));
+        g.pad(row, 4, 4);
+        var params = new LinearLayout.LayoutParams(-1, g.dp(56));
+        params.setMargins(0, g.dp(6), 0, g.dp(12));
+        parent.addView(row, params);
+        smbTab = g.label("SMB", 16, true);
+        sftpTab = g.label("SFTP", 16, true);
+        davTab = g.label("WebDAV", 16, true);
+        for (var tab : new TextView[] {smbTab, sftpTab, davTab}) {
+            tab.setGravity(CENTER);
+            g.flex(row, tab);
+            g.taps.bind(tab, v -> {
+                if (!tab.isSelected()) changeProtocol(tab == sftpTab, tab == davTab);
+            });
+        }
+        styleProtocol(smbTab, true);
+        styleProtocol(sftpTab, false);
+        styleProtocol(davTab, false);
+    }
+
+    private void changeProtocol(boolean sftp, boolean web) {
+        close();
+        clearReusedPassword();
+        ssh = sftp;
+        auth.protocol();
+        dav = web;
+        httpWarning.setVisibility(View.GONE);
+        host.setHint(dav ? "https://nas.local/dav/" : "nas.local");
+        port.setText("");
+        styleProtocol(davTab, dav);
+        styleProtocol(smbTab, !ssh && !dav);
+        styleProtocol(sftpTab, ssh);
+        loginMode();
+        port.setHint(dav ? "自动" : String.valueOf(Endpoint.defaultPort(ssh)));
+        path = "/";
+        folder.setText("选择目录");
+    }
+
+    // 改换服务器、端口或账号时，不能把旧连接的密码送给新地址。
+    private void clearReusedPassword() {
+        if (auth != null) auth.addressChanged();
+        if (!reusedPassword) return;
+        reusedPassword = false;
+        password.setText("");
+    }
+
+    private void chooseConnection(List<SavedConnection> saved) {
+        String[] labels = saved.stream().map(item -> item.label(g)).toArray(String[]::new);
+        g.choose("已有连接", labels, i -> {
+            var item = saved.get(i);
+            g.security.access(item.key(), () -> loadConnection(item, false));
+        });
+    }
+
+    private void loadConnection(SavedConnection item, boolean editing) {
+        if (!active) return;
+        if (g.security.locked(item.key())) {
+            protectedForm = true;
+            g.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        int token = ++generation;
+        if (editing) {
+            ssh = item.ssh();
+            dav = item.endpoint().base() != null;
+        }
+        showProgress("正在读取配置");
+        if (editing) {
+            var loading = progress;
+            loading.setOnCancelListener(dialog -> {
+                if (progress == loading) back();
+            });
+        }
+        g.io.execute(() -> {
+            NetworkLogin secret = item.login(g);
+            g.runOnUiThread(() -> {
+                if (generation != token || !active || g.isDestroyed()) return;
+                hideProgress();
+                fillConnection(item, secret);
+                // 地址和协议的输入监听会重置路径，最后再恢复原目录与封面。
+                if (editing) {
+                    try {
+                        var config = new org.json.JSONArray(item.data());
+                        path = config.getString(3);
+                        folder.setText(path);
+                        coverUri = config.optString(4, "");
+                        if (!coverUri.isEmpty() || g.prefs.contains(AlbumCovers.slot(item.key())))
+                            coverButton.setText("相册封面     已选择");
+                    } catch (org.json.JSONException invalid) {
+                        back();
+                        g.toast("无法读取相册配置");
+                        return;
+                    }
+                }
+                if (secret == null) g.toast(NetworkLogin.usesKey(g, item.key()) ? "请选择私钥文件" : "请重新输入密码");
+            });
+        });
+    }
+
+    private void fillConnection(SavedConnection item, NetworkLogin secret) {
+        changeProtocol(item.ssh(), item.endpoint().base() != null);
+        host.setText(dav ? item.endpoint().address(false) : item.endpoint().host());
+        port.setText(dav || item.endpoint().port() == Endpoint.defaultPort(ssh)
+                ? "" : String.valueOf(item.endpoint().port()));
+        user.setText(item.user());
+        domainLogin.setChecked(!dav && !ssh && item.user().contains("@") && !item.literal());
+        auth.fill(item.key(), secret);
+        reusedPassword = secret != null;
+        // 旧配置的内容已全部替换，切回普通连接时恢复截图。
+        protectedForm = g.security.locked(item.key());
+        protectedKey = protectedForm ? item.key() : null;
+        if (!protectedForm && !g.security.locked(g.album))
+            g.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        form.clearFocus();
+    }
+
+    private void styleProtocol(TextView tab, boolean selected) {
+        tab.setSelected(selected);
+        tab.setTextColor(selected ? Screen.BLUE : Screen.MUTED);
+        tab.setBackground(selected ? g.shape(Color.WHITE, 12) : null);
+    }
+
+    void editConfig(String key) {
+        for (var item : SavedConnection.destinations(g)) {
+            if (!key.equals(item.key())) continue;
+            g.generating.stop(key);
+            form(item);
+            return;
+        }
+        g.toast("无法读取相册配置");
+    }
+
+    void form() {
+        form(null);
+    }
+
+    private void form(SavedConnection original) {
+        String editing = original == null ? null : original.key();
+        close();
+        active = true;
+        reusedPassword = false;
+        dav = ssh = false;
+        browseRoot = "/";
+        coverUri = "";
+        path = "/";
+        form =
+                new ScrollView(g) {
+                    private int viewport;
+
+                    @Override
+                    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                        super.onLayout(changed, l, t, r, b);
+                        // 键盘压缩视口后再计算焦点位置，避免在旧布局上滚动。
+                        int height = b - t;
+                        if (height != viewport && findFocus() instanceof EditText input) {
+                            Rect rect = new Rect();
+                            input.getDrawingRect(rect);
+                            offsetDescendantRectToMyCoords(input, rect);
+                            int bottom = rect.bottom + g.dp(8);
+                            if (bottom > getScrollY() + height) scrollTo(0, bottom - height);
+                            else if (rect.top < getScrollY()) scrollTo(0, rect.top);
+                        }
+                        viewport = height;
+                    }
+                };
+        var page = g.box(true);
+        var header = g.bar(editing == null ? "添加网络相册" : "修改配置", this::back);
+        var saved = editing == null ? SavedConnection.list(g) : List.<SavedConnection>of();
+        if (!saved.isEmpty()) {
+            var choose = g.label("已有连接", 15, true);
+            choose.setTextColor(Screen.BLUE);
+            g.pad(choose, 10, 0);
+            g.taps.bind(choose, v -> chooseConnection(saved));
+            header.addView(choose, -2, g.dp(48));
+        }
+        page.addView(header, -1, g.dp(48));
+        var box = g.box(true);
+        box.setPadding(g.dp(16), 0, g.dp(16), g.dp(16));
+        page.addView(box, -1, -2);
+        form.addView(page);
+        protocolSwitch(box);
+        var connection = card(box);
+        var address = g.box(false);
+        var hostColumn = g.box(true);
+        var portColumn = g.box(true);
+        address.addView(hostColumn, new LinearLayout.LayoutParams(0, -2, 1));
+        var lp = new LinearLayout.LayoutParams(g.dp(94), -2);
+        lp.leftMargin = g.dp(12);
+        address.addView(portColumn, lp);
+        connection.addView(address, -1, -2);
+        httpWarning = g.label("HTTP 会明文传输账号、密码和文件", 13, false);
+        httpWarning.setTextColor(0xffb3261e);
+        httpWarning.setVisibility(View.GONE);
+        connection.addView(httpWarning, -1, -2);
+        host = field(hostColumn, "服务器");
+        host.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        port = field(portColumn, "端口");
+        port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        var clearError =
+                new android.text.TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            CharSequence s, int start, int count, int after) {}
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                    @Override
+                    public void afterTextChanged(android.text.Editable s) {
+                        clearReusedPassword();
+                        if (server != null) close();
+                        path = "/";
+                        if (folder != null) folder.setText("选择目录");
+                        httpWarning.setVisibility(dav && value(host).regionMatches(true, 0, "http://", 0, 7)
+                                ? View.VISIBLE : View.GONE);
+                        if (host.getError() != null) host.setError(null);
+                        if (port.getError() != null) port.setError(null);
+                    }
+                };
+        host.addTextChangedListener(clearError);
+        port.addTextChangedListener(clearError);
+        port.setHint(String.valueOf(Endpoint.defaultPort(false)));
+        host.setHint("nas.local");
+        user = field(connection, "用户名");
+        domainLogin = new CheckBox(g);
+        domainLogin.setText("将 @ 后的部分作为域名");
+        domainLogin.setTextColor(Screen.INK);
+        domainLogin.setVisibility(View.GONE);
+        connection.addView(domainLogin, -1, g.dp(48));
+        user.addTextChangedListener(
+                new android.text.TextWatcher() {
+                    public void beforeTextChanged(
+                            CharSequence s, int start, int count, int after) {}
+
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                    public void afterTextChanged(android.text.Editable s) {
+                        clearReusedPassword();
+                        loginMode();
+                    }
+                });
+        auth = new SftpForm(this, connection);
+        // 凭据变化后不能再用选择目录时的会话读取封面。
+        var invalidate = new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable s) {
+                if (s == password.getText()) reusedPassword = false;
+                if (active && server != null && picker == null) close();
+            }
+        };
+        password.addTextChangedListener(invalidate);
+        user.addTextChangedListener(invalidate);
+        domainLogin.setOnCheckedChangeListener((v, checked) -> {
+            clearReusedPassword();
+            if (active && server != null) close();
+        });
+        password.setInputType(129);
+        password.setSaveEnabled(false);
+        password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        var album = card(box);
+        folder = link(album, "选择目录", R.drawable.ic_folder, () -> {
+            NetworkLogin login = auth.login();
+            if (login != null) connect(null, login);
+        });
+        var range = new ScanRange(g, null, editing == null ? 3 : ScanRange.saved(g, editing));
+        album.addView(range.row, -1, -2);
+        name = field(album, "相册名称");
+        name.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        coverButton =
+                link(
+                        album,
+                        "相册封面",
+                        R.drawable.ic_photos,
+                        () ->
+                                g.startActivityForResult(
+                                        new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"),
+                                        80));
+        submit(
+                box,
+                editing == null ? "添加到相册" : "保存",
+                () -> {
+                    Endpoint endpoint = inputEndpoint();
+                    if (endpoint == null) return;
+                    String label = value(name);
+                    if (label.isEmpty()
+                            || g.networkNameTaken(label, editing)
+                            || (!dav && !ssh && path.equals("/"))) {
+                        g.toast("请选择目录并填写唯一的相册名称");
+                        return;
+                    }
+                    String data =
+                            new org.json.JSONArray(
+                                            Arrays.asList(
+                                                    ssh,
+                                                    endpoint.address(ssh),
+                                                    value(user),
+                                                    path,
+                                                    coverUri,
+                                                    literalLogin()))
+                                    .toString();
+                    // 旧名称可再次使用，原相册的凭据和缓存仍绑定在旧标识上。
+                    String key = "net:" + label;
+                    if (editing != null) key = editing;
+                    else if (g.prefs.contains(key)) key = "net:" + java.util.UUID.randomUUID();
+                    NetworkLogin login = auth.login();
+                    if (login != null) saveAlbum(key, label, data, login, range.depth, original);
+                });
+        display(form);
+        if (original != null) {
+            name.setText(g.title(editing));
+            loadConnection(original, true);
+        }
+    }
+
+    private void loginMode() {
+        String text = value(user);
+        domainLogin.setVisibility(
+                !dav && !ssh && text.contains("@") && !text.contains("\\") ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean literalLogin() {
+        return !dav && !ssh
+                && value(user).contains("@")
+                && (value(user).contains("\\") || !domainLogin.isChecked());
+    }
+
+    private Endpoint inputEndpoint() {
+        try {
+            if (dav) {
+                browseRoot = "/";
+                return Endpoint.web(value(host), value(port));
+            }
+            if (ssh) {
+                browseRoot = "/";
+                return Endpoint.parse(value(host), value(port), true);
+            }
+            var address = SmbAddress.parse(value(host), value(port));
+            browseRoot = address.path();
+            if (path.equals("/")) path = browseRoot;
+            return address.endpoint();
+        } catch (IllegalArgumentException e) {
+            EditText target = !value(port).isEmpty() && e.getMessage().contains("端口") ? port : host;
+            target.requestFocus();
+            target.setError(e.getMessage());
+            return null;
+        }
+    }
+
+    String value(EditText t) {
+        return t.getText().toString().trim();
+    }
+
+    boolean coverResult(int r, int result, Intent data) {
+        if (r != 80) return false;
+        if (result == Activity.RESULT_OK && data != null && coverButton != null) {
+            Uri uri = data.getData();
+            g.getContentResolver()
+                    .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            coverUri = uri.toString();
+            coverButton.setText("相册封面     已选择");
+        }
+        return true;
+    }
+
+    Uri cover(String key) {
+        try {
+            String selected = g.prefs.getString(AlbumCovers.slot(key), null);
+            if (selected != null) return Uri.fromFile(AlbumCovers.chosen(g, cacheScope(key), selected));
+            String uri = config(key).getString(4);
+            return uri.isEmpty() ? Uri.fromFile(NetworkCover.file(g, cacheScope(key))) : Uri.parse(uri);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    org.json.JSONArray config(String key) throws Exception {
+        return new org.json.JSONArray(g.prefs.getString(key, ""));
+    }
+
+    private void saveAlbum(String key, String label, String data, NetworkLogin secret, int depth, SavedConnection original) {
+        String editing = original == null ? null : original.key();
+        int token = ++generation;
+        showProgress("正在保存相册");
+        g.io.execute(
+                () -> {
+                    String sealed = null;
+                    try {
+                        secret.validate();
+                        sealed = secret.seal(key, data);
+                    } catch (Exception failure) {
+                        // 新建密码相册时仍允许仅保存地址，编辑已有配置或导入私钥则保留原值。
+                        if (original != null || secret.identity != null) {
+                            String message = failure instanceof SftpIdentity.Invalid
+                                    ? failure.getMessage() : "无法安全保存登录凭据";
+                            g.runOnUiThread(() -> {
+                                if (token != generation || g.isDestroyed()) return;
+                                hideProgress();
+                                g.toast(message);
+                            });
+                            return;
+                        }
+                    }
+                    String value = sealed;
+                    g.runOnUiThread(
+                            () -> {
+                                if (token != generation || g.isDestroyed()) return;
+                                hideProgress();
+                                if ((original == null && g.prefs.contains(key)) || g.networkNameTaken(label, editing)) {
+                                    g.toast("相册名称已存在");
+                                    return;
+                                }
+                                if (original != null && !original.data().equals(g.prefs.getString(key, null))) {
+                                    g.toast("保存失败，原配置已保留");
+                                    return;
+                                }
+                                boolean changed = original != null && !original.data().equals(data);
+                                String oldScope = changed ? cacheScope(key) : null;
+                                var edit = g.prefs.edit().putString(key, data)
+                                        .putInt(DirectoryScan.preference(key), depth);
+                                if (original == null || changed) edit.putLong("latest:" + key, latestEntry);
+                                if (original != null) {
+                                    edit.putString("albumName:" + key, label);
+                                    edit.putBoolean(SavedConnection.PREFIX + key, true);
+                                    if (changed) edit.remove(AlbumCovers.slot(key));
+                                } else if (!key.equals("net:" + label)) edit.putString("albumDefault:" + key, label);
+                                if (value == null && secret.remember) g.toast("密码未能安全保存，下次打开需重新输入");
+                                secret.store(edit, key, value);
+                                edit.apply();
+                                if (changed) {
+                                    g.albums.remove(key);
+                                    g.discardNetworkCache(oldScope);
+                                }
+                                if (coverUri.isEmpty() && (original == null || changed)) {
+                                    NetworkCover.create(g, key, data, secret, server, coverEntry);
+                                    server = null;
+                                }
+                                back();
+                            });
+                });
+    }
+
+    private boolean loadingAlbum;
+    final ScanDisplay display;
+    private DirectoryScan scan;
+    volatile String readingAlbum;
+    final AlbumFolders folders = new AlbumFolders();
+    final FolderPreview folderPreview = new FolderPreview();
+    private boolean scanVisible;
+    private String albumError;
+
+    // 先切换到相册页，返回时沿用相册关闭逻辑使未完成的请求失效。
+    private void beginAlbum(String key) {
+        g.generating.stopAll();
+        display.reset();
+        folderPreview.enter();
+        readingAlbum = key;
+        loadingAlbum = true;
+        g.album = key;
+        g.albums.remove(key);
+        folders.children = List.of();
+        g.renderFolder(null);
+    }
+
+    private void failAlbum(String message) {
+        if (folders.inside()) loadingAlbum = false;
+        else close();
+        albumError = message;
+        g.render();
+    }
+
+    void attachEmptyAlbum(LinearLayout body, String key) {
+        var panel = g.box(true);
+        panel.setGravity(CENTER);
+        g.pad(panel, 24, 12);
+        if (loadingAlbum) {
+            var spinner = new ProgressBar(g);
+            spinner.setContentDescription("正在加载相册");
+            panel.addView(spinner, g.dp(32), g.dp(32));
+        } else {
+            var message = g.label(albumError == null ? "暂无照片和视频" : albumError, 16, false);
+            message.setGravity(CENTER);
+            message.setTextColor(Screen.MUTED);
+            panel.addView(message, -1, -2);
+            var retry = g.label(albumError == null ? "刷新" : "重试", 16, true);
+            retry.setGravity(CENTER);
+            retry.setTextColor(Screen.BLUE);
+            g.taps.bind(retry, v -> {
+                if (folders.inside()) readFolder(key);
+                else open(key);
+            });
+            panel.addView(retry, g.dp(112), g.dp(52));
+        }
+        g.flex(body, panel);
+    }
+
+    void open(String key) {
+        if (!g.prefs.contains(AlbumPasswords.slot(key))) editLogin(key);
+        else connect(key, null);
+    }
+
+    void editLogin(String key) {
+        keys.prompt(key, g.title(key), "连接", login -> connect(key, login));
+    }
+
+    private void connect(String key, NetworkLogin entered) {
+        try {
+            Endpoint endpoint;
+            String login;
+            boolean literal;
+            if (key == null) {
+                endpoint = inputEndpoint();
+                if (endpoint == null) return;
+                login = value(user);
+                literal = literalLogin();
+            } else {
+                var config = config(key);
+                ssh = config.getBoolean(0);
+                endpoint = Endpoint.saved(config.getString(1), ssh);
+                dav = endpoint.base() != null;
+                login = config.getString(2);
+                literal = config.optBoolean(5, false);
+                path = config.getString(3);
+            }
+            String data = key == null ? null : g.prefs.getString(key, null);
+            boolean protocol = ssh;
+            close();
+            int token = generation;
+            Server next = server = new Server(endpoint, literal);
+            if (key == null) {
+                var insets = form.getWindowInsetsController();
+                if (insets != null) insets.hide(WindowInsets.Type.ime());
+                picker = new DirectoryPicker(g, ssh || dav, browseRoot,
+                        dir -> list(null, dir, null, null),
+                        selected -> {
+                            path = selected;
+                            folder.setText(selected);
+                            picker.dismiss();
+                            picker = null;
+                        }, this::close);
+            } else beginAlbum(key);
+            transfers()
+                    .execute(
+                            () -> {
+                                NetworkLogin secret = entered == null ? NetworkLogin.read(g, key, data) : entered;
+                                if (secret == null) {
+                                    g.runOnUiThread(() -> {
+                                        if (token != generation || g.isDestroyed()) return;
+                                        failAlbum("已保存的登录凭据不可用");
+                                        editLogin(key);
+                                    });
+                                    return;
+                                }
+                                try {
+                                    next.connect(g, protocol, login, secret);
+                                } catch (Exception e) {
+                                    next.close();
+                                    report(token, e, null);
+                                    return;
+                                }
+                                g.runOnUiThread(
+                                        () -> {
+                                            if (token == generation && !g.isDestroyed())
+                                                list(key, path, entered, data);
+                                            else new Thread(next::close).start();
+                                        });
+                            });
+        } catch (Exception e) {
+            g.toast("请检查服务器信息");
+        }
+    }
+
+    // 等待面板仅用于表单内的配置读取与保存。
+    private void showProgress(String message) {
+        if (progress == null) {
+            var dialog = progress = g.sheet();
+            var body = g.sheetBody(dialog, dav ? "WebDAV" : ssh ? "SFTP" : "SMB");
+            var row = g.box(false);
+            g.pad(row, 20, 0);
+            row.addView(new ProgressBar(g), g.dp(24), g.dp(24));
+            status = g.label(message, 16, false);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            g.pad(status, 14, 0);
+            g.flex(row, status);
+            body.addView(row, -1, g.dp(60));
+            var cancel = g.label("取消", 16, true);
+            cancel.setGravity(CENTER);
+            cancel.setTextColor(Screen.BLUE);
+            g.taps.bind(cancel, v -> dialog.cancel());
+            body.addView(cancel, -1, g.dp(48));
+            dialog.setOnCancelListener(
+                    d -> {
+                        if (progress != dialog) return;
+                        close();
+                    });
+            dialog.present(body, true);
+        } else status.setText(message);
+    }
+
+    private void hideProgress() {
+        if (progress != null) progress.dismiss();
+        progress = null;
+        status = null;
+    }
+
+    // 保留协议错误的类别，不在界面或日志中暴露服务器地址和登录信息。
+    static String failure(Exception error, boolean listing) {
+        for (Throwable e = error; e != null; e = e.getCause()) {
+            if (e instanceof SftpIdentity.Invalid) return e.getMessage();
+            if (e instanceof WebDav.Failure) return e.getMessage();
+            if (e instanceof javax.net.ssl.SSLException) return "无法验证 HTTPS 连接，请检查证书";
+            if (e instanceof jcifs.smb.SmbAuthException
+                    || (e instanceof com.jcraft.jsch.JSchException
+                            && String.valueOf(e.getMessage()).startsWith("Auth ")))
+                return "身份验证失败，请检查用户名和登录凭据";
+            if (e instanceof java.net.UnknownHostException) return "找不到服务器，请检查地址";
+            if (e instanceof java.net.ConnectException
+                    || e instanceof java.net.SocketTimeoutException
+                    || e instanceof java.net.NoRouteToHostException) return "无法连接，请检查地址和端口";
+        }
+        return listing ? "无法读取目录，请检查连接和访问权限" : "连接失败，请检查协议、地址和端口";
+    }
+
+    private void report(int token, Exception error, String directory) {
+        g.runOnUiThread(
+                () -> {
+                    if (token != generation || g.isDestroyed()) return;
+                    if (loadingAlbum) {
+                        failAlbum(ssh || dav ? failure(error, directory != null)
+                                : SmbFailure.describe(error, "/".equals(directory)).hint());
+                        return;
+                    }
+                    if (picker != null && !picker.restore()) close();
+                    if (ssh || dav) {
+                        g.toast(failure(error, directory != null));
+                        return;
+                    }
+                    boolean root = "/".equals(directory);
+                    var reason = SmbFailure.describe(error, root);
+                    String stage = directory == null ? "初始化" : root ? "枚举共享" : "读取目录";
+                    if (error instanceof SmbShares.PipeFailure) stage = "连接共享服务";
+                    String summary = reason.summary(stage);
+                    String chain = SmbFailure.chain(error);
+                    android.util.Log.w("SPicture.SMB", summary + " · " + chain);
+                    var dialog = g.sheet();
+                    var body = g.sheetBody(dialog, "SMB 连接未完成");
+                    var hint = g.label(reason.hint(), 16, false);
+                    g.pad(hint, 20, 8);
+                    body.addView(hint, -1, -2);
+                    var diagnostic = g.label(summary + "\n" + chain, 14, false);
+                    diagnostic.setTextColor(Screen.MUTED);
+                    diagnostic.setTextIsSelectable(true);
+                    g.pad(diagnostic, 20, 12);
+                    body.addView(diagnostic, -1, -2);
+                    g.showScrollable(dialog, body);
+                });
+    }
+
+    String cacheScope(String key) {
+        return "net" + ThumbnailStore.hash(key + "\n" + g.prefs.getString(key, ""));
+    }
+
+    private void list(String key, String dir, NetworkLogin entered, String data) {
+        int token = ++generation;
+        Server current = server;
+        String message = !dav && !ssh && "/".equals(dir) ? "正在列出共享" : "正在读取目录";
+        if (picker != null) picker.loading(message);
+        DirectoryScan session = key == null ? null : new DirectoryScan(key, cacheScope(key), data,
+                current, token, dir, folders.inside() ? 0 : ScanRange.saved(g, key));
+        transfers()
+                .execute(
+                        () -> {
+                            List<Server.Entry> entries;
+                            try {
+                                entries = current.list(dir);
+                                if (key != null) g.thumbnails.open();
+                            } catch (Exception e) {
+                                report(token, e, dir);
+                                return;
+                            }
+                            // 补录或更换凭据时，只在目录实际读取成功后替换旧密文。
+                            String sealed = null;
+                            if (key != null && entered != null && entered.remember) {
+                                try {
+                                    sealed = entered.seal(key, data);
+                                } catch (Exception ignored) {
+                                }
+                            }
+                            if (session != null) {
+                                session.restore(DirectoryIndex.read(g, session));
+                                session.collect(dir, session.parse(dir, entries));
+                            }
+                            String updated = sealed;
+                            g.runOnUiThread(
+                                    () -> {
+                                        if (token != generation || g.isDestroyed()) return;
+                                        if (data != null
+                                                && !data.equals(g.prefs.getString(key, null))) {
+                                            failAlbum("相册配置已更改");
+                                            return;
+                                        }
+                                        if (key != null && entered != null && entered.remember) {
+                                            if (updated == null) g.toast("登录凭据未能安全保存");
+                                            else {
+                                                var edit = g.prefs.edit();
+                                                entered.store(edit, key, updated);
+                                                edit.apply();
+                                            }
+                                        }
+                                        if (key == null) {
+                                            latestEntry = 0;
+                                            for (var entry : entries)
+                                                latestEntry = Math.max(latestEntry, entry.time());
+                                            coverEntry = NetworkCover.coverEntry(entries);
+                                            picker.show(dir, entries);
+                                            return;
+                                        }
+                                        if (!folders.inside()) path = dir;
+                                        if (password != null) password.setText("");
+                                        scan = session;
+                                        display.begin(session);
+                                        resumeScan();
+                                    });
+                        });
+    }
+
+    // 下拉只更新当前浏览范围，不重建连接，也不清空父目录栈。
+    boolean refreshAlbum(PullRefresh pull) {
+        if (loadingAlbum || fileOperation != null) return false;
+        String key = g.album;
+        if (server == null) {
+            open(key);
+            return false;
+        }
+        String directory = folders.inside() ? folders.path() : path;
+        int depth = folders.inside() ? 0 : ScanRange.saved(g, key);
+        var session = new DirectoryScan(key, cacheScope(key), g.prefs.getString(key, null),
+                server, generation, directory, depth);
+        var displayed = List.copyOf(g.photos);
+        transfers().execute(() -> {
+            if (pull.detached() || session.token != generation) return;
+            try {
+                session.remember(displayed);
+                session.collect(directory, session.parse(directory, session.server.list(directory)));
+                g.runOnUiThread(() -> {
+                    if (pull.detached() || g.isDestroyed()) return;
+                    pull.finish(true);
+                    pull.postDelayed(() -> applyRefresh(pull, session), 480);
+                });
+            } catch (Exception unavailable) {
+                g.runOnUiThread(() -> {
+                    if (pull.detached() || g.isDestroyed() || session.token != generation) return;
+                    pull.finish(false);
+                    g.toast("刷新失败，已保留原列表");
+                });
+            }
+        });
+        return true;
+    }
+
+    private void applyRefresh(PullRefresh pull, DirectoryScan session) {
+        if (pull.detached() || g.isDestroyed() || session.token != generation
+                || !session.key.equals(g.album) || g.viewer != null || g.selection.active
+                || fileOperation != null || !Objects.equals(session.data, g.prefs.getString(session.key, null))) return;
+        // 下拉刷新保留原列表，避免先缩回根目录再展开。
+        albumError = null;
+        retry(session);
+    }
+
+    void retry(DirectoryScan session) {
+        if (generation != session.token || !session.key.equals(g.album)) return;
+        scan = session;
+        loadingAlbum = true;
+        albumError = null;
+        display.begin(session);
+        resumeScan();
+    }
+
+    void openFolder(String directory) {
+        if (server == null || g.selection.active
+                || folders.children.stream().noneMatch(c -> c.path().equals(directory))) return;
+        // 缓存目录可直接进入，旧页面尚未返回的请求按代次丢弃。
+        scan = null;
+        folders.enter(g, directory);
+        readFolder(g.album);
+    }
+
+    private void readFolder(String key) {
+        previews.clear();
+        albumError = null;
+        beginAlbum(key);
+        list(key, folders.path(), null, g.prefs.getString(key, null));
+    }
+
+    boolean upFolder() {
+        if (!folders.inside()) return false;
+        // 返回后忽略尚未送达的子目录读取结果。
+        generation++;
+        previews.clear();
+        scan = null;
+        loadingAlbum = false;
+        albumError = null;
+        display.reset();
+        folderPreview.enter();
+        folders.back(g);
+        return true;
+    }
+
+    // 仅切换扫描范围时复用当前连接，不重新验证密码。
+    void refreshScope(String key) {
+        folders.clear();
+        if (server == null || (loadingAlbum && scan == null)) {
+            open(key);
+            return;
+        }
+        scan = null;
+        previews.clear();
+        albumError = null;
+        beginAlbum(key);
+        list(key, path, null, g.prefs.getString(key, null));
+    }
+
+    void setScanVisible(boolean visible) {
+        scanVisible = visible;
+        previews.visible(visible);
+        if (visible && scan != null) g.root.post(this::resumeScan);
+    }
+
+    boolean scanning() {
+        return scan != null;
+    }
+
+    // 详情和多选期间不改变媒体下标。每批最多并行两个独立目录，SFTP 复用单通道。
+    void resumeScan() {
+        var session = scan;
+        if (!scanVisible || fileOperation != null || session == null || session.reading || session.stopped
+                || g.viewer != null || g.selection.active || !session.key.equals(g.album)
+                || session.token != generation || g.isDestroyed()) return;
+        if (session.result != null) {
+            finishScan(session);
+            return;
+        }
+        if (!session.hasNext()) {
+            session.reading = true;
+            boolean checkCover = folders.inside() && session.depth == 0 && !session.incomplete;
+            transfers().execute(() -> {
+                var result = session.snapshot();
+                Runnable cover = checkCover ? FolderPreview.check(g, session, result.items()) : null;
+                g.runOnUiThread(() -> {
+                    if (scan != session || g.isDestroyed()) return;
+                    if (cover != null) cover.run();
+                    session.result = result;
+                    session.reading = false;
+                    resumeScan();
+                });
+            });
+            return;
+        }
+        display.append(session, false);
+        String first = session.next();
+        String second = session.server.parallelDirectories() && session.hasNext() ? session.next() : null;
+        var other = second == null ? null : g.io.submit(() -> readChild(session, second));
+        transfers().execute(() -> {
+            var page = readChild(session, first);
+            DirectoryScan.Page paired = null;
+            if (other != null) {
+                try {
+                    paired = other.get();
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (java.util.concurrent.ExecutionException ignored) {
+                    // 单个目录失败时保留另一侧的结果，允许单独重试。
+                }
+            }
+            var extra = paired;
+            g.runOnUiThread(() -> {
+                if (scan != session || generation != session.token || g.isDestroyed()) return;
+                session.collect(first, page);
+                if (second != null) session.collect(second, extra);
+                session.reading = false;
+                if (session.stopped) display.append(session, true);
+                else resumeScan();
+            });
+        });
+    }
+
+    private DirectoryScan.Page readChild(DirectoryScan session, String dir) {
+        if (session.token != generation || g.isDestroyed()) return null;
+        try {
+            return session.parse(dir, session.server.list(dir));
+        } catch (Exception unavailable) {
+            return null;
+        }
+    }
+
+    private void finishScan(DirectoryScan session) {
+        scan = null;
+        loadingAlbum = false;
+        var result = session.result;
+        var items = result.items();
+        // 分层浏览时只看到了部分文件，不能把其他目录的缩略图当作已删除。
+        g.thumbnails.schedule(g.io, session.scope, items, session.depth == ScanRange.ALL && !session.incomplete);
+        if (!folders.inside()) {
+            long latest = items.isEmpty() ? 0 : items.get(0).time;
+            for (var child : result.folders()) latest = Math.max(latest, child.time());
+            if (!session.incomplete)
+                g.prefs.edit().putLong("latest:" + session.key, latest).apply();
+            String root = path;
+            var snapshot = List.copyOf(items);
+            var index = new DirectoryIndex.Snapshot(snapshot, List.copyOf(result.folders()));
+            g.io.execute(() -> {
+                if (session.changed) DirectoryIndex.save(g, session, index);
+                retryCover(session, root, snapshot);
+            });
+        }
+        if (session.incomplete) {
+            if (items.isEmpty()) albumError = "部分子目录无法读取";
+            else g.toast("已跳过无法读取的子目录");
+        }
+        display.finish(session, result);
+    }
+
+    // 使用相对路径匹配封面，避免不同子目录的同名文件互相覆盖。
+    private void retryCover(DirectoryScan session, String root, List<Media> items) {
+        if (generation != session.token) return;
+        String key = session.key;
+        String slot = AlbumCovers.slot(key);
+        String selected = g.prefs.getString(slot, null);
+        Media candidate = null;
+        File target = NetworkCover.file(g, session.scope);
+        if (selected != null) {
+            File chosen = AlbumCovers.chosen(g, session.scope, selected);
+            String wanted = root + selected;
+            for (var item : items) {
+                if (wanted.equals(item.remote)) {
+                    candidate = item;
+                    target = chosen;
+                    break;
+                }
+            }
+            if (candidate == null) {
+                if (session.incomplete) return;
+                if (selected.contains("/") && session.depth != ScanRange.ALL) {
+                    if (!chosen.exists()) restoreNestedCover(session, root, selected, chosen);
+                    return;
+                }
+                if (!selected.equals(g.prefs.getString(slot, null))) return;
+                g.prefs.edit().remove(slot).apply();
+                chosen.delete();
+            }
+        }
+        if (target.exists()) return;
+        if (candidate == null) {
+            try {
+                if (!new org.json.JSONArray(session.data).getString(4).isEmpty()) return;
+            } catch (org.json.JSONException ignored) {
+                return;
+            }
+            for (var item : items) {
+                if (item.removed) continue;
+                if (candidate == null) candidate = item;
+                if (!item.video()) {
+                    candidate = item;
+                    break;
+                }
+            }
+            if (candidate != null) {
+                candidate.autoCoverAlbum = key;
+                if (NetworkCover.usePreview(g, candidate)) return;
+                Media pending = candidate;
+                g.runOnUiThread(() -> {
+                    if (generation == session.token && !g.isDestroyed() && !pending.removed
+                            && !g.prefs.contains(slot)) previews.requestCover(pending);
+                });
+                return;
+            }
+        }
+        if (candidate == null) return;
+        var entry = new Server.Entry(candidate.name, false, candidate.time, candidate.size);
+        Media source = candidate;
+        if (NetworkCover.write(g, session.server, candidate.path, entry, target, false, false,
+                () -> source.removed || generation != session.token))
+            NetworkCover.publish(g, key, session.data, target);
+    }
+
+    // 仅沿手选路径恢复封面，不递归扫描其他目录，也不跨越符号链接。
+    private void restoreNestedCover(DirectoryScan session, String root, String relative, File chosen) {
+        String dir = root;
+        String[] parts = relative.split("/");
+        try {
+            for (int i = 0; i < parts.length; i++) {
+                if (generation != session.token || previews.paused()) return;
+                String name = parts[i];
+                Server.Entry match = null;
+                for (var entry : session.server.list(dir))
+                    if (entry.name().equals(name)) {
+                        match = entry;
+                        break;
+                    }
+                if (match == null) return;
+                if (i + 1 < parts.length) {
+                    if (!match.directory() || !session.server.canDescend(name)) return;
+                    dir += name + "/";
+                } else if (!match.directory() && match.mime() != null
+                        && NetworkCover.write(g, session.server, dir, match, chosen, false, false,
+                                () -> generation != session.token)) {
+                    NetworkCover.publish(g, session.key, session.data, chosen);
+                }
+            }
+        } catch (Exception unavailable) {
+            // 服务器暂不可用时保留选择，下次进入相册再试。
+        }
+    }
+
+    // 系统文件选择器会让活动进入后台。隐藏受保护的表单，返回后重新验证才能继续。
+    void pauseForm() {
+        if (!active || !protectedForm) return;
+        if (!keys.picking() || protectedKey == null) {
+            back();
+            return;
+        }
+        var page = form;
+        var gate = g.box(true);
+        gate.addView(g.bar("修改配置", this::back), -1, g.dp(56));
+        submit(gate, "验证身份", () -> g.security.access(protectedKey, () -> {
+            if (active && form == page) display(page);
+        }));
+        display(gate);
+    }
+
+    void back() {
+        active = false;
+        protectedForm = false;
+        protectedKey = null;
+        if (auth != null) auth.release();
+        auth = null;
+        if (password != null) password.setText("");
+        form = null;
+        close();
+        g.render();
+    }
+
+    Runnable fetch(Media m, Runnable done, Runnable failed) {
+        return fetch(m, done, failed, false);
+    }
+
+    Runnable fetch(Media m, Runnable done, Runnable failed, boolean ahead) {
+        if (server == null) {
+            failed.run();
+            return () -> {};
+        }
+        return transfers().fetch(server, m, done, failed, ahead);
+    }
+
+    private AppSheet fileOperation;
+
+    private TextView fileProgress(String title) {
+        display.reset();
+        return operationSheet(title);
+    }
+
+    private TextView operationSheet(String title) {
+        fileOperation = g.sheet();
+        fileOperation.setCancelable(false);
+        fileOperation.getBehavior().setDraggable(false);
+        var message = g.label(title, 16, true);
+        message.setGravity(CENTER);
+        g.pad(message, 20, 24);
+        var body = g.box(true);
+        body.addView(message, -1, -2);
+        fileOperation.present(body, false);
+        return message;
+    }
+
+    // 旧路径不再有效，取消下载和预览，并清掉以旧路径为标识的缓存。
+    Set<String> discardFiles(Set<Media> removed) {
+        var ids = new HashSet<String>();
+        String scope = removed.iterator().next().scope;
+        for (var item : removed) {
+            ids.add(item.thumbnailId());
+            File file = RemoteActions.localFile(g, item);
+            if (file != null) DownloadCache.discard(g, file);
+        }
+        g.runOnUiThread(() -> {
+            if (g.isDestroyed()) return;
+            folderPreview.enter();
+            previews.discard(removed);
+            if (downloads != null) downloads.discard(removed);
+            if (g.floatingViewer != null && ids.contains(g.floatingViewer.m.thumbnailId()))
+                g.floatingViewer.m.removed = true;
+        });
+        DirectoryIndex.remove(g, scope);
+        g.thumbnails.removeItems(scope, ids);
+        DownloadCache.remove(g, scope, ids);
+        return ids;
+    }
+
+    void renameFolder(String directory, String name) {
+        var old = folders.children.stream().filter(c -> c.path().equals(directory)).findFirst().orElse(null);
+        if (old == null || server == null || fileOperation != null || g.selection.active) return;
+        String key = g.album, root = path, scope = cacheScope(key);
+        Server current = server;
+        int token = generation;
+        operationSheet("正在重命名目录");
+        transfers().execute(() -> {
+            String target;
+            try {
+                if (token != generation || g.isDestroyed()) return;
+                target = current.renameFolder(root, directory, name);
+            } catch (Exception failure) {
+                String error = failure instanceof java.nio.file.FileAlreadyExistsException
+                        ? "同名目录或文件已存在" : failure instanceof IllegalArgumentException
+                        ? "服务器不支持此名称" : "无法确认改名结果，请检查权限并刷新目录";
+                g.runOnUiThread(() -> finishFolder(token, old, null, error));
+                return;
+            }
+            String label = name + old.name().substring(AlbumFolders.name(directory).length());
+            var next = new AlbumFolders.Child(target, label, old.time());
+            try {
+                DirectoryIndex.remove(g, scope);
+                FolderPreview.renamed(g, scope, directory, target);
+                NetworkCover.folderRenamed(g, key, root, scope, directory, target);
+            } finally {
+                g.runOnUiThread(() -> finishFolder(token, old, next, "目录已重命名"));
+            }
+        });
+    }
+
+    private void finishFolder(int token, AlbumFolders.Child old, AlbumFolders.Child next, String message) {
+        if (g.isDestroyed() || token != generation) return;
+        if (fileOperation != null) fileOperation.dismiss();
+        fileOperation = null;
+        if (next != null) display.renamed(old.path(), next);
+        g.toast(message);
+        resumeScan();
+    }
+
+    void rename(Media item, String name) {
+        String key = g.album;
+        Server current = server;
+        String root = path;
+        if (fileOperation != null || current == null || key == null || g.viewer == null
+                || g.viewer.m != item || !item.scope.equals(cacheScope(key))
+                || !g.albums.getOrDefault(key, List.of()).contains(item)) {
+            g.toast("请重新打开网络相册");
+            return;
+        }
+        // 先释放视频播放器的文件句柄，避免 SMB 共享拒绝改名。
+        int token = ++generation;
+        g.viewer.close();
+        scan = null;
+        loadingAlbum = false;
+        fileProgress("正在重命名");
+        transfers().execute(() -> {
+            if (token != generation || g.isDestroyed()) return;
+            Server.Entry entry;
+            try {
+                current.discard(item);
+                entry = current.renameFile(item, root, name);
+            } catch (Exception error) {
+                g.runOnUiThread(() -> finishRename(token, key, item, null, error));
+                return;
+            }
+            var next = new Media(null, entry.name(), item.path, item.mime, entry.time(),
+                    entry.size(), item.width, item.height, false, false);
+            next.remote = item.path + entry.name();
+            next.scope = item.scope;
+            next.remoteTag = entry.tag();
+            next.duration = item.duration;
+            next.previewRatio = item.previewRatio;
+            next.autoCoverAlbum = item.autoCoverAlbum;
+            item.removed = true;
+            item.autoCoverAlbum = null;
+            try {
+                FolderPreview.changed(g, item, next);
+                NetworkCover.renamed(g, key, root, item, next);
+                discardFiles(Set.of(item));
+            } finally {
+                // 服务器已完成改名，缓存清理失败也要更新列表。
+                g.runOnUiThread(() -> finishRename(token, key, item, next, null));
+            }
+        });
+    }
+
+    private void finishRename(int token, String key, Media old, Media next, Exception error) {
+        if (g.isDestroyed() || token != generation) return;
+        if (fileOperation != null) fileOperation.dismiss();
+        fileOperation = null;
+        if (error != null) {
+            if (key.equals(g.album)) g.render();
+            if (error instanceof java.nio.file.FileAlreadyExistsException) g.toast("同名文件已存在或原件已变化");
+            else if (error instanceof RemoteActions.Changed) g.toast("无法核实原件，请刷新相册");
+            else if (error instanceof IllegalArgumentException) g.toast("服务器不支持此名称");
+            else g.toast("无法确认改名结果，请检查写入权限并刷新相册");
+            return;
+        }
+        var files = new ArrayList<>(g.albums.getOrDefault(key, List.of()));
+        int index = files.indexOf(old);
+        if (index >= 0) files.set(index, next);
+        g.albums.put(key, files);
+        if (key.equals(g.album)) g.render();
+        g.toast("已重命名");
+    }
+
+
+    void confirmDelete(Media item) {
+        confirmDelete(List.of(item));
+    }
+
+    void confirmDelete(List<Media> items) {
+        confirmDelete(items, null);
+    }
+
+    void confirmDelete(List<Media> items, String destination) {
+        prepareDelete(items, destination, false);
+    }
+
+    // 仅由加密任务在整批回读校验通过后调用，用户已在导入前确认删除服务器原件。
+    void removeEncryptedSources(List<Media> items) {
+        prepareDelete(items, null, true);
+    }
+
+    private void prepareDelete(List<Media> items, String destination, boolean encrypted) {
+        boolean copied = destination != null;
+        if (items.isEmpty()) return;
+        String key = g.album;
+        var current = server;
+        int token = generation;
+        String dir = path;
+        boolean batch = g.selection.active;
+        if (fileOperation != null || current == null || key == null || !key.startsWith("net:")) return;
+        var available = new HashSet<>(g.albums.getOrDefault(key, List.of()));
+        String scope = cacheScope(key);
+        for (Media item : items) {
+            if (!scope.equals(item.scope) || !available.contains(item)) {
+                g.toast("请重新打开网络相册");
+                return;
+            }
+        }
+        Runnable remove = () -> {
+            if (fileOperation != null || token != generation || !key.equals(g.album)) return;
+            if (batch ? !items.equals(g.selection.snapshot())
+                    : g.viewer == null || g.viewer.m != items.get(0)) {
+                if (encrypted) g.toast("已加密，选择已变化，服务器原件已保留");
+                return;
+            }
+            scan = null;
+            loadingAlbum = false;
+            if (encrypted && g.viewer != null) g.viewer.close();
+            var message = fileProgress("正在删除服务器文件");
+            transfers().execute(() -> deleteFiles(current, dir, key, token, items, message, encrypted));
+        };
+        if (encrypted) {
+            remove.run();
+            return;
+        }
+        String target = items.size() == 1 ? "「" + items.get(0).remote.substring(dir.length()) + "」" : "选中的 " + items.size() + " 项";
+        String messageText = copied
+                ? target + "已复制到" + destination + "。继续将永久删除服务器原件，取消则保留两份。"
+                : "将从服务器删除" + target + "。不会进入本机回收站，无法在应用内恢复。";
+        g.prompt(copied ? "完成移动" : "删除服务器原文件",
+                g.label(messageText, 16, false),
+                "彻底删除", () -> {
+                    remove.run();
+                    return true;
+                }, null);
+    }
+
+    // 逐个核对路径、大小和修改时间。遇到失败立即停止，只移除已确认删除的项目。
+    private void deleteFiles(Server current, String dir, String key, int token, List<Media> items,
+                             TextView message, boolean encrypted) {
+        var removed = new HashSet<Media>();
+        String failure = null;
+        for (Media item : items) {
+            if (Thread.currentThread().isInterrupted()) break;
+            try {
+                if (encrypted) current.discard(item);
+                current.deleteFile(item, dir);
+            } catch (Exception error) {
+                failure = RemoteActions.failure(error);
+                break;
+            }
+            item.removed = true;
+            item.autoCoverAlbum = null;
+            current.discard(item);
+            removed.add(item);
+            int count = removed.size();
+            if (items.size() > 1 && (count == 1 || count == items.size() || count % 5 == 0))
+                g.runOnUiThread(() -> {
+                    if (fileOperation != null && token == generation)
+                        message.setText("正在删除服务器文件  " + count + " / " + items.size());
+                });
+        }
+        // 先处理已成功的项目，即使用户切换目录或后续文件删除失败也不能漏掉。
+        if (!removed.isEmpty()) {
+            for (var item : removed) FolderPreview.changed(g, item, null);
+            var ids = discardFiles(removed);
+            String scope = items.get(0).scope;
+            NetworkCover.removeItems(g, key, scope, dir, ids);
+        }
+        String result = failure;
+        g.runOnUiThread(() -> {
+            if (g.isDestroyed() || token != generation) return;
+            if (fileOperation != null) fileOperation.dismiss();
+            fileOperation = null;
+            if (!removed.isEmpty()) {
+                var files = new ArrayList<>(g.albums.getOrDefault(key, List.of()));
+                files.removeAll(removed);
+                if (folders.inside() && !files.isEmpty()) FolderPreview.ensureCover(g, files.get(0));
+                g.albums.put(key, files);
+                if (g.viewer != null && removed.contains(g.viewer.m)) g.viewer.close();
+                g.selection.clear();
+                if (key.equals(g.album)) g.render();
+            }
+            if (encrypted) {
+                String summary = "已加密 " + items.size() + " 项，已删除服务器原件 " + removed.size() + " 项";
+                g.toast(result == null ? summary : summary + "。" + result);
+                return;
+            }
+            String count = "已删除 " + removed.size() + " 项";
+            g.toast(result == null ? count : removed.isEmpty() ? result : count + "，" + result);
+        });
+    }
+
+    void close() {
+        display.reset();
+        folderPreview.enter();
+        readingAlbum = null;
+        folders.clear();
+        if (fileOperation != null) fileOperation.dismiss();
+        fileOperation = null;
+        generation++;
+        scan = null;
+        loadingAlbum = false;
+        albumError = null;
+        previews.clear();
+        coverEntry = null;
+        latestEntry = 0;
+        if (picker != null) picker.dismiss();
+        picker = null;
+        hideProgress();
+        if (downloads != null) {
+            downloads.close();
+            downloads = null;
+        }
+        if (server != null) {
+            Server old = server;
+            server = null;
+            // 离开网络相册后，仍在播放的连接由小窗负责释放。
+            if (g.floatingViewer == null || g.floatingViewer.videoServer != old)
+                new Thread(old::close).start();
+        }
+    }
+}

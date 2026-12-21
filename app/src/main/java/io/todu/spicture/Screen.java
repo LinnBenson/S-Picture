@@ -1,0 +1,477 @@
+package io.todu.spicture;
+
+import static android.view.Gravity.*;
+
+import android.app.*;
+import android.content.res.ColorStateList;
+import androidx.appcompat.widget.SwitchCompat;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+abstract class Screen extends Activity {
+    static final int PANEL_WIDTH = 560,
+            GUTTER = 16,
+            PAGE_HEADER = 68,
+            CARD_RADIUS = 18,
+            CAPTION = 13,
+            BODY = 16,
+            SECTION = 18;
+    static final int BG = 0xfff6f8fb,
+            INK = 0xff152436,
+            MUTED = 0xff4c6075,
+            FAINT = 0xffe7edf4,
+            ACTIVE = 0xffdce9f7,
+            BLUE = 0xff214f7b,
+            DANGER = 0xffb3313c;
+    final ExecutorService io = Executors.newFixedThreadPool(3);
+    FrameLayout root;
+    private final Paint edgePaint = new Paint();
+    private int bottomSurface, railWidth;
+    private boolean centeredPanel;
+
+    void panelSurface() {
+        surfaces(Color.WHITE, 0);
+        centeredPanel = true;
+    }
+
+    // 只延伸背景，不让可点击内容进入手势区或刘海区。
+    void surfaces(int bottom, int rail) {
+        centeredPanel = false;
+        bottomSurface = bottom;
+        railWidth = rail;
+        root.invalidate();
+    }
+
+    SharedPreferences prefs;
+    TapFeedback taps;
+    private boolean barsHidden;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences("gallery", MODE_PRIVATE);
+        taps = new TapFeedback(this);
+        root = contentFrame();
+        root.setWillNotDraw(false);
+        getWindow().setDecorFitsSystemWindows(false);
+        var attributes = getWindow().getAttributes();
+        attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        getWindow().setAttributes(attributes);
+        root.setOnApplyWindowInsetsListener(
+                (v, insets) -> {
+                    // 相册始终保持相同的安全区，下滑退出时不重新测量底下的网格。
+                    var safe = insets.getInsetsIgnoringVisibility(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    var edges = android.graphics.Insets.max(safe, insets.getInsets(WindowInsets.Type.ime()));
+                    v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+                    return insets;
+                });
+        setContentView(root);
+    }
+
+    void immersiveMedia(boolean enabled) {
+        if (barsHidden == enabled) return;
+        barsHidden = enabled;
+        var bars = getWindow().getInsetsController();
+        bars.setSystemBarsBehavior(enabled
+                ? WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                : WindowInsetsController.BEHAVIOR_DEFAULT);
+        if (enabled) bars.hide(WindowInsets.Type.systemBars());
+        else bars.show(WindowInsets.Type.systemBars());
+    }
+
+    FrameLayout contentFrame() {
+        return new FrameLayout(this) {
+            @Override
+            protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                if (bottomSurface != 0 && getPaddingBottom() > 0) {
+                    edgePaint.setColor(bottomSurface);
+                    int available = getWidth() - getPaddingLeft() - getPaddingRight();
+                    int span = centeredPanel ? Math.min(available, dp(PANEL_WIDTH)) : getWidth();
+                    int left = centeredPanel ? getPaddingLeft() + (available - span) / 2 : 0;
+                    canvas.drawRect(
+                            left,
+                            getHeight() - getPaddingBottom(),
+                            left + span,
+                            getHeight(),
+                            edgePaint);
+                }
+                if (railWidth > 0) {
+                    edgePaint.setColor(Color.WHITE);
+                    canvas.drawRect(0, 0, getPaddingLeft() + railWidth, getHeight(), edgePaint);
+                }
+            }
+        };
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        super.onDestroy();
+    }
+
+    void background(int color) {
+        root.setBackgroundColor(color);
+        int flags =
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow()
+                .getInsetsController()
+                .setSystemBarsAppearance(
+                        color == Color.BLACK ? 0 : flags, flags);
+    }
+
+    int dp(float n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
+    }
+
+    int width() {
+        return getResources().getConfiguration().screenWidthDp;
+    }
+
+    boolean wide() {
+        return width() >= 600;
+    }
+
+    void pad(View v, int x, int y) {
+        v.setPadding(dp(x), dp(y), dp(x), dp(y));
+    }
+
+    void reveal(View content) {
+        content.setAlpha(.85f);
+        content.setTranslationY(dp(5));
+        content.animate().alpha(1).translationY(0).setDuration(160).start();
+    }
+
+    void divider(LinearLayout parent, int inset) {
+        View line = new View(this);
+        line.setBackgroundColor(FAINT);
+        var lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(.7f)));
+        lp.setMargins(dp(inset), 0, dp(12), 0);
+        parent.addView(line, lp);
+    }
+
+    void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    LinearLayout box(boolean vertical) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        l.setGravity(CENTER_VERTICAL);
+        return l;
+    }
+
+    void flex(LinearLayout parent, View child) {
+        boolean vertical = parent.getOrientation() == LinearLayout.VERTICAL;
+        parent.addView(
+                child, new LinearLayout.LayoutParams(vertical ? -1 : 0, vertical ? 0 : -1, 1));
+    }
+
+    TextView label(String text, int size, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setIncludeFontPadding(false);
+        t.setTextColor(INK);
+        t.setTextSize(size);
+        t.setGravity(CENTER_VERTICAL);
+        if (bold) t.setTypeface(Typeface.create(Typeface.DEFAULT, size >= 24 ? 700 : 600, false));
+        return t;
+    }
+
+    void icon(ImageView view, int id) {
+        view.setImageResource(id);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    }
+
+    void tint(ImageView view, int color) {
+        view.setImageTintList(android.content.res.ColorStateList.valueOf(color));
+    }
+
+    // 轮廓只标识键盘和方向键焦点，触摸按压不改变控件外观。
+    void feedback(View view) {
+        feedback(view, 14, BLUE);
+    }
+
+    void feedback(View view, int radius, int accent) {
+        var states = new StateListDrawable();
+        var focus = shape(Color.TRANSPARENT, radius);
+        focus.setStroke(dp(2), accent);
+        states.addState(new int[] {android.R.attr.state_focused}, focus);
+        states.addState(new int[] {}, new ColorDrawable(Color.TRANSPARENT));
+        view.setForeground(states);
+    }
+
+    void selectable(View view) {
+        view.setFocusable(true);
+        view.setAccessibilityDelegate(
+                new View.AccessibilityDelegate() {
+                    @Override
+                    public void onInitializeAccessibilityNodeInfo(
+                            View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                        super.onInitializeAccessibilityNodeInfo(host, info);
+                        info.setClassName(Button.class.getName());
+                        info.setSelected(host.isSelected());
+                        info.setClickable(true);
+                    }
+                });
+    }
+
+    ImageView button(int id, String desc, Runnable action) {
+        ImageView v = new ImageView(this);
+        icon(v, id);
+        v.setContentDescription(desc);
+        pad(v, 12, 12);
+        feedback(v);
+        taps.bind(v, b -> action.run());
+        return v;
+    }
+
+    // 大图和多选共用底部操作区，触控范围覆盖整个分区。
+    ImageView iconAction(LinearLayout bar, int icon, String name, Runnable action) {
+        var item = button(icon, name, action);
+        selectable(item);
+        tint(item, INK);
+        pad(item, 10, 17);
+        flex(bar, item);
+        return item;
+    }
+
+    void bindFavorite(ImageView button, boolean marked) {
+        button.setSelected(marked);
+        button.setContentDescription(marked ? "取消收藏" : "收藏");
+        icon(button, marked ? R.drawable.ic_favorite : R.drawable.ic_heart);
+        tint(button, marked ? 0xffbf3654 : INK);
+    }
+
+    LinearLayout bar(String name, Runnable back) {
+        LinearLayout row = box(false);
+        pad(row, back == null ? GUTTER : 6, 0);
+        if (back != null) row.addView(button(R.drawable.ic_back, "返回", back), dp(48), dp(48));
+        TextView title = label(name, back == null ? 29 : 20, true);
+        title.setSingleLine();
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        flex(row, title);
+        return row;
+    }
+
+    AppSheet sheet() {
+        return new AppSheet(this);
+    }
+
+    GradientDrawable panelBackground() {
+        var surface = shape(Color.WHITE, 0);
+        float r = dp(22);
+        surface.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
+        return surface;
+    }
+
+    LinearLayout panelHeader(String title, String closeLabel, Runnable close) {
+        var header = box(false);
+        header.setPadding(dp(20), 0, dp(6), 0);
+        var heading = label(title, SECTION, true);
+        heading.setAccessibilityHeading(true);
+        heading.setMaxLines(1);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        flex(header, heading);
+        header.addView(button(R.drawable.ic_down, closeLabel, close), dp(48), dp(48));
+        return header;
+    }
+
+    LinearLayout sheetBody(AppSheet dialog, String title) {
+        LinearLayout body = box(true);
+        body.addView(panelHeader(title, "关闭弹层", dialog::cancel), -1, dp(52));
+        body.setPadding(0, 0, 0, dp(8));
+        return body;
+    }
+
+    void showScrollable(AppSheet dialog, LinearLayout body) {
+        dialog.present(body, true);
+    }
+
+    // 表单、指纹确认和诊断共用相同退出语义。校验不通过时保留输入。
+    void prompt(
+            String title,
+            TextView content,
+            String positive,
+            java.util.function.BooleanSupplier confirm,
+            Runnable cancel) {
+        var dialog = sheet();
+        var body = sheetBody(dialog, title);
+        var lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(16), dp(4), dp(16), dp(8));
+        content.setTextColor(INK);
+        content.setTextSize(16);
+        content.setMinHeight(dp(48));
+        pad(content, 12, 10);
+        content.setBackground(shape(BG, 14));
+        body.addView(content, lp);
+        var buttons = box(false);
+        pad(buttons, 12, 0);
+        for (boolean accept : new boolean[] {false, true}) {
+            var text = label(accept ? positive : "取消", 16, true);
+            text.setTextColor(accept && positive.equals("彻底删除") ? DANGER : BLUE);
+            text.setGravity(CENTER);
+            feedback(text);
+            taps.bind(
+                    text,
+                    v -> {
+                        if (!accept) dialog.cancel();
+                        else if (confirm.getAsBoolean()) dialog.dismiss();
+                    });
+            flex(buttons, text);
+        }
+        body.addView(buttons, -1, dp(52));
+        if (cancel != null) dialog.setOnCancelListener(d -> cancel.run());
+        showScrollable(dialog, body);
+    }
+
+    void sortSheet(
+            String title, String[] names, int selected, java.util.function.IntConsumer choose) {
+        sortSheet(title, names, selected, choose, false);
+    }
+
+    void sortSheet(
+            String title,
+            String[] names,
+            int selected,
+            java.util.function.IntConsumer choose,
+            boolean editLast) {
+        var dialog = sheet();
+        var body = sheetBody(dialog, title);
+        var card = box(true);
+        card.setBackground(shape(Color.WHITE, CARD_RADIUS));
+        pad(card, 4, 4);
+        var lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(GUTTER), dp(4), dp(GUTTER), 0);
+        body.addView(card, lp);
+        for (int i = 0; i < names.length; i++) {
+            int index = i;
+            boolean checked = i == selected;
+            var option = label(names[i], BODY, checked);
+            option.setSelected(checked);
+            option.setMinHeight(dp(52));
+            pad(option, 14, 10);
+            if (checked) {
+                option.setTextColor(BLUE);
+                option.setBackground(shape(ACTIVE, 14));
+                option.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                        0, 0, R.drawable.ic_check, 0);
+                option.setCompoundDrawableTintList(
+                        android.content.res.ColorStateList.valueOf(BLUE));
+            }
+            feedback(option);
+            taps.bind(
+                    option,
+                    v -> {
+                        dialog.dismiss();
+                        if (!checked || (editLast && index == names.length - 1))
+                            choose.accept(index);
+                    });
+            card.addView(option, -1, -2);
+        }
+        showScrollable(dialog, body);
+    }
+
+    SwitchCompat toggleControl(String title) {
+        SwitchCompat control = new SwitchCompat(this);
+        control.setBackground(null);
+        control.setText(title);
+        control.setTextColor(Screen.INK);
+        control.setTextSize(Screen.BODY);
+        control.setGravity(CENTER_VERTICAL);
+        control.setMinHeight(dp(52));
+        control.setPadding(dp(14), dp(6), dp(14), dp(6));
+        control.setSwitchPadding(dp(10));
+        control.setShowText(false);
+        control.setSwitchMinWidth(dp(52));
+        control.setSplitTrack(false);
+        // 轨道负责水平内边距，滑块只做垂直内缩，避免两端溢到白卡上。
+        int inset = dp(4);
+        var thumb = shape(Color.WHITE, 11);
+        thumb.setSize(dp(22), dp(22));
+        var knob = new LayerDrawable(new Drawable[] {thumb});
+        knob.setLayerInset(0, 0, inset, 0, inset);
+        control.setThumbDrawable(knob);
+        control.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        var track = shape(Screen.BLUE, 16);
+        track.setSize(dp(52), dp(30));
+        track.setPadding(inset, 0, inset, 0);
+        control.setTrackDrawable(track);
+        control.setTrackTintList(
+                new ColorStateList(
+                        new int[][] {{android.R.attr.state_checked}, {}},
+                        new int[] {Screen.BLUE, 0xff697789}));
+        return control;
+    }
+
+    void choose(String title, String[] options, java.util.function.IntConsumer action) {
+        choose(title, options, null, action);
+    }
+
+    // 带当前值的操作行与普通菜单项共用文字边距和最小触控高度。
+    private void styleMenuItem(View item) {
+        pad(item, 22, 14);
+        item.setMinimumHeight(dp(56));
+        feedback(item);
+    }
+
+    void choose(String title, String[] options, View extra, java.util.function.IntConsumer action) {
+
+        var dialog = sheet();
+        LinearLayout body = sheetBody(dialog, title);
+        if (extra != null && extra.isClickable()) {
+            styleMenuItem(extra);
+            body.addView(extra, -1, -2);
+        } else if (extra != null) {
+            var params = new LinearLayout.LayoutParams(-1, -2);
+            params.setMargins(dp(18), 0, dp(8), 0);
+            body.addView(extra, params);
+        }
+        for (int i = 0; i < options.length; i++) {
+            int index = i;
+            TextView item = label(options[i], 16, false);
+            styleMenuItem(item);
+            taps.bind(
+                    item,
+                    v -> {
+                        dialog.dismiss();
+                        action.accept(index);
+                    });
+            body.addView(item, -1, -2);
+        }
+        showScrollable(dialog, body);
+    }
+
+    void task(Runnable work, Runnable done) {
+        io.execute(
+                () -> {
+                    try {
+                        work.run();
+                        runOnUiThread(
+                                () -> {
+                                    if (!isDestroyed()) done.run();
+                                });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> toast("操作失败，请检查权限或连接"));
+                    }
+                });
+    }
+}

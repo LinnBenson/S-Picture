@@ -1,0 +1,576 @@
+package io.todu.spicture;
+
+import static android.view.Gravity.*;
+
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import android.widget.*;
+
+/** 一个播放器只绑定一组控件，播放进度与后台预读进度分开刷新。 */
+final class Playback implements SeekController.Output {
+    static final String OPEN_MUTED = "videoOpenMuted";
+    static final String AUTO_PLAY = "videoAutoPlay";
+    static final String SWIPE_SEEK = "videoSwipeSeek";
+    static final String SKIP_KEY = "videoSkipSeconds";
+    static final int DEFAULT_SKIP = 15;
+    private final Viewer viewer;
+    private View video;
+    private final Gallery g;
+    private final TextView elapsed, duration;
+    private final VideoSeekBar seek;
+    private final ImageView toggle, sound, floating, zoom;
+    private final Space balance;
+    private final View.OnLayoutChangeListener videoLayout =
+            (v, l, t, r, b, ol, ot, or, ob) -> viewerLayoutChanged();
+    private final VideoSkipButton backward, forwardButton;
+    private VideoControl player;
+    final FrameLayout playSlot;
+    private LinearLayout timeline, buttons;
+    private final SeekController position = new SeekController(this);
+    private long lastAdvance;
+    private int displayedSecond;
+    private TextView scanLabel, skipLabel;
+    private long skippedMillis;
+    private boolean skipForward;
+    private final Runnable hideSkip = this::clearSkip;
+    private int scanTarget, scanStep, scanCount, swipeStart, swipeRange;
+    private final Runnable scanTick = this::advanceScan;
+    private final Runnable tick = this::update;
+    private final Runnable bufferTick = this::updateBuffer;
+
+    // 打开视频时先创建控制栏，播放器就绪后原位接入，避免首帧前出现空白区域。
+    Playback(Viewer viewer) {
+        this.viewer = viewer;
+        g = viewer.g;
+        toggle = g.button(R.drawable.ic_play, "播放", this::toggle);
+        g.pad(toggle, 13, 13);
+        g.tint(toggle, 0xff174b81);
+        g.feedback(toggle, 24, Screen.BLUE);
+        playSlot = new FrameLayout(g);
+        // 加载和播放共用同一圆底，只切换中间的图标。
+        playSlot.setBackground(new android.graphics.drawable.InsetDrawable(
+                g.shape(0xffdeebfb, 20), g.dp(4)));
+        playSlot.setPadding(0, 0, 0, 0);
+        playSlot.addView(toggle);
+        toggle.setEnabled(false);
+        int known = (int) Math.min(Integer.MAX_VALUE, Math.max(0, viewer.m.duration));
+        duration = clock(known);
+        elapsed = clock(0);
+
+        seek = new VideoSeekBar(g);
+        seek.setMax(known);
+        seek.setEnabled(false);
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    private boolean tracking;
+                    private long nextPreview;
+
+                    public void onProgressChanged(SeekBar s, int pos, boolean user) {
+                        if (!user) return;
+                        showTime(pos);
+                        // 键盘和无障碍操作没有触摸结束事件。
+                        if (tracking) {
+                            long now = android.os.SystemClock.uptimeMillis();
+                            if (video instanceof VideoView && now >= nextPreview) {
+                                position.preview(pos);
+                                nextPreview = now + 120;
+                            }
+                        } else {
+                            position.seek(pos);
+                            reflect();
+                        }
+                    }
+
+                    public void onStartTrackingTouch(SeekBar s) {
+                        clearSkip();
+                        tracking = true;
+                        nextPreview = android.os.SystemClock.uptimeMillis() + 120;
+                        position.beginDrag();
+                    }
+
+                    public void onStopTrackingTouch(SeekBar s) {
+                        tracking = false;
+                        position.endDrag(s.getProgress());
+                        reflect();
+                    }
+                });
+
+        sound =
+                g.button(
+                        R.drawable.ic_volume,
+                        "静音",
+                        () -> {
+                            viewer.muted = !viewer.muted;
+                            viewer.volume();
+                            soundState();
+                        });
+        int setting = g.prefs.getInt(SKIP_KEY, DEFAULT_SKIP);
+        // 关闭双击手势时仍保留独立的十秒跳转键。
+        int seconds = setting > 0 ? setting : 10;
+        floating = g.button(R.drawable.ic_floating, "悬浮播放", viewer.floating::request);
+        floating.setEnabled(false);
+        balance = new Space(g);
+        zoom = g.button(R.drawable.ic_video_fill, "居中铺满", viewer.gestures::toggleVideoFill);
+        g.tint(zoom, Color.WHITE);
+        zoom.setEnabled(false);
+        backward = skipButton(false, seconds);
+        forwardButton = skipButton(true, seconds);
+        arrange();
+        soundState();
+    }
+
+    void attach(View video, VideoControl player, boolean autoStart) {
+        this.video = video;
+        this.player = player;
+        toggle.setEnabled(true);
+        backward.setEnabled(true);
+        forwardButton.setEnabled(true);
+        floating.setEnabled(true);
+        zoom.setEnabled(true);
+        video.addOnLayoutChangeListener(videoLayout);
+        viewerLayoutChanged();
+        refreshDuration();
+        seek.setEnabled(seek.getMax() > 0);
+        player.onSeek(
+                () -> {
+                    if (viewer.playback != this || viewer.player != player) return;
+                    viewer.videoLoading(false);
+                    if (video instanceof VideoView) viewer.videoFrame(video);
+                    position.settled();
+                    updateBuffer();
+                    if (!position.busy() && !position.playing()) update();
+                    reflect();
+                });
+        // 仅在暂停打开本机视频时定位首帧，自动播放不再多做一次定位。
+        updateBuffer();
+        if (video instanceof VideoView && !autoStart) position.seek(1);
+        reflect();
+    }
+
+    private VideoSkipButton skipButton(boolean forward, int seconds) {
+        var button = new VideoSkipButton(g, forward, seconds, () -> skip(forward, seconds));
+        button.setOnLongClickListener(v -> {
+            // 无障碍长按没有配对的抬手事件，按一次跳转处理。
+            if (v.isPressed()) beginScan(forward);
+            else skip(forward, seconds);
+            return true;
+        });
+        button.setOnKeyListener((v, key, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_UP) endScan();
+            return false;
+        });
+        button.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) endScan();
+            return false;
+        });
+        return button;
+    }
+
+    // 两侧时间等宽，播放键与进度轨道始终对齐。折叠时只改变剩余空间。
+    private void arrange() {
+        timeline = g.box(false);
+        timeline.setPadding(g.dp(8), 0, g.dp(8), 0);
+        elapsed.setGravity(START | CENTER_VERTICAL);
+        duration.setGravity(END | CENTER_VERTICAL);
+        timeline.addView(elapsed);
+        g.flex(timeline, seek);
+        timeline.addView(duration);
+
+        buttons = new LinearLayout(g) {
+            @Override
+            protected void onMeasure(int width, int height) {
+                // 极窄分屏下先收紧两侧空隙，再等比例压缩按钮间距。
+                int slots = zoom.getVisibility() == View.GONE ? 5 : 7;
+                int cell = Math.min(MeasureSpec.getSize(height), MeasureSpec.getSize(width) / slots);
+                for (int i = 0; i < getChildCount(); i++) {
+                    View child = getChildAt(i);
+                    if (child == balance || !(child instanceof Space)) child.getLayoutParams().width = cell;
+                }
+                super.onMeasure(width, height);
+            }
+        };
+        buttons.setGravity(CENTER_VERTICAL);
+        int size = g.dp(48);
+        buttons.addView(sound, size, size);
+        // 右侧增加缩放键后，左侧留等宽空位，播放键仍在正中。
+        buttons.addView(balance, size, size);
+        g.flex(buttons, new Space(g));
+        buttons.addView(backward, size, size);
+        buttons.addView(playSlot, size, size);
+        buttons.addView(forwardButton, size, size);
+        g.flex(buttons, new Space(g));
+        g.tint(floating, Color.WHITE);
+        g.tint(sound, Color.WHITE);
+        buttons.addView(floating, size, size);
+        buttons.addView(zoom, size, size);
+        bindWindow();
+    }
+
+    // 两个窗口共用时间轴和操作键，切换时保留进度、缓冲和定位队列。
+    void bindWindow() {
+        boolean compact = viewer.floating.active();
+        var target = compact ? viewer.floating.window.bar : viewer.controls;
+        if (timeline.getParent() == target) return;
+        seek.removeCallbacks(tick);
+        seek.removeCallbacks(bufferTick);
+        clearSkip();
+        if (timeline.getParent() instanceof ViewGroup old) {
+            old.removeView(timeline);
+            old.removeView(buttons);
+        }
+        int size = g.dp(compact ? 42 : 48);
+        for (int i = 0; i < buttons.getChildCount(); i++)
+            buttons.getChildAt(i).getLayoutParams().height = size;
+        zoom.setVisibility(compact ? View.GONE : View.VISIBLE);
+        balance.setVisibility(compact ? View.GONE : View.INVISIBLE);
+        floating.setVisibility(compact || viewer.m.vault != null ? View.INVISIBLE : View.VISIBLE);
+        g.pad(toggle, compact ? 11 : 13, compact ? 11 : 13);
+        g.pad(sound, compact ? 11 : 12, compact ? 11 : 12);
+        g.pad(seek, compact ? 9 : 14, 0);
+        target.addView(timeline, -1, g.dp(compact ? 34 : 48));
+        target.addView(buttons, -1, size);
+        sizeClocks();
+        if (player != null) {
+            updateBuffer();
+            update();
+        }
+    }
+
+    private void sizeClocks() {
+        String sample = duration.getText().toString();
+        var paint = new android.graphics.Paint(elapsed.getPaint());
+        paint.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                13, g.getResources().getDisplayMetrics()));
+        int width = (int) Math.ceil(paint.measureText(sample)) + g.dp(2);
+        if (viewer.floating.active()) width = Math.min(width, g.dp(62));
+        elapsed.setWidth(width);
+        duration.setWidth(width);
+    }
+
+    private void showTime(int ms) {
+        if (displayedSecond == ms / 1000) return;
+        displayedSecond = ms / 1000;
+        elapsed.setText(Media.clock(ms));
+    }
+
+    // 只在控件下方压暗画面，黑边保持纯黑，底部仍可透出视频。
+    static GradientDrawable controlShade() {
+        var shade = new GradientDrawable();
+        shade.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+        shade.setColors(new int[] {0x00000000, 0x78000000, 0x94000000},
+                new float[] {0f, .32f, 1f});
+        return shade;
+    }
+
+    private TextView clock(int ms) {
+        var text = g.label(Media.clock(ms), 13, true);
+        text.setTextColor(Color.WHITE);
+        text.setShadowLayer(g.dp(2), 0, g.dp(1), 0x99000000);
+        text.setMaxLines(1);
+        text.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        text.setFontFeatureSettings("tnum");
+        return text;
+    }
+
+    boolean playing() {
+        return position.playing();
+    }
+
+    void restorePosition(int time) {
+        position.seek(time);
+    }
+
+    private void soundState() {
+        g.icon(sound, viewer.muted ? R.drawable.ic_mute : R.drawable.ic_volume);
+        sound.setContentDescription(viewer.muted ? "取消静音" : "静音");
+    }
+
+    void showLoading(boolean active) {
+        toggle.setVisibility(active ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    void reflect() {
+        boolean playing = position.playing();
+        String action = position.ended() ? "重播" : playing ? "暂停" : "播放";
+        toggle.setContentDescription(action);
+
+        g.icon(
+                toggle,
+                position.ended()
+                        ? R.drawable.ic_replay
+                        : playing ? R.drawable.ic_pause : R.drawable.ic_play);
+
+    }
+
+    void toggle() {
+        position.toggle();
+        reflect();
+    }
+
+    // 连续双击以尚未完成的目标为基准，避免旧帧位置覆盖用户的下一次跳转。
+    void skip(boolean forward) {
+        skip(forward, g.prefs.getInt(SKIP_KEY, DEFAULT_SKIP));
+    }
+
+    private void skip(boolean forward, int seconds) {
+        int duration = player.getDuration();
+        if (seconds <= 0 || duration <= 0) return;
+        int from =
+                position.busy() || position.ended()
+                        ? seek.getProgress()
+                        : player.getCurrentPosition();
+        long requested = from + (forward ? 1L : -1L) * seconds * 1000;
+        int target = (int) Math.max(0, Math.min(duration - 1L, requested));
+        long distance = Math.max(0, forward ? (long) target - from : (long) from - target);
+        showSkip(forward, distance);
+        if (distance == 0) return;
+        seek.setProgress(target);
+        showTime(target);
+        position.seek(target);
+        reflect();
+    }
+
+    private TextView feedbackLabel() {
+        var label = g.label("", 16, true);
+        label.setTextColor(Color.WHITE);
+        label.setBackground(g.shape(0xaa000000, 18));
+        g.pad(label, 16, 9);
+        var params = new FrameLayout.LayoutParams(-2, -2, TOP | CENTER_HORIZONTAL);
+        boolean compact = viewer.floating.active();
+        params.topMargin = g.dp(compact ? 18 : 44);
+        if (compact) g.pad(label, 10, 4);
+        FrameLayout host = compact ? viewer.floating.window : viewer.canvas;
+        host.addView(label, params);
+        return label;
+    }
+
+    // 同向双击复用提示，只累加实际跳转距离，不计入正常播放经过的时间。
+    private void showSkip(boolean forward, long distance) {
+        if (skipLabel == null) skipLabel = feedbackLabel();
+        if (skipForward != forward) skippedMillis = 0;
+        skipForward = forward;
+        skippedMillis += distance;
+        if (skippedMillis == 0) {
+            skipLabel.setText(forward ? "已到片尾" : "已到片头");
+        } else {
+            String seconds = skippedMillis < 1000 ? "不足 1" : Long.toString(skippedMillis / 1000);
+            skipLabel.setText((forward ? "快进 " : "快退 ") + seconds + " 秒");
+        }
+        skipLabel.removeCallbacks(hideSkip);
+        skipLabel.postDelayed(hideSkip, 1200);
+    }
+
+    private void clearSkip() {
+        if (skipLabel == null) return;
+        skipLabel.removeCallbacks(hideSkip);
+        if (skipLabel.getParent() instanceof ViewGroup host) host.removeView(skipLabel);
+        skipLabel = null;
+        skippedMillis = 0;
+    }
+
+    // 长按和横滑共用进度条的定位队列，保留手势开始前的播放状态。
+    private boolean startScan() {
+        if (scanLabel != null || player.getDuration() <= 0) return false;
+        scanTarget = position.busy() || position.ended()
+                ? seek.getProgress() : player.getCurrentPosition();
+        position.beginDrag();
+        clearSkip();
+        scanLabel = feedbackLabel();
+        return true;
+    }
+
+    void beginScan(boolean forward) {
+        if (!startScan()) return;
+        scanStep = forward ? 2000 : -2000;
+        scanCount = 0;
+        advanceScan();
+    }
+
+    void beginSwipe() {
+        if (!startScan()) return;
+        swipeStart = scanTarget;
+        swipeRange = Math.min(player.getDuration(), 120000);
+    }
+
+    // 横滑时只更新目标时间，松手后再请求对应的视频片段。
+    void swipe(float fraction) {
+        if (scanLabel == null) return;
+        long target = (long) swipeStart + Math.round(fraction * swipeRange);
+        int next = (int) Math.max(0, Math.min(player.getDuration() - 1L, target));
+        if (next == scanTarget && scanLabel.length() > 0) return;
+        scanTarget = next;
+        seek.setProgress(next);
+        String time = Media.clock(next);
+        showTime(scanTarget);
+        scanLabel.setText((next == swipeStart ? "" : next > swipeStart ? "快进  " : "快退  ") + time);
+    }
+
+    void finishSwipe(boolean cancel) {
+        if (cancel) swipe(0);
+        endScan();
+    }
+
+    private void advanceScan() {
+        if (scanLabel == null) return;
+        int last = Math.max(0, player.getDuration() - 1);
+        scanTarget = (int) Math.max(0, Math.min(last, (long) scanTarget + scanStep));
+        seek.setProgress(scanTarget);
+        String time = Media.clock(scanTarget);
+        showTime(scanTarget);
+        scanLabel.setText((scanStep > 0 ? "快进  " : "快退  ") + time);
+        // 网络视频降低预览频率，避免反复取消尚未完成的分段读取。
+        if (viewer.m.remote == null || scanCount++ % 4 == 0) position.preview(scanTarget);
+        if (scanStep > 0 ? scanTarget < last : scanTarget > 0)
+            scanLabel.postDelayed(scanTick, 250);
+    }
+
+    void endScan() {
+        if (scanLabel == null) return;
+        clearScan();
+        position.endDrag(scanTarget);
+        reflect();
+    }
+
+    private void clearScan() {
+        if (scanLabel == null) return;
+        scanLabel.removeCallbacks(scanTick);
+        if (scanLabel.getParent() instanceof ViewGroup host) host.removeView(scanLabel);
+        scanLabel = null;
+    }
+
+    void pause() {
+        position.pause();
+        endScan();
+        reflect();
+    }
+
+    @Override
+    public void pausePlayer() {
+        seek.removeCallbacks(tick);
+        viewer.videoLoading(false);
+        player.pause();
+        updateBuffer();
+    }
+
+    @Override
+    public void seekFrame(int target) {
+        if (video instanceof Media3Video remote) {
+            // 跨出当前缓冲段后，旧进度不能继续表示新位置的可播放范围。
+            if (target < player.getCurrentPosition() || target > remote.bufferedPosition())
+                seek.bufferTo(target);
+        } else {
+            seek.bufferTo(target);
+            viewer.waitForVideo();
+        }
+        player.seekTo(target);
+    }
+
+    @Override
+    public void startPlayer() {
+        if (!(video instanceof Media3Video)) viewer.waitForVideo();
+        lastAdvance = android.os.SystemClock.uptimeMillis();
+        player.start();
+        update();
+    }
+
+    void complete() {
+        if (position.busy()) return;
+        viewer.videoLoading(false);
+        position.complete();
+        seek.removeCallbacks(tick);
+        seek.removeCallbacks(bufferTick);
+        seek.bufferTo(seek.getMax());
+        seek.setProgress(seek.getMax());
+        showTime(seek.getMax());
+        if (viewer.floating.active()) reflect();
+        else if (viewer.dark && viewer.info == null) viewer.toggleBars();
+        else viewer.style();
+    }
+
+    void refreshDuration() {
+        int length = player.getDuration();
+        if (length <= 0 || length == seek.getMax()) return;
+        setDuration(length);
+        updateBuffer();
+    }
+
+    private void setDuration(int length) {
+        seek.setMax(length);
+        seek.setEnabled(player != null);
+        duration.setText(Media.clock(length));
+        sizeClocks();
+    }
+
+    private void update() {
+        seek.removeCallbacks(tick);
+        if (viewer.video != video || position.busy() || position.ended()) return;
+        int pos = player.getCurrentPosition();
+        long now = android.os.SystemClock.uptimeMillis();
+        if (pos != seek.getProgress()) {
+            lastAdvance = now;
+            if (!(video instanceof Media3Video remote) || remote.hasFrame() && !remote.buffering())
+                viewer.videoLoading(false);
+        } else if (video instanceof VideoControl && position.playing() && now - lastAdvance > 800) {
+            // 自定义数据源不一定会收到系统缓冲事件。
+            viewer.videoLoading(true);
+        }
+        seek.setProgress(pos);
+        if (video instanceof MpgVideo mpg && viewer.m.uri == null)
+            seek.bufferTo(mpg.bufferedPosition(pos));
+        else if (video instanceof Media3Video remote && viewer.m.uri == null)
+            seek.bufferTo(remote.bufferedPosition());
+        showTime(pos);
+        if (position.playing()) {
+            seek.postDelayed(tick, 200);
+        }
+    }
+
+    // 暂停时仍可能预读。仅加载期间轮询，停止加载时由监听器补上最后一次更新。
+    void updateBuffer() {
+        seek.removeCallbacks(bufferTick);
+        if (viewer.videoBar != this) return;
+        if (viewer.m.uri != null) {
+            // 本机文件和已经下载完的原片可以直接读取到末尾。
+            seek.bufferTo(seek.getMax());
+            return;
+        }
+        if (viewer.video instanceof MpgVideo mpg && player != null) {
+            seek.bufferTo(mpg.bufferedPosition(player.getCurrentPosition()));
+            return;
+        }
+        if (!(viewer.video instanceof Media3Video remote)) return;
+        int length = remote.getDuration();
+        if (length > 0 && length != seek.getMax()) setDuration(length);
+        seek.bufferTo(remote.bufferedPosition());
+        // 播放时共用进度刷新，首帧前、暂停和定位期间单独跟踪预读。
+        if (remote.loading() && (player == null || !position.playing() || position.busy()))
+            seek.postDelayed(bufferTick, 350);
+    }
+
+    private void viewerLayoutChanged() {
+        if (video == viewer.video && !viewer.floating.active()) viewer.gestures.videoLayout();
+    }
+
+    void zoomState(boolean enlarged) {
+        if (zoom.isSelected() == enlarged) return;
+        zoom.setSelected(enlarged);
+        g.icon(zoom, enlarged ? R.drawable.ic_video_fit : R.drawable.ic_video_fill);
+        zoom.setContentDescription(enlarged ? "完整显示" : "居中铺满");
+    }
+
+    void release() {
+        if (video != null) video.removeOnLayoutChangeListener(videoLayout);
+        clearSkip();
+        clearScan();
+        seek.removeCallbacks(bufferTick);
+        seek.removeCallbacks(tick);
+        if (player != null) player.onSeek(null);
+
+        if (timeline.getParent() instanceof ViewGroup host) {
+            host.removeView(timeline);
+            host.removeView(buttons);
+        }
+    }
+}

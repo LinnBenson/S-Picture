@@ -1,0 +1,451 @@
+package io.todu.spicture;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+
+import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
+import com.bumptech.glide.load.resource.bitmap.BitmapTransformation;
+import com.bumptech.glide.load.resource.bitmap.TransformationUtils;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** 仅管理应用缓存目录中的缩略图和同尺寸无损显示图。文件名不包含网络地址、账号、口令或原始路径。 */
+final class ThumbnailStore {
+    private static final String LIMIT_KEY = "thumbnailLimitMiB";
+    private static final int[] LIMITS = {100, 300, 500, 1024, 2048, 5120};
+    private static final int DEFAULT_MB = 1024;
+    static final long MAX_AGE = 14L * 86400000;
+    private final Context context;
+    private volatile long limit = (long) DEFAULT_MB << 20;
+    private final LinkedHashMap<String, Entry> files = new LinkedHashMap<>(64, .75f, true);
+    // 主线程只读此表，磁盘扫描、排序和清理只串行化后台写入。
+    private final ConcurrentHashMap<String, Entry> lookup = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> revisions = new ConcurrentHashMap<>();
+    private long bytes, displayBytes;
+    private static final long DISPLAY_LIMIT = 32L << 20;
+
+    static String displayKey(Media m, int w, int h) {
+        // 旧版可能已把小图放大到窗口尺寸，大图仍复用原来的缓存。
+        String prefix = m.width < w && m.height < h ? ".display-inside-" : ".display-";
+        return m.contentKey() + prefix + w + "x" + h + ".sealed.thumb";
+    }
+
+    private static boolean display(String key) {
+        return key.contains(".display-");
+    }
+
+    private void subtract(Entry entry) {
+        String name = entry.file.getName();
+        lookup.remove(name.substring(name.indexOf('~') + 1), entry);
+        bytes -= entry.length;
+        if (display(entry.file.getName())) displayBytes -= entry.length;
+    }
+
+    private File directory;
+
+    private record Entry(File file, long length, long created, long duration, float ratio) {}
+
+    ThumbnailStore(Context context) {
+        this.context = context;
+    }
+
+    static String[] limitLabels() {
+        var labels = new String[LIMITS.length];
+        for (int i = 0; i < LIMITS.length; i++) {
+            int mb = LIMITS[i];
+            labels[i] = mb < 1024 ? mb + " MB" : (mb / 1024) + " GB";
+        }
+        return labels;
+    }
+
+    int limitIndex() {
+        return Arrays.binarySearch(LIMITS, (int) (limit >> 20));
+    }
+
+    // 在第一次读取磁盘索引之前恢复上限，避免启动期间误淘汰缓存。
+    void restoreLimit(android.content.SharedPreferences prefs) {
+        int mb = prefs.getInt(LIMIT_KEY, DEFAULT_MB);
+        if (Arrays.binarySearch(LIMITS, mb) >= 0) limit = (long) mb << 20;
+    }
+
+    void setLimit(android.content.SharedPreferences prefs, int index) {
+        int mb = LIMITS[index];
+        limit = (long) mb << 20;
+        prefs.edit().putInt(LIMIT_KEY, mb).apply();
+    }
+
+    // 在后台持锁清理，始终使用最近一次选择的容量。
+    synchronized void enforceLimit() {
+        open();
+        trim();
+    }
+
+    static String hash(String value) {
+        try {
+            var digest =
+                    MessageDigest.getInstance("SHA-256")
+                            .digest(value.getBytes(StandardCharsets.UTF_8));
+            return android.util.Base64.encodeToString(
+                    digest,
+                    android.util.Base64.NO_WRAP
+                            | android.util.Base64.URL_SAFE
+                            | android.util.Base64.NO_PADDING);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    // 只在后台建索引，旧版明文缓存按需重新生成。
+    synchronized void open() {
+        if (directory != null) return;
+        directory = new File(context.getCacheDir(), "sp-thumbnails-v1");
+        directory.mkdirs();
+        File[] existing = directory.listFiles();
+        if (existing == null) return;
+        long cutoff = System.currentTimeMillis() - MAX_AGE;
+
+        for (File file : existing) {
+            if (file.getName().endsWith(".part")) {
+                file.delete();
+                continue;
+            }
+            if (!file.getName().endsWith(".thumb")) continue;
+            try {
+                // 一次读取长度和修改时间，避免每个文件重复查询四次。
+                var stat = android.system.Os.stat(file.getPath());
+                long created = stat.st_mtime * 1000L;
+                if (!file.getName().endsWith(".sealed.thumb") || created < cutoff || stat.st_size == 0) {
+                    file.delete();
+                    continue;
+                }
+                register(file, stat.st_size, created);
+            } catch (android.system.ErrnoException missing) {
+                // 系统可能在扫描期间回收缓存。
+            }
+        }
+        // 文件系统的枚举顺序不代表时间，重启后优先淘汰较旧的缓存。
+        if (files.size() > 1) {
+            var sorted = new ArrayList<>(files.entrySet());
+            sorted.sort(Comparator.comparingLong(e -> e.getValue().created));
+            files.clear();
+            for (var pair : sorted) files.put(pair.getKey(), pair.getValue());
+        }
+        trim();
+    }
+
+    private void register(File file, long length, long created) {
+        String name = file.getName();
+        int marker = name.indexOf('~');
+        long duration = 0;
+        float ratio = 0;
+        if (marker > 0) {
+            try {
+                // 网络缩略图用同一条索引保存时长和比例，随缓存一起失效。
+                int split = name.indexOf('@');
+                if (split > 0 && split < marker) {
+                    ratio = Integer.parseInt(name.substring(split + 1, marker)) / 100000f;
+                    duration = Long.parseLong(name.substring(0, split));
+                } else duration = Long.parseLong(name.substring(0, marker));
+            } catch (NumberFormatException invalid) {
+                file.delete();
+                return;
+            }
+            name = name.substring(marker + 1);
+        }
+        var entry = new Entry(file, length, created, duration, ratio);
+        var old = files.put(name, entry);
+        if (old != null && !old.file.equals(file)) old.file.delete();
+        if (old != null) subtract(old);
+        lookup.put(name, entry);
+        bytes += entry.length;
+        if (display(name)) displayBytes += entry.length;
+    }
+
+    private void trim() {
+        if (displayBytes > Math.min(limit, DISPLAY_LIMIT)) trim(true);
+        if (bytes > limit) trim(false);
+    }
+
+    private void trim(boolean onlyDisplay) {
+        var it = files.values().iterator();
+        while ((onlyDisplay ? displayBytes > Math.min(limit, DISPLAY_LIMIT) : bytes > limit)
+                && it.hasNext()) {
+            var victim = it.next();
+            if (onlyDisplay && !display(victim.file.getName())) continue;
+            it.remove();
+            subtract(victim);
+            victim.file.delete();
+        }
+    }
+
+    private static boolean cacheFile(String name) {
+        return name.endsWith(".thumb") || name.endsWith(".part");
+    }
+
+    long cacheSize() {
+        open();
+        return CacheCleanup.size(directory, ThumbnailStore::cacheFile);
+    }
+
+    // 长时间不重启也回收过期条目，按访问顺序优先清掉冷数据。
+    synchronized void expire() {
+        open();
+        long cutoff = System.currentTimeMillis() - MAX_AGE;
+        var entries = files.values().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            if (entry.created >= cutoff) continue;
+            subtract(entry);
+            entries.remove();
+            entry.file.delete();
+        }
+    }
+
+    synchronized boolean clearCache() {
+        open();
+        // 清理前已提交的写入不能在清理后重新登记。
+        revisions.replaceAll((scope, value) -> value + 1);
+        files.clear();
+        lookup.clear();
+        bytes = displayBytes = 0;
+        return CacheCleanup.remove(directory, ThumbnailStore::cacheFile);
+    }
+
+    private static final int[] REMOTE_EDGES = {512, 256, 1024};
+
+    // 批量扫描在后台核对文件是否仍在，不给整个相册的旧缩略图续期。
+    boolean hasPreview(Media item) {
+        long cutoff = System.currentTimeMillis() - MAX_AGE;
+        for (int edge : REMOTE_EDGES) {
+            Entry hit = lookup.get(MediaLoad.name(item, edge));
+            if (hit != null && hit.created >= cutoff && hit.file.length() == hit.length) return true;
+        }
+        return false;
+    }
+
+    // 布局前只查询内存索引，不触发磁盘续期和网络访问。
+    void restoreRatio(Media item) {
+        long cutoff = System.currentTimeMillis() - MAX_AGE;
+        for (int edge : REMOTE_EDGES) {
+            Entry hit = lookup.get(MediaLoad.name(item, edge));
+            if (hit == null || hit.created < cutoff || hit.ratio <= 0) continue;
+            item.previewRatio = hit.ratio;
+            item.ratioKnown = true;
+            return;
+        }
+    }
+
+    // 目录卡直接使用命中缩略图的尺寸，不必等图片解码后再调整列高。
+    float cachedRatio(String name) {
+        Entry hit = lookup.get(name);
+        return hit == null ? 0 : hit.ratio;
+    }
+
+    File find(String name, Media item) {
+        Entry hit = lookup.get(name);
+        if (hit == null || hit.created < System.currentTimeMillis() - MAX_AGE) return null;
+        long now = System.currentTimeMillis();
+        // 每天最多续期一次，滚动命中时不在主线程写文件。
+        if (now - hit.created > 86400000L && context instanceof Gallery g && !g.io.isShutdown()) {
+            if (renewing.add(name)) g.io.execute(() -> renew(name, hit, now));
+        }
+        if (item != null && item.video() && hit.duration > 0) item.duration = hit.duration;
+        return hit.file;
+    }
+
+    private final Set<String> renewing = ConcurrentHashMap.newKeySet();
+
+    private synchronized void renew(String name, Entry hit, long now) {
+        renewing.remove(name);
+        if (files.get(name) != hit || !hit.file.setLastModified(now)) return;
+        var fresh = new Entry(hit.file, hit.length, now, hit.duration, hit.ratio);
+        files.put(name, fresh);
+        lookup.put(name, fresh);
+    }
+
+    void discard(File file) {
+        if (context instanceof Gallery g && !g.io.isShutdown()) g.io.execute(() -> removeFile(file));
+    }
+
+    private synchronized void removeFile(File file) {
+        String name = file.getName();
+        String key = name.substring(name.indexOf('~') + 1);
+        Entry entry = files.get(key);
+        if (entry != null && entry.file == file) removeKey(key);
+    }
+
+    void discard(String name) {
+        var entry = lookup.get(name);
+        if (entry != null) discard(entry.file);
+    }
+
+    private void removeKey(String name) {
+        var entry = files.remove(name);
+        if (entry != null) {
+            subtract(entry);
+            entry.file.delete();
+        }
+    }
+
+    // 已确认删除的项目不依赖目录扫描完整性，也不能被后续刷新取消。
+    synchronized void removeItems(String scope, Set<String> ids) {
+        open();
+        String prefix = scope + ".";
+        var it = files.entrySet().iterator();
+        while (it.hasNext()) {
+            var pair = it.next();
+            String name = pair.getKey();
+            if (!name.startsWith(prefix)) continue;
+            int end = name.indexOf('.', prefix.length());
+            if (end < 0 || !ids.contains(name.substring(0, end))) continue;
+            var entry = pair.getValue();
+            it.remove();
+            subtract(entry);
+            entry.file.delete();
+        }
+    }
+
+    // 只有成功读完该来源后才做差集。部分授权不能把未查到的媒体当作已删除。
+    void schedule(
+            java.util.concurrent.Executor io, String scope, List<Media> items, boolean complete) {
+        long revision = revisions.merge(scope, 1L, Long::sum);
+        io.execute(() -> reconcile(scope, items, complete, revision));
+    }
+
+    private void reconcile(String scope, List<Media> items, boolean complete, long revision) {
+        open();
+        Set<String> tracked = new HashSet<>();
+        synchronized (this) {
+            for (String key : files.keySet()) {
+                if (!key.startsWith(scope + ".")) continue;
+                int end = key.indexOf('.', scope.length() + 1);
+                if (end > 0) tracked.add(key.substring(0, end));
+            }
+        }
+        Map<String, String> versions = new HashMap<>();
+        for (var item : items) {
+            if (tracked.isEmpty()) break;
+            if (!scope.equals(item.scope) || !tracked.remove(item.thumbnailId())) continue;
+            versions.put(item.thumbnailId(), item.trash ? "" : item.contentKey());
+        }
+        synchronized (this) {
+            if (revisions.get(scope) != revision) return;
+            long cutoff = System.currentTimeMillis() - MAX_AGE;
+            var it = files.entrySet().iterator();
+            while (it.hasNext()) {
+                var pair = it.next();
+                String name = pair.getKey();
+                boolean expired = pair.getValue().created < cutoff;
+                if (!expired) {
+                    if (!name.startsWith(scope + ".")) continue;
+                    int split = name.indexOf('.', scope.length() + 1);
+                    if (split < 0) continue;
+                    var current = versions.get(name.substring(0, split));
+                    if (current == null
+                            ? (!complete || !tracked.contains(name.substring(0, split)))
+                            : name.startsWith(current + ".")) continue;
+                }
+                subtract(pair.getValue());
+                pair.getValue().file.delete();
+                it.remove();
+            }
+        }
+    }
+
+    Writer writer(Media item, String name) {
+        String scope = item.scope;
+        return new Writer(this, item, scope, name, revisions.computeIfAbsent(scope, k -> 0L));
+    }
+
+    // 压缩在后台执行，回收站或目录变动后拒绝旧任务回写。
+    private void persist(Writer job, Bitmap bitmap, java.util.function.BooleanSupplier cancelled) {
+        if (job.item.removed || cancelled.getAsBoolean()) return;
+        open();
+        File temp = null;
+        try {
+            temp = File.createTempFile("thumb-", ".part", directory);
+            long duration = job.item.duration;
+            String prefix = duration > 0 ? duration + "~" : "";
+            boolean remoteTile = job.item.remote != null && !display(job.name);
+            if (remoteTile)
+                prefix = duration + "@" + Math.round(100000f * bitmap.getHeight() / bitmap.getWidth()) + "~";
+            File dest = new File(directory, prefix + job.name);
+            try (OutputStream out = new BufferedOutputStream(CacheCipher.output(temp, dest))) {
+                if (remoteTile) {
+                    if (!PreviewEncoding.write(bitmap, job.item.size, out, cancelled)) return;
+                } else {
+                    Bitmap.CompressFormat format = display(job.name) || (!job.item.video() && bitmap.hasAlpha())
+                            ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
+                    if (!bitmap.compress(format, 92, out)) return;
+                }
+            }
+            synchronized (this) {
+                if (job.item.removed || cancelled.getAsBoolean() || revisions.getOrDefault(job.scope, 0L) != job.revision) return;
+                if (!CacheCleanup.publish(job.ticket, temp, dest)) return;
+                register(dest, dest.length(), System.currentTimeMillis());
+                trim();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // 缓存空间不足不影响当前图片展示。
+        } finally {
+            if (temp != null) temp.delete();
+        }
+    }
+
+    static final class Writer extends BitmapTransformation {
+        private final ThumbnailStore store;
+        private final Media item;
+        private final String scope, name;
+        private final long revision;
+        private final long ticket = CacheCleanup.revision();
+
+        Writer(ThumbnailStore store, Media item, String scope, String name, long revision) {
+            this.store = store;
+            this.item = item;
+            this.scope = scope;
+            this.name = name;
+            this.revision = revision;
+        }
+
+        private java.util.function.BooleanSupplier cancelled = () -> false;
+
+        Writer during(PreviewQueue.Session session) {
+            cancelled = session;
+            return this;
+        }
+
+        void savePreview(Bitmap bitmap, java.util.function.BooleanSupplier cancelled) {
+            store.persist(this, bitmap, cancelled);
+        }
+
+        void saveDisplay(Bitmap bitmap) {
+            if (display(name)) store.persist(this, bitmap, () -> false);
+        }
+
+        @Override
+        protected Bitmap transform(BitmapPool pool, Bitmap bitmap, int width, int height) {
+            var scaled = TransformationUtils.centerInside(pool, bitmap, width, height);
+            store.persist(this, scaled, cancelled);
+            return scaled;
+        }
+
+        @Override
+        public void updateDiskCacheKey(MessageDigest digest) {
+            digest.update(name.getBytes(CHARSET));
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Writer w && name.equals(w.name);
+        }
+
+        @Override
+        public int hashCode() {
+            return name.hashCode();
+        }
+    }
+}
