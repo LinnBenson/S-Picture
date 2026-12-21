@@ -60,7 +60,7 @@ final class VaultTransfer {
             if (destination != null) destination.abort();
         });
         sheet.present(body, false);
-        if (!album.isEmpty()) g.net.previews.pause(true);
+        if (!album.isEmpty()) g.net.previews.pause(this, true);
         g.io.execute(this::run);
     }
 
@@ -115,7 +115,7 @@ final class VaultTransfer {
     private void finish(boolean success) {
         g.vault.busy = false;
         if (g.isDestroyed()) return;
-        if (!album.isEmpty()) g.net.previews.pause(false);
+        if (!album.isEmpty()) g.net.previews.pause(this, false);
         boolean visible = sheet.isShowing();
         sheet.dismiss();
         if (restore) {

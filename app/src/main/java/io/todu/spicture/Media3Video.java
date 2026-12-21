@@ -9,6 +9,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.SeekParameters;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
@@ -28,25 +29,34 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
     private boolean prepared, firstFrame, loadedToEnd;
     private float ratio;
     private Runnable seekDone;
-
+    private NetworkVideoBuffer networkBuffer;
+    private boolean background;
+    private static final SeekParameters NEAR_SYNC = new SeekParameters(0, 350000);
     Media3Video(Viewer viewer) {
         super(viewer.g);
         this.viewer = viewer;
         read.startup = viewer.startup;
         media = viewer.m;
+        var control = bufferControl();
         setOpaque(false);
         Server server = viewer.videoServer;
         if (media.uri == null && server != null) {
             var blocks = viewer.videoRanges;
-            handles.startup = server.startVideo(media, blocks);
+            if (media.size >= (8L << 20)) {
+                handles.streamBytes = networkBuffer.windowBytes();
+                handles.index = new VideoIndex(handles.streamBytes * 2);
+                handles.index.inspect(server, media.remote, media.size, blocks);
+            }
+            handles.startup = server.startVideo(media, blocks, networkBuffer.highRate(), true);
             long gap = blocks.afterCached(0);
             if (gap < media.size && gap <= VideoRanges.BLOCK && (gap == 0 || handles.startup == null))
                 handles.prime(server.source(media.remote, media.size, read).reuse(blocks), viewer.g.io);
         }
         // 首选解码器初始化失败时继续尝试设备提供的其他解码器。
         var renderers = new DefaultRenderersFactory(viewer.g).setEnableDecoderFallback(true);
-        player = new ExoPlayer.Builder(viewer.g, renderers).setLoadControl(bufferControl()).build();
+        player = new ExoPlayer.Builder(viewer.g, renderers).setLoadControl(control).build();
         player.addListener(this);
+        if (viewer.startup != null) player.addAnalyticsListener(viewer.startup);
         player.setVideoTextureView(this);
     }
 
@@ -60,15 +70,51 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
             high = seconds * 1000;
             low = high - Math.min(15000, high / 4);
         }
-        // 限制高码率视频的内存占用，首播和卡顿后的恢复阈值不随预读时长增加。
-        long budget = Runtime.getRuntime().maxMemory() / 6;
-        int bytes = (int) Math.min(64L << 20, Math.max(8L << 20, budget));
+        if (media.uri == null) {
+            networkBuffer = new NetworkVideoBuffer(media.size, media.duration, low, high);
+            return networkBuffer;
+        }
         return new DefaultLoadControl.Builder()
-                .setBackBuffer(media.remote == null ? 0 : 10000, true)
-                .setBufferDurationsMs(low, high, media.remote == null ? 600 : 200, 2500)
+                .setBufferDurationsMs(low, high, 600, 2500)
                 .setPrioritizeTimeOverSizeThresholds(false)
-                .setTargetBufferBytes(bytes)
+                .setTargetBufferBytes(Math.min(VideoBufferPolicy.current(media.size, media.duration, 0).bytes(), 64 << 20))
                 .build();
+    }
+
+    private void updateDuration() {
+        int duration = getDuration();
+        if (duration <= 0) return;
+        media.duration = duration;
+        if (networkBuffer == null) return;
+        networkBuffer.duration(duration);
+        if (!background && networkBuffer.highRate()) enableParallelReads();
+        else if (prepared) handles.endStartup();
+    }
+
+    private void enableParallelReads() {
+        if (viewer.videoServer == null || viewer.videoRanges == null) return;
+        var current = handles.startup;
+        if (current != null) current.sustain();
+        else handles.startup = viewer.videoServer.startVideo(media, viewer.videoRanges, true, false);
+    }
+
+    void background(boolean hidden) {
+        if (networkBuffer == null || released) return;
+        background = hidden;
+        networkBuffer.visibility(hidden);
+        if (hidden) {
+            handles.paused = true;
+            handles.endStartup();
+            if (handles.index != null) handles.index.stop();
+        } else {
+            handles.paused = !player.getPlayWhenReady();
+            updateDuration();
+        }
+    }
+
+    void trimBuffers() {
+        if (networkBuffer != null && !released) networkBuffer.trim();
+        if (handles.index != null) handles.index.stop();
     }
 
     void prepare() {
@@ -115,8 +161,10 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
 
     @Override
     public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
-        if (!released && viewer.video == this && viewer.videoBar != null)
-            viewer.videoBar.updateBuffer();
+        if (!released && viewer.video == this) {
+            updateDuration();
+            if (viewer.videoBar != null) viewer.videoBar.updateBuffer();
+        }
     }
 
     int bufferedPosition() {
@@ -144,7 +192,7 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         if (state == Player.STATE_BUFFERING) {
             viewer.waitForVideo();
         } else if (state == Player.STATE_READY) {
-            handles.endStartup();
+            if (networkBuffer != null && !networkBuffer.highRate()) handles.endStartup();
             viewer.videoLoading(false);
             if (!prepared) {
                 // 不支持的视频轨道可能只留下声音，播放器仍会报告就绪。
@@ -155,7 +203,7 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
                     return;
                 }
                 prepared = true;
-                media.duration = getDuration();
+                updateDuration();
                 viewer.prepared(this, this);
             }
         } else if (state == Player.STATE_ENDED && viewer.playback != null) {
@@ -166,7 +214,7 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
     @Override
     public void onRenderedFirstFrame() {
         if (released || viewer.video != this) return;
-        handles.endStartup();
+        if (networkBuffer != null && !networkBuffer.highRate()) handles.endStartup();
         firstFrame = true;
         if (!buffering()) viewer.videoLoading(false);
     }
@@ -204,16 +252,31 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         return (int) Math.min(Integer.MAX_VALUE, Math.max(0, player.getDuration()));
     }
     public int getCurrentPosition() { return (int) player.getCurrentPosition(); }
-    public void start() { player.play(); }
-    public void pause() { player.pause(); }
+    public void start() { handles.paused = false; player.play(); }
+    public void pause() { handles.paused = true; player.pause(); }
     public void volume(float value) { player.setVolume(value); }
     public void onSeek(Runnable done) { seekDone = done; }
 
     public void seekTo(int target) {
-        handles.endStartup();
+        seekTo(target, false);
+    }
+
+    void seekTo(int target, boolean playing) {
+        if (networkBuffer != null && !networkBuffer.highRate()) handles.endStartup();
+        int from = getCurrentPosition();
+        // 命中前向缓冲时直接定位，避免选择缓冲区外的下一关键帧。
+        boolean buffered = target >= from && target <= player.getBufferedPosition();
+        boolean fast = !buffered && VideoBufferPolicy.fastSeek(playing, from, target, getDuration());
+        player.setSeekParameters(fast ? NEAR_SYNC : SeekParameters.EXACT);
         // 回退可能离开已保留的缓冲区，不能沿用上一次读到片尾的标记。
-        if (target < getCurrentPosition()) loadedToEnd = false;
+        if (target < from) loadedToEnd = false;
+        if (networkBuffer != null && !buffered)
+            viewer.g.net.previews.prioritizeSeek();
         player.seekTo(target);
+        if (media.uri == null) {
+            // 在播放器线程处理完定位后检查旧读取。命中缓冲时加载线程没有被中断。
+            player.createMessage((type, payload) -> handles.checkInterrupted(read)).send();
+        }
         // Media3 同步接受目标位置，缓冲期间也可以登记播放意图。
         post(() -> {
             if (released || seekDone == null) return;

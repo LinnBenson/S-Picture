@@ -11,46 +11,47 @@ import java.util.function.IntConsumer;
 
 /** 手动生成只派发少量在途请求。先处理未尝试的文件，再给失败项一次重试机会。 */
 final class PreviewBatch {
-    private static final long TIMEOUT_MS = 30_000;
+    static final long TIMEOUT_MS = 30_000;
     private final Gallery g;
     private final Server server;
-    private final int width, threads;
+    private final int width;
+    private final PreviewSlots slots;
     private final BooleanSupplier stopped;
     private final BlockingQueue<Attempt> completed = new LinkedBlockingQueue<>();
     private final LinkedHashSet<Attempt> running = new LinkedHashSet<>();
 
-    PreviewBatch(Gallery g, Server server, int width, int threads, BooleanSupplier stopped) {
+    PreviewBatch(Gallery g, Server server, int width, BooleanSupplier stopped) {
         this.g = g;
         this.server = server;
         this.width = width;
-        this.threads = threads;
+        slots = g.net.previews.slots;
         this.stopped = stopped;
     }
 
     int generate(List<Media> items, IntConsumer progress) throws InterruptedException {
-        var workers = Executors.newFixedThreadPool(threads, task -> new Thread(() -> {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            task.run();
-        }, "AlbumThumbnail"));
         var retry = new ArrayDeque<Media>();
         int next = 0, done = 0, failed = 0;
         long units = 0;
         try {
             progress.accept(0);
             while (!stopped.getAsBoolean() && done < items.size()) {
-                int limit = server.previewRate.visible(threads);
+                long revision = slots.revision();
+                int limit = server.previewRate.visible(PreviewQueue.MAX_THREADS);
                 var vm = Runtime.getRuntime();
                 long free = vm.maxMemory() - vm.totalMemory() + vm.freeMemory();
                 if (free < (48L << 20) || g.net.previews.videoPriority()) limit = 1;
                 while (running.size() < limit && !stopped.getAsBoolean()) {
                     boolean second = next == items.size();
                     if (second && retry.isEmpty()) break;
-                    var attempt = new Attempt(second ? retry.removeFirst() : items.get(next++), second);
-                    running.add(attempt);
-                    workers.execute(attempt.task);
+                    Media item = second ? retry.getFirst() : items.get(next);
+                    if (!slots.tryBatch(item.video(), limit)) break;
+                    if (second) retry.removeFirst();
+                    else next++;
+                    submit(item, second);
                 }
                 if (stopped.getAsBoolean()) break;
-                Attempt finished = awaitResult();
+                Attempt finished = awaitResult(revision);
+                if (finished == null) continue;
                 boolean success = finished.success();
                 // 首次失败先计半份，重试结束再计另一半。即使整批失败进度也会前进。
                 if (!success && !finished.second) {
@@ -65,22 +66,40 @@ final class PreviewBatch {
             }
         } finally {
             for (var attempt : running) attempt.cancel();
-            workers.shutdownNow();
+            g.generating.workers.purge();
         }
         return failed;
     }
 
-    // FutureTask 取消时立即投递完成事件，不必等待阻塞中的系统解码器返回。
-    private Attempt awaitResult() throws InterruptedException {
-        Attempt oldest = running.iterator().next();
-        long remaining = oldest.deadline - SystemClock.elapsedRealtime();
-        Attempt result = completed.poll(Math.max(0, remaining), TimeUnit.MILLISECONDS);
-        if (result == null) {
-            oldest.cancel();
-            result = completed.take();
+    private void submit(Media item, boolean second) {
+        Attempt attempt = null;
+        try {
+            attempt = new Attempt(item, second);
+            running.add(attempt);
+            g.generating.workers.execute(attempt.task);
+        } catch (RuntimeException | Error failure) {
+            if (attempt == null) slots.release(true, item.video());
+            else attempt.cancel();
+            throw failure;
         }
-        running.remove(result);
-        return result;
+    }
+
+    // 没有名额时等列表释放、用户修改并发数或最早的任务超时，不轮询空队列。
+    private Attempt awaitResult(long revision) throws InterruptedException {
+        Attempt result = completed.poll();
+        if (result != null) {
+            running.remove(result);
+            return result;
+        }
+        if (running.isEmpty()) {
+            slots.awaitChange(revision, TIMEOUT_MS);
+        } else {
+            Attempt oldest = running.iterator().next();
+            long remaining = oldest.deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) oldest.cancel();
+            else slots.awaitChange(revision, remaining);
+        }
+        return null;
     }
 
     private final class Attempt {
@@ -96,13 +115,17 @@ final class PreviewBatch {
             this.item = item;
             this.second = second;
             task = new FutureTask<>(this::generateOne) {
-                @Override protected void done() { completed.offer(Attempt.this); }
+                @Override protected void done() {
+                    completed.offer(Attempt.this);
+                    slots.release(true, item.video());
+                }
             };
         }
 
         void cancel() {
             cancelled = true;
             task.cancel(true);
+            g.generating.workers.remove(task);
             read.abort();
         }
 

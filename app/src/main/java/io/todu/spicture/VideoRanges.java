@@ -46,6 +46,11 @@ final class VideoRanges {
         return position;
     }
 
+    synchronized long indexOffset() {
+        if (starts[0] != 0 || lengths[0] < 8) return 0;
+        return VideoIndex.locate(java.nio.ByteBuffer.wrap(bytes[0], 0, lengths[0]), fileSize);
+    }
+
     synchronized boolean contains(long position) {
         for (int i = 0; i < lengths.length; i++)
             if (position >= starts[i] && position - starts[i] < lengths[i]) return true;
@@ -64,31 +69,57 @@ final class VideoRanges {
         return 0;
     }
 
-    // 短读合并到连续页。跨页时填满当前页，再写下一页，保留完整的头部和尾部。
+    // 较大的缓存多保留几页文件头和文件尾。索引与媒体帧共享原有容量上限。
+    private int reservedPages() {
+        if (bytes.length < 4 || fileSize < 2L * BLOCK) return 0;
+        return (int) Math.min(bytes.length / 4, fileSize / (2L * BLOCK));
+    }
+
+    private int page(long position, int reserved) {
+        if (reserved == 0 && position == 0) return 0;
+        if (position < (long) reserved * BLOCK) return (int) (position / BLOCK);
+        if (reserved > 0 && position >= fileSize - (long) reserved * BLOCK)
+            return bytes.length - 1 - (int) ((fileSize - position - 1) / BLOCK);
+        if (last >= reserved && last < bytes.length - reserved && lengths[last] < BLOCK
+                && starts[last] + lengths[last] == position) return last;
+        rotating++;
+        int first = reserved > 0 || bytes.length == 1 ? reserved : 1;
+        if (rotating < first || rotating >= bytes.length - reserved) rotating = first;
+        return rotating;
+    }
+
+    // 网络短读续写同一页，跨过文件尾索引边界时拆分，避免挤掉已缓存的文件头。
     synchronized void remember(long position, byte[] source, int count) {
-        int tail = fileSize > BLOCK && bytes.length >= 4 ? bytes.length - 1 : bytes.length;
+        if (fileSize > 0) count = (int) Math.min(count, Math.max(0, fileSize - position));
+        int reserved = reservedPages();
         int used = 0;
         while (used < count) {
-            boolean atTail = tail < bytes.length && position >= fileSize - BLOCK && position >= BLOCK;
-            if (last < 0 || starts[last] + lengths[last] != position || lengths[last] == BLOCK
-                    || (atTail && last != tail)) {
-                if (position == 0) last = 0;
-                else if (atTail) last = tail;
-                else {
-                    rotating = rotating + 1 >= tail ? 1 : rotating + 1;
-                    last = rotating;
-                }
-                if (bytes[last] == null) bytes[last] = new byte[BLOCK];
-                starts[last] = position;
-                lengths[last] = 0;
+            int slot = page(position, reserved);
+            last = slot;
+            if (bytes[slot] == null) bytes[slot] = new byte[BLOCK];
+            if (starts[slot] + lengths[slot] != position || lengths[slot] == BLOCK) {
+                starts[slot] = position;
+                lengths[slot] = 0;
             }
-            int n = Math.min(count - used, BLOCK - lengths[last]);
-            if (tail < bytes.length && position < fileSize - BLOCK && fileSize >= 2L * BLOCK)
-                n = (int) Math.min(n, fileSize - BLOCK - position);
-            System.arraycopy(source, used, bytes[last], lengths[last], n);
-            lengths[last] += n;
+            long boundary = Long.MAX_VALUE;
+            if (slot < reserved) boundary = (slot + 1L) * BLOCK;
+            else if (reserved > 0) boundary = fileSize - (long) Math.min(reserved, bytes.length - slot - 1) * BLOCK;
+            int n = (int) Math.min(boundary - position, Math.min(count - used, BLOCK - lengths[slot]));
+            System.arraycopy(source, used, bytes[slot], lengths[slot], n);
+            lengths[slot] += n;
             position += n;
             used += n;
         }
+    }
+
+    // 离开播放页只留两端供再次打开，内存紧张时连同索引一起释放。
+    synchronized void trim(boolean all) {
+        for (int i = 0; i < bytes.length; i++) {
+            if (!all && (i == 0 || i == bytes.length - 1)) continue;
+            bytes[i] = null;
+            lengths[i] = 0;
+        }
+        last = -1;
+        rotating = 0;
     }
 }

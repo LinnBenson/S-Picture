@@ -363,7 +363,10 @@ public class Gallery extends Screen {
         started = true;
         updatePreviewVisibility();
         net.setScanVisible(true);
-        if (viewer != null) viewer.resumeNeighbors();
+        if (viewer != null) {
+            viewer.videoBackground(false);
+            viewer.resumeNeighbors();
+        }
     }
 
     @Override
@@ -372,6 +375,8 @@ public class Gallery extends Screen {
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             recent.clear();
             if (viewer != null) viewer.pauseNeighbors();
+            if (viewer != null) viewer.trimVideo();
+            if (floatingViewer != null) floatingViewer.trimVideo();
             if (net != null && net.server != null) net.server.releaseBuffers();
         }
     }
@@ -379,7 +384,10 @@ public class Gallery extends Screen {
     @Override
     protected void onStop() {
         started = false;
-        if (viewer != null) viewer.pauseNeighbors();
+        if (viewer != null) {
+            viewer.pauseNeighbors();
+            viewer.videoBackground(true);
+        }
         updatePreviewVisibility();
         root.removeCallbacks(cacheSweep);
         coverRatios.flush();

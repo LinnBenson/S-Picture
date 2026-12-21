@@ -68,6 +68,15 @@ final class SettingsOptions {
 
     void network(LinearLayout block) {
         var card = card(block);
+        String title = "图片预加载";
+        String[] labels = new String[OriginalWindow.MAX_DISTANCE];
+        for (int i = 0; i < labels.length; i++) labels[i] = "前后各 " + (i + 1) + " 张";
+        var value = option(card, title, labels[OriginalWindow.distance(g) - 1]);
+        g.taps.bind((View) value.getParent(), v ->
+                g.sortSheet(title, labels, i -> R.drawable.ic_photos, OriginalWindow.distance(g) - 1, index -> {
+                    g.prefs.edit().putInt(OriginalWindow.PREFERENCE, index + 1).apply();
+                    value.setText(labels[index]);
+                }));
         previewThreads(card);
         var connections = option(card(block), "清除连接配置", connectionCount());
         g.taps.bind((View) connections.getParent(), v -> SavedConnection.clear(g,

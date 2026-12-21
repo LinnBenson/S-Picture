@@ -11,6 +11,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** 可见请求优先，附近预读根据吞吐量使用一到三个线程。队列由主线程维护，详情读取不经过这条队列。 */
@@ -81,9 +82,28 @@ final class PreviewQueue {
     private ThreadPoolExecutor workers, readers;
     private int parallelism, videoLimit;
     private volatile boolean visible;
+    final PreviewSlots slots = new PreviewSlots();
+    private final java.util.Set<Object> pauses = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
     private volatile boolean paused;
+    private Playback playing;
+
+    void playback(Playback owner, boolean active) {
+        if (!active && playing != owner) return;
+        playing = active ? owner : null;
+        slots.playing(active);
+    }
     private Viewer startingVideo;
     private volatile long priorityUntil;
+    private volatile long seekUntil;
+    private final Runnable restorePreviews = this::start;
+
+    // 跳转只限制新任务的派发，已经开始的可见缩略图不需要重新下载。
+    void prioritizeSeek() {
+        seekUntil = now() + 1500;
+        slots.changed();
+        g.root.removeCallbacks(restorePreviews);
+        g.root.postDelayed(restorePreviews, 1500);
+    }
 
     // 限制手动批量补图的新任务，不中止正在生成的缩略图。暂停打开时也会自动解除。
     void videoStarting(Viewer viewer, boolean starting) {
@@ -94,10 +114,11 @@ final class PreviewQueue {
             startingVideo = null;
             priorityUntil = 0;
         }
+        slots.changed();
     }
 
     boolean videoPriority() {
-        return priorityUntil > now();
+        return Math.max(priorityUntil, seekUntil) > now();
     }
 
     // 每次重新显示列表都使用新标记，快速返回也不能恢复之前的解码或写盘任务。
@@ -125,6 +146,7 @@ final class PreviewQueue {
 
     PreviewQueue(Gallery g) {
         this.g = g;
+        configure();
     }
 
     private Job pending(Media item) {
@@ -218,8 +240,12 @@ final class PreviewQueue {
         }
     }
 
-    void pause(boolean value) {
-        paused = value;
+    void pause(Object owner, boolean value) {
+        if (value) pauses.add(owner);
+        else pauses.remove(owner);
+        boolean blocked = !pauses.isEmpty();
+        if (paused == blocked) return;
+        paused = blocked;
         update();
     }
 
@@ -235,8 +261,9 @@ final class PreviewQueue {
             writes.getQueue().clear();
             for (Job job : running) {
                 job.interrupted = true;
-                job.read.abort();
+                job.stopRead();
             }
+            slots.changed();
         } else start();
     }
 
@@ -247,8 +274,7 @@ final class PreviewQueue {
         waiting.removeIf(job -> removed.contains(job.media));
         for (var job : running) {
             if (!removed.contains(job.media)) continue;
-            job.cancelled = true;
-            job.read.abort();
+            job.abort();
         }
     }
 
@@ -263,8 +289,7 @@ final class PreviewQueue {
         arrivals.clear();
         waiting.clear();
         for (Job job : running) {
-            job.cancelled = true;
-            job.read.abort();
+            job.abort();
         }
         running.clear();
         // 切换目录复用同一线程池，尚未退出的旧读取也计入线程上限。
@@ -272,10 +297,13 @@ final class PreviewQueue {
     }
 
     void shutdown() {
+        g.root.removeCallbacks(restorePreviews);
         clear();
         writes.shutdownNow();
         if (workers != null) workers.shutdownNow();
         if (readers != null) readers.shutdownNow();
+        pauses.clear();
+        playing = null;
         paused = false;
     }
 
@@ -296,12 +324,8 @@ final class PreviewQueue {
     void setThreads(int setting) {
         if (setting < 0 || setting > MAX_THREADS) return;
         g.prefs.edit().putInt(THREADS, setting).apply();
-        if (workers == null) return;
         configure();
-        // 扩容先提高上限，缩容先降低核心线程数，已开始的解码自然结束。
-        if (parallelism > workers.getMaximumPoolSize()) workers.setMaximumPoolSize(parallelism);
-        workers.setCorePoolSize(parallelism);
-        workers.setMaximumPoolSize(parallelism);
+        if (workers == null) return;
         start();
     }
 
@@ -310,12 +334,13 @@ final class PreviewQueue {
         parallelism = setting == 0 ? automaticThreads() : setting;
         // 高并发时保留图片处理能力，限制同时打开的视频解码器数量。
         videoLimit = Math.min(parallelism, 3);
+        slots.resize(parallelism);
     }
 
     // 首次访问网络缩略图时才创建线程池，不占用目录读取和文件操作的线程。
     private void createWorkers() {
-        configure();
-        workers = pool(parallelism, "NetworkPreview");
+        // 实际并发由共享名额控制，给已取消但尚未退出的系统解码留出有限余量。
+        workers = pool(MAX_THREADS, "NetworkPreview");
         readers = pool(MAX_THREADS, "PreviewRead");
     }
 
@@ -337,7 +362,7 @@ final class PreviewQueue {
         long free = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory();
         int limit = g.net.server == null ? parallelism : g.net.server.previewRate.visible(parallelism);
         // 网络小窗与可见列表共用带宽，给播放留出读取余量。
-        if (g.floatingViewer != null && g.floatingViewer.videoServer != null) limit = 1;
+        if (videoPriority() || (g.floatingViewer != null && g.floatingViewer.videoServer != null)) limit = 1;
         if (free < (24L << 20)) limit = 1;
         else if (free < (48L << 20)) limit = Math.min(limit, 2);
         // 先交接已进入视口的任务，再撤销其余预读，避免同一文件重新连接。
@@ -350,11 +375,11 @@ final class PreviewQueue {
             }
             return;
         }
-        if (free < (48L << 20) || g.floatingViewer != null || g.net.server == null) return;
+        if (seekUntil > now() || free < (48L << 20) || g.floatingViewer != null || g.net.server == null) return;
         for (Job job : running) if (job.foreground || job.cancelled) return;
-        int slots = g.net.server.previewRate.nearby(limit);
-        if (free < (96L << 20)) slots = 1;
-        while (running.size() < slots && !nearby.isEmpty()) {
+        int nearbyLimit = g.net.server.previewRate.nearby(limit);
+        if (free < (96L << 20)) nearbyLimit = 1;
+        while (running.size() < nearbyLimit && !nearby.isEmpty()) {
             Job job = nearby.removeFirst();
             if (job.media.removed || MediaLoad.previewFile(g, job.media) != null) continue;
             submit(job);
@@ -382,41 +407,97 @@ final class PreviewQueue {
 
     private void submit(Job job) {
         running.addLast(job);
-        int attempt = ++job.attempt;
         job.interrupted = false;
-        Server server = g.net.server;
-        Session active = session;
-        var writer = g.thumbnails.writer(job.media, job.key);
-        int generation = g.net.generation;
-        int folder = directory;
-        workers.execute(() -> {
+        job.attempt++;
+        var request = new Request(job);
+        job.request = request;
+        workers.execute(request);
+    }
+
+    // 每次重试独立持有读取句柄。取消和正常返回竞争同一个名额，只有先到者可以交付。
+    private final class Request implements Runnable {
+        final Job job;
+        volatile boolean limited;
+        final int attempt;
+        final boolean video;
+        final Session active = session;
+        final Server server = g.net.server;
+        final int generation = g.net.generation;
+        final int folder = directory;
+        final ThumbnailStore.Writer writer;
+        final AtomicBoolean admitted = new AtomicBoolean();
+        final ReadCancellation read = new ReadCancellation(this::stopped);
+        final Runnable timeout = this::cancel;
+        volatile boolean cancelled;
+
+        Request(Job job) {
+            this.job = job;
+            attempt = job.attempt;
+            video = job.media.video();
+            writer = g.thumbnails.writer(job.media, job.key);
+        }
+
+        boolean stopped() {
+            return cancelled || job.stopped() || job.attempt != attempt;
+        }
+
+        void cancel() {
+            cancelled = true;
+            read.abort();
+            slots.changed();
+            complete(null);
+        }
+
+        private void complete(Bitmap frame) {
+            if (!admitted.compareAndSet(true, false)) return;
+            g.root.removeCallbacks(timeout);
+            slots.release(false, video);
+            // 即使是主线程发起的取消，也必须等遍历 running 完成后再移除任务。
+            g.root.post(() -> finish(job, cancelled ? null : frame));
+        }
+
+        @Override public void run() {
             Bitmap result = null;
             try {
-                result = job.decode(g, server, readers);
-            } catch (RuntimeException unavailable) {
-                // 单个文件失败不能占住队列名额。
+                if (!slots.enterList(video, this::stopped)) {
+                    g.root.post(() -> finish(job, null));
+                    return;
+                }
+                admitted.set(true);
+                if (stopped()) return;
+                g.root.postDelayed(timeout, PreviewBatch.TIMEOUT_MS);
+                if (stopped()) return;
+                limited = !job.foreground && !job.cover;
+                result = RemotePreview.decode(g, server, job.media, job.edge, read,
+                        () -> job.foreground || job.cover, readers);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                g.root.post(() -> finish(job, null));
+            } catch (RuntimeException | OutOfMemoryError | LinkageError unavailable) {
+                // 解码失败仍需归还名额。
+            } finally {
+                complete(result);
             }
             Bitmap frame = result;
-            g.runOnUiThread(() -> finish(job, frame));
-            if (frame == null || job.stopped()) return;
-            // 有界队列在慢存储上施加背压，不能无限持有位图。
+            if (frame == null || stopped()) return;
             java.util.function.BooleanSupplier stale = () -> active.ended || paused()
-                    || folder != directory || job.stopped() || job.attempt != attempt
-                    || g.net.generation != generation;
+                    || folder != directory || stopped() || g.net.generation != generation;
             if (!stale.getAsBoolean()) writes.execute(() -> {
                 if (stale.getAsBoolean()) return;
                 writer.savePreview(frame, stale);
                 if (!stale.getAsBoolean() && job.media.autoCoverAlbum != null)
                     NetworkCover.usePreview(g, job.media);
             });
-        });
+        }
     }
 
     private void finish(Job job, Bitmap frame) {
-        running.remove(job);
+        if (!running.remove(job)) return;
+        boolean limited = job.request.limited;
+        job.request = null;
         if (!job.media.removed && !job.cancelled && !g.isDestroyed()) {
             // 预读在用完小额预算的同时进入视口，按可见请求再试一次。
-            if (frame == null && job.foreground && job.limited) job.interrupted = true;
+            if (frame == null && job.foreground && limited) job.interrupted = true;
             if (job.interrupted) {
                 // 取消后返回的旧帧不能交付给新一轮列表，仍有订阅时重新调度。
                 waiting.addFirst(job);
@@ -442,17 +523,18 @@ final class PreviewQueue {
         start();
     }
 
-    private static final class Job {
+    private final class Job {
         final Media media;
         final int edge;
         final String key;
         long batch;
+        boolean cover;
         final long ticket = CacheCleanup.revision();
         final ArrayList<Consumer<Bitmap>> listeners = new ArrayList<>(1);
         volatile boolean cancelled, interrupted, foreground;
         // 重试会复用订阅对象，旧线程写盘前还需核对本次调度序号。
         volatile int attempt;
-        final ReadCancellation read = new ReadCancellation(this::stopped);
+        Request request;
 
         Job(Media media, int edge, String key) {
             this.media = media;
@@ -462,19 +544,15 @@ final class PreviewQueue {
 
         void abort() {
             cancelled = true;
-            read.abort();
+            stopRead();
+        }
+
+        void stopRead() {
+            if (request != null) request.cancel();
         }
 
         boolean stopped() {
             return media.removed || cancelled || interrupted || Thread.currentThread().isInterrupted();
-        }
-
-        boolean limited, cover;
-
-        Bitmap decode(Gallery gallery, Server server, ThreadPoolExecutor readers) {
-            limited = !foreground && !cover;
-            return RemotePreview.decode(gallery, server, media, edge, read,
-                    () -> foreground || cover, readers);
         }
     }
 }

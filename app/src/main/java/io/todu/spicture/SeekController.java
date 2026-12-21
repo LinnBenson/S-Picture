@@ -16,6 +16,7 @@ final class SeekController {
     private boolean seeking;
     private boolean ended;
     private int pending = -1;
+    private int inFlight = -1;
 
     SeekController(Output output) {
         this.output = output;
@@ -67,10 +68,12 @@ final class SeekController {
     void seek(int position) {
         ended = false;
         if (seeking) {
-            pending = position;
+            // 松手位置与正在解码的目标相同时，不再重复定位。
+            pending = position == inFlight ? -1 : position;
             return;
         }
         seeking = true;
+        inFlight = position;
         output.pausePlayer();
         output.seekFrame(position);
     }
@@ -79,6 +82,7 @@ final class SeekController {
     void settled() {
         if (!seeking) return;
         seeking = false;
+        inFlight = -1;
         if (dragging) return;
         if (pending >= 0) {
             int next = pending;

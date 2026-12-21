@@ -25,22 +25,18 @@ final class VideoDataSource extends BaseDataSource {
     // 每个播放器独享一个空闲句柄，解析器从尾部索引跳回文件头时无需重新打开文件。
     static final class Reuse {
         private RemoteSource idle;
-        private volatile RemoteSource warming;
         volatile SmbStartup startup;
+        volatile boolean paused;
+        VideoIndex index;
+        int streamBytes = 128 << 10;
 
         void prime(RemoteSource input, java.util.concurrent.Executor executor) {
             input.ahead = this;
-            idle = warming = input;
+            idle = input;
             try {
-                executor.execute(() -> {
-                    try {
-                        input.prime();
-                    } finally {
-                        warming = null;
-                    }
-                });
+                executor.execute(input::prime);
             } catch (java.util.concurrent.RejectedExecutionException stopped) {
-                warming = null;
+                // 加载线程接管未预热的句柄。
             }
         }
 
@@ -51,6 +47,19 @@ final class VideoDataSource extends BaseDataSource {
         }
 
         private boolean released;
+        private Thread reader;
+
+        synchronized void reading(Thread thread) {
+            reader = thread;
+        }
+
+        // 只有加载器已中断旧任务时才关闭对应请求。缓冲内跳转可继续使用原连接。
+        synchronized boolean checkInterrupted(ReadCancellation signal) {
+            if (released || reader == null) return false;
+            if (!reader.isInterrupted()) return true;
+            signal.abort();
+            return false;
+        }
 
         synchronized RemoteSource take() {
             RemoteSource result = idle;
@@ -65,11 +74,13 @@ final class VideoDataSource extends BaseDataSource {
         }
 
         synchronized void release(ReadCancellation read) {
+            paused = true;
             endStartup();
             released = true;
             RemoteSource input = take();
-            // 只有正在读取的文件需要中断，空闲文件直接关闭一次。
-            if (input == null || input == warming) read.abort();
+            if (index != null) index.stop();
+            // 解析器归还主句柄后，顺序预读仍可能在等待网络。
+            read.abort();
             if (input != null) ReadCancellation.closeIdle(input);
         }
     }

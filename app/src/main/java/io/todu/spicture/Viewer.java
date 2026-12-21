@@ -10,7 +10,6 @@ import android.widget.*;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.Priority;
-import com.bumptech.glide.load.engine.DiskCacheStrategy;
 
 /** 详情页只有一个正在展示的媒体，左右各保留一张低分辨率静态预览。 */
 final class Viewer {
@@ -142,6 +141,7 @@ final class Viewer {
         stopMovie();
         DownloadCache.release(g, heldDownload);
         heldDownload = null;
+        if (videoRanges != null) videoRanges.trim(false);
         videoRanges = null;
         floating.remove();
         resumeTime = 0;
@@ -182,6 +182,19 @@ final class Viewer {
         cover.animate().alpha(0).setDuration(110).withEndAction(() -> {
             if (preview == cover) removePreview();
         }).start();
+    }
+
+    // 悬浮播放器仍在输出画面，不随相册进入后台而停止预读。
+    void videoBackground(boolean hidden) {
+        if (hidden && floating.active()) return;
+        if (video instanceof Media3Video remote) remote.background(hidden);
+        else if (video instanceof MpgVideo mpg) mpg.background(hidden);
+        if (hidden && videoRanges != null) videoRanges.trim(false);
+    }
+
+    void trimVideo() {
+        if (videoRanges != null) videoRanges.trim(true);
+        if (video instanceof Media3Video remote) remote.trimBuffers();
     }
 
     private void stopMovie() {
@@ -733,12 +746,13 @@ final class Viewer {
 
     private ImageView neighbor(int i) {
         if (i < 0 || i >= g.photos.size()) return null;
-        ImageView view = new ImageView(g);
         Media item = g.photos.get(i);
+        ImageView view = originals.takePreview(item);
+        if (view == null) view = new ImageView(g);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         stage.addView(view);
         // 当前页加载期间只读已有预览，视频邻页始终不启动解码器。
-        MediaLoad.preview(g, item, view);
+        if (view.getDrawable() == null) MediaLoad.preview(g, item, view);
         return view;
     }
 
@@ -791,18 +805,8 @@ final class Viewer {
                     && h > 0
                     && (long) w * h <= 1250000)
                 MediaLoad.full(g, item).priority(Priority.LOW).into(view);
-            else
-                Glide.with(g)
-                        .asBitmap()
-                        .load(item.uri)
-                        .set(PhotoFormats.MIME, item.mime)
-                        .signature(new com.bumptech.glide.signature.ObjectKey(item.contentKey()))
-                        .diskCacheStrategy(DiskCacheStrategy.NONE)
-                        .skipMemoryCache(item.vault != null || item.trash || item.remote != null)
-                        .override(720, 960)
-                        .centerInside()
-                        .priority(Priority.LOW)
-                        .into(view);
+            else if (view.getTag() != originals)
+                MediaLoad.smallPhoto(g, item).into(view);
         }
     }
 

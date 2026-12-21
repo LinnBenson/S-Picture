@@ -132,6 +132,13 @@ final class RemoteSource extends MediaDataSource {
                         continue;
                     }
                 }
+                if (ahead != null && ahead.index != null) {
+                    int hit = ahead.index.copy(cursor, dest, offset + copied, wanted - copied);
+                    if (hit > 0) {
+                        copied += hit;
+                        continue;
+                    }
+                }
                 refill(cursor);
             }
             int index = (int) (cursor - start);
@@ -156,12 +163,19 @@ final class RemoteSource extends MediaDataSource {
             // SMB 的每次读取控制在一次协议响应以内，SFTP 继续使用通道内部流水线。
             if (session == null && server.dav == null) limit = Math.min(limit, SmbStartup.BLOCK);
             if (budget != null) limit = budget.limit(limit);
-            var startup = ahead == null ? null : ahead.startup;
+            var startup = ahead == null || ahead.paused ? null : ahead.startup;
             int n = startup == null ? 0 : startup.take(position, buffer);
             boolean reused = n > 0;
             if (!reused) {
                 long started = preview ? System.nanoTime() : 0;
-                n = server.dav != null ? web(position, limit) : session == null ? smb(position, limit) : sftp(position, limit);
+                if (ahead != null) ahead.reading(Thread.currentThread());
+                try {
+                    if (ahead != null && stream != null) bridgeGap(position);
+                    n = server.dav != null ? web(position, limit) : session == null ? smb(position, limit) : sftp(position, limit);
+                    if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+                } finally {
+                    if (ahead != null) ahead.reading(null);
+                }
                 if (n <= 0) throw new EOFException();
                 if (preview) server.sampleRead(n, started);
             }
@@ -173,6 +187,8 @@ final class RemoteSource extends MediaDataSource {
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             if (budget != null) budget.record(n);
             if (ranges != null) ranges.remember(position, buffer, n);
+            if (ahead != null && ahead.index != null && position < VideoRanges.BLOCK)
+                ahead.index.inspect(server, path, length, ranges);
             start = position;
             count = n;
         } catch (Exception e) {
@@ -180,15 +196,41 @@ final class RemoteSource extends MediaDataSource {
         }
     }
 
+    // 解析器或区段缓存跳过少量数据时，沿用 WebDAV 响应或 SFTP 流，避免一次重新定位。
+    private void bridgeGap(long position) throws IOException {
+        long gap = position - (start + count);
+        if (stream instanceof VideoStream video && video.skipBuffered(gap)) {
+            start = position;
+            count = 0;
+            return;
+        }
+        if (gap <= 0 || gap > 16 * 1024) return;
+        while (gap > 0) {
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+            int n = stream.read(buffer, 0, (int) gap);
+            if (n <= 0) return;
+            gap -= n;
+        }
+        start = position;
+        count = 0;
+    }
+
+    private InputStream videoStream(InputStream input) {
+        if (ahead == null || length < (8L << 20)) return input;
+        return new VideoStream(input, () -> ahead.paused || cancelled.getAsBoolean(), ahead.streamBytes);
+    }
+
     // 连续读取复用响应流，只有跳转时才重新请求。
     private int web(long position, int limit) throws IOException {
         if (stream == null || position != start + count
-                || (stream instanceof DavSegment part && part.complete())) {
+                || (stream instanceof DavSegment part && part.complete())
+                || (stream instanceof VideoStream video && video.complete())) {
             if (stream != null) stream.close();
             stream = null;
             stream = server.dav.read(path, position, length,
                     cancelled instanceof ReadCancellation signal ? signal : null);
             if (ranges != null && position > 0) ranges.davPartial = stream instanceof DavSegment;
+            stream = videoStream(stream);
         }
         return stream.read(buffer, 0, limit);
     }
@@ -242,7 +284,7 @@ final class RemoteSource extends MediaDataSource {
         if (stream == null || position != start + count) {
             if (stream != null) stream.close();
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
-            stream = channel.get(SftpFiles.literal(path), null, position);
+            stream = videoStream(channel.get(SftpFiles.literal(path), null, position));
         }
         return stream.read(buffer, 0, limit);
     }
@@ -268,7 +310,10 @@ final class RemoteSource extends MediaDataSource {
     public synchronized void close() throws IOException {
         if (closed) return;
         closed = true;
-        if (cancelled instanceof ReadCancellation signal) signal.released();
+        if (cancelled instanceof ReadCancellation signal) {
+            if (stream instanceof VideoStream && signal.getAsBoolean()) signal.abort();
+            signal.released();
+        }
         if (handoff && random != null && !cancelled.getAsBoolean()
                 && server.videoHandle.offer(ranges, new SmbVideoHandle.OpenFile(file, random))) return;
         try {

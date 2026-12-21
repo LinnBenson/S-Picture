@@ -11,6 +11,10 @@ final class DavSegment extends FilterInputStream {
         remaining = size;
     }
 
+    long remaining() {
+        return remaining;
+    }
+
     boolean complete() {
         return remaining == 0;
     }

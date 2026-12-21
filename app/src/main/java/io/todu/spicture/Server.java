@@ -48,9 +48,9 @@ final class Server implements AutoCloseable {
     private volatile int readMicros;
     final PreviewRate previewRate = new PreviewRate();
 
-    SmbStartup startVideo(Media item, VideoRanges ranges) {
+    SmbStartup startVideo(Media item, VideoRanges ranges, boolean sustained, boolean prime) {
         if (smb == null || item.size < (32L << 20)) return null;
-        return new SmbStartup(this, item, ranges);
+        return new SmbStartup(this, item, ranges, sustained, prime);
     }
 
     int playbackRequests() {
@@ -491,6 +491,7 @@ final class Server implements AutoCloseable {
 
     void releaseBuffers() {
         synchronized (recent) {
+            for (var blocks : recent.values()) blocks.trim(true);
             recent.clear();
         }
     }

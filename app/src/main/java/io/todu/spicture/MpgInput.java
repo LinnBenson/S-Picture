@@ -25,6 +25,27 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     private byte[] ring;
     private long cursor = -1, end;
     private boolean queued;
+    private volatile boolean background, seeking;
+    private final Runnable resumeReads = () -> {
+        seeking = false;
+        schedule();
+    };
+
+    // 先让出文件回调线程。若 VLC 在内部缓冲中完成定位，没有新读取也会恢复预取。
+    void seeking() {
+        seeking = true;
+        handler.removeCallbacks(resumeReads);
+        handler.postDelayed(resumeReads, 500);
+    }
+
+    void background(boolean hidden) {
+        background = hidden;
+        handler.post(() -> {
+            if (stopped.getAsBoolean()) return;
+            if (!background) schedule();
+            else if (cursor == end) ring = null;
+        });
+    }
 
     private MpgInput(Server server, Media item, VideoRanges ranges, BooleanSupplier cancelled, int seconds,
             Runnable bufferChanged) {
@@ -69,6 +90,10 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     public int onRead(long offset, int size, byte[] data) throws ErrnoException {
         try {
             if (offset >= length || size <= 0) return 0;
+            if (seeking) {
+                handler.removeCallbacks(resumeReads);
+                seeking = false;
+            }
             // 实际读取和预取在同一回调线程执行；定位超出窗口时立即放弃旧预取。
             if (offset < cursor || offset > end) end = offset;
             cursor = offset;
@@ -98,7 +123,9 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     int bufferedMillis(int duration) {
         if (duration <= 0 || length <= 0) return 0;
         if (limit == 0) {
-            long budget = Math.min(12L << 20, Runtime.getRuntime().maxMemory() / 32);
+            Runtime vm = Runtime.getRuntime();
+            long free = vm.maxMemory() - vm.totalMemory() + vm.freeMemory();
+            long budget = Math.min(12L << 20, Math.min(vm.maxMemory() / 32, Math.max(128L << 10, free / 8)));
             limit = (int) Math.min(Math.min(length, budget),
                     Math.ceil((double) length * seconds * 1000 / duration));
             handler.post(this::schedule);
@@ -115,7 +142,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     }
 
     private void schedule() {
-        if (queued || limit <= 0 || cursor < 0 || end >= length || stopped.getAsBoolean()) return;
+        if (background || seeking || queued || limit <= 0 || cursor < 0 || end >= length || stopped.getAsBoolean()) return;
         if (end - cursor >= limit) return;
         queued = handler.post(fill);
     }
@@ -123,7 +150,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     // 每次只补一个块，优先处理已经到达的播放和跳转请求。
     private void prefetch() {
         queued = false;
-        if (stopped.getAsBoolean() || end >= length || end - cursor >= limit) return;
+        if (background || seeking || stopped.getAsBoolean() || end >= length || end - cursor >= limit) return;
         if (ring == null) ring = new byte[limit];
         int at = (int) (end % ring.length);
         int size = (int) Math.min(limit - (end - cursor),

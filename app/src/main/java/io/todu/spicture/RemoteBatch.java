@@ -52,9 +52,9 @@ final class RemoteBatch {
             if (cancel != null) cancel.run();
             for (var file : held) DownloadCache.release(g, file);
             held.clear();
-            g.net.previews.pause(false);
+            g.net.previews.pause(this, false);
         });
-        g.net.previews.pause(true);
+        g.net.previews.pause(this, true);
         dialog.present(body, false);
         next();
     }

@@ -632,7 +632,7 @@ final class PhotoEditor {
         viewer.layer.setVisibility(View.VISIBLE);
         viewer.updatePhotoHdr();
         viewer.style();
-        if (preview != null && item.remote != null) viewer.originals.ready();
+        if (viewer.image != null && viewer.image.getDrawable() != null) viewer.originals.ready();
         preview = null;
     }
 }

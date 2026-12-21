@@ -206,9 +206,9 @@ final class AlbumTransfer {
             if (!direct || !move || relaying) g.toast("已取消，原件和副本均已保留");
         });
         dialog.setOnDismissListener(d -> {
-            if (fromNetwork) g.net.previews.pause(false);
+            if (fromNetwork) g.net.previews.pause(this, false);
         });
-        if (fromNetwork) g.net.previews.pause(true);
+        if (fromNetwork) g.net.previews.pause(this, true);
         dialog.present(body, false);
         g.io.execute(() -> run(destination, target));
     }

@@ -10,12 +10,12 @@ final class AlbumPreviewRun {
     private final Gallery g;
     private final SavedConnection album;
     private final String scope;
-    private final int width, threads;
+    private final int width;
     private final long ticket = CacheCleanup.revision();
     final Server server;
-    Future<?> work;
+    FutureTask<Void> work;
     volatile int percent = -1;
-    private volatile boolean cancelled;
+    private volatile boolean cancelled, connecting;
     private int skipped;
 
     AlbumPreviewRun(Gallery g, SavedConnection album) {
@@ -23,8 +23,6 @@ final class AlbumPreviewRun {
         this.album = album;
         scope = g.net.cacheScope(album.key());
         server = new Server(album.endpoint(), album.literal());
-        int setting = g.net.previews.threadSetting();
-        threads = Math.min(3, setting == 0 ? g.net.previews.automaticThreads() : setting);
         width = g.grid != null && g.grid.getAdapter() instanceof Tiles tiles
                 ? Math.max(1, (g.grid.getWidth() - g.grid.getPaddingLeft() - g.grid.getPaddingRight())
                         / tiles.columns - g.dp(6)) : 512;
@@ -33,8 +31,8 @@ final class AlbumPreviewRun {
     void cancel() {
         cancelled = true;
         work.cancel(true);
-        // 列目录没有媒体读取句柄，单独中止正在等待的连接。
-        if (!g.io.isShutdown()) g.io.execute(server::cancelListing);
+        // 手动任务独占连接。包含 SMB 目录枚举在内的阻塞请求由专用关闭队列中止。
+        if (connecting) server.abortTransfer();
     }
 
     private boolean stopped() {
@@ -45,6 +43,7 @@ final class AlbumPreviewRun {
         try (server) {
             NetworkLogin secret = entered == null ? album.login(g) : entered;
             if (secret == null) return "请重新登录网络相册";
+            connecting = true;
             if (stopped()) return "已停止生成缩略图";
             server.connect(g, album.ssh(), album.user(), secret);
             if (stopped()) return "已停止生成缩略图";
@@ -52,7 +51,7 @@ final class AlbumPreviewRun {
             var missing = scan(new org.json.JSONArray(album.data()).getString(3));
             if (stopped()) return "已停止生成缩略图";
             if (missing.isEmpty() && skipped == 0) return "无需生成缩略图";
-            var batch = new PreviewBatch(g, server, width, threads, this::stopped);
+            var batch = new PreviewBatch(g, server, width, this::stopped);
             int failed = batch.generate(missing, this::update);
             if (stopped()) return "已停止生成缩略图";
             String message = "已生成 " + (missing.size() - failed) + " 张缩略图";
@@ -72,7 +71,9 @@ final class AlbumPreviewRun {
         String path = root;
         while (!stopped()) {
             try {
-                var page = scan.parse(path, list(path));
+                var entries = list(path);
+                if (stopped()) break;
+                var page = scan.parse(path, entries);
                 scan.enqueue(page);
                 for (var item : page.media()) {
                     if (stopped()) break;

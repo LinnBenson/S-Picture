@@ -13,7 +13,7 @@ import java.util.ArrayList;
 final class MpgVideo extends TextureView implements VideoControl {
     private final Viewer viewer;
     private final Media item;
-    private volatile boolean released;
+    private volatile boolean released, background;
     private final ReadCancellation read = new ReadCancellation(() -> released);
     private LibVLC engine;
     private MediaPlayer player;
@@ -38,9 +38,17 @@ final class MpgVideo extends TextureView implements VideoControl {
         VideoRanges ranges = viewer.videoRanges;
         g.io.execute(() -> {
             try {
+                if (released) return;
                 var file = MpgInput.open(g, server, item, ranges, read, this::bufferChanged,
-                        value -> remoteInput = value);
+                        value -> {
+                            remoteInput = value;
+                            if (background) value.background(true);
+                        });
                 try {
+                    if (released) {
+                        file.close();
+                        return;
+                    }
                     var options = new ArrayList<String>();
                     options.add("--no-video-title-show");
                     options.add("--no-sub-autodetect-file");
@@ -58,7 +66,7 @@ final class MpgVideo extends TextureView implements VideoControl {
 
     private void attach(LibVLC vlc, ParcelFileDescriptor file) {
         if (released) {
-            dispose(null, vlc, file);
+            RELEASES.execute(() -> dispose(null, vlc, file));
             return;
         }
         engine = vlc;
@@ -203,13 +211,27 @@ final class MpgVideo extends TextureView implements VideoControl {
                 failed();
                 return;
             }
-        } else player.setTime(target);
+        } else {
+            var source = remoteInput;
+            if (source != null) {
+                source.seeking();
+                viewer.g.net.previews.prioritizeSeek();
+            }
+            player.setTime(target);
+        }
         post(() -> {
             if (!released && seekDone != null) seekDone.run();
         });
     }
 
+    void background(boolean hidden) {
+        background = hidden;
+        var source = remoteInput;
+        if (source != null) source.background(hidden);
+    }
+
     void release() {
+        if (released) return;
         released = true;
         read.abort();
         if (player != null) {
@@ -221,8 +243,20 @@ final class MpgVideo extends TextureView implements VideoControl {
             var old = player;
             var vlc = engine;
             var file = input;
-            new Thread(() -> dispose(old, vlc, file), "MpgRelease").start();
+            player = null;
+            engine = null;
+            input = null;
+            remoteInput = null;
+            RELEASES.execute(() -> dispose(old, vlc, file));
         }
+    }
+
+    // 快速翻页时限制并行销毁数量，不占用网络请求的关闭线程。
+    private static final java.util.concurrent.ThreadPoolExecutor RELEASES =
+            new java.util.concurrent.ThreadPoolExecutor(2, 2, 10, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>(), task -> new Thread(task, "MpgRelease"));
+    static {
+        RELEASES.allowCoreThreadTimeOut(true);
     }
 
     private static void dispose(MediaPlayer old, LibVLC vlc, ParcelFileDescriptor file) {

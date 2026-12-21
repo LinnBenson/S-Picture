@@ -296,6 +296,20 @@ final class MediaLoad {
         return primary ? display : display.error(builder);
     }
 
+    // 远处的本地照片只保留静态预览，进入邻页时连同视图一起移交。
+    static RequestBuilder<Bitmap> smallPhoto(Gallery g, Media item) {
+        return Glide.with(g).asBitmap().load(item.uri)
+                .set(PhotoFormats.MIME, item.mime)
+                .signature(new ObjectKey(item.contentKey()))
+                .diskCacheStrategy(DiskCacheStrategy.NONE)
+                .skipMemoryCache(item.vault != null || item.trash || item.remote != null)
+                .override(720, 960).centerInside().priority(Priority.LOW);
+    }
+
+    static void preloadPhoto(Gallery g, Media item, ImageView view, Runnable finished) {
+        request(smallPhoto(g, item), view, () -> g.root.post(finished), finished);
+    }
+
     // 邻图先显示磁盘缩略图。标准尺寸的静态照片只解码一次，翻页后直接接管该视图。
     static void neighbor(Gallery g, Media item, ImageView view) {
         int w = windowWidth(g), h = windowHeight(g);

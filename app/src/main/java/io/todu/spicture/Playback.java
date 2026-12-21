@@ -29,7 +29,8 @@ final class Playback implements SeekController.Output {
     final FrameLayout playSlot;
     private LinearLayout timeline, buttons;
     private final SeekController position = new SeekController(this);
-    private long lastAdvance;
+    private long lastAdvance, lastBarSeek;
+    private final Runnable finishBarSeek = this::finishBarSeek;
     private int displayedSecond;
     private TextView scanLabel, skipLabel;
     private long skippedMillis;
@@ -85,6 +86,7 @@ final class Playback implements SeekController.Output {
 
                     public void onStartTrackingTouch(SeekBar s) {
                         clearSkip();
+                        g.root.removeCallbacks(finishBarSeek);
                         tracking = true;
                         nextPreview = android.os.SystemClock.uptimeMillis() + 120;
                         position.beginDrag();
@@ -92,8 +94,12 @@ final class Playback implements SeekController.Output {
 
                     public void onStopTrackingTouch(SeekBar s) {
                         tracking = false;
-                        position.endDrag(s.getProgress());
-                        reflect();
+                        // 第一次点击立即跳转。连续点选时只给后续目标留一个短暂的合并窗口。
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (video instanceof Media3Video && now - lastBarSeek < 250)
+                            g.root.postDelayed(finishBarSeek, 100);
+                        else finishBarSeek();
+                        lastBarSeek = now;
                     }
                 });
 
@@ -119,6 +125,12 @@ final class Playback implements SeekController.Output {
         forwardButton = skipButton(true, seconds);
         arrange();
         soundState();
+    }
+
+    private void finishBarSeek() {
+        if (viewer.playback != this || viewer.player != player) return;
+        position.endDrag(seek.getProgress());
+        reflect();
     }
 
     void attach(View video, VideoControl player, boolean autoStart) {
@@ -376,6 +388,7 @@ final class Playback implements SeekController.Output {
         if (scanLabel != null || player.getDuration() <= 0) return false;
         scanTarget = position.busy() || position.ended()
                 ? seek.getProgress() : player.getCurrentPosition();
+        g.root.removeCallbacks(finishBarSeek);
         position.beginDrag();
         clearSkip();
         scanLabel = feedbackLabel();
@@ -449,6 +462,7 @@ final class Playback implements SeekController.Output {
 
     @Override
     public void pausePlayer() {
+        g.net.previews.playback(this, false);
         seek.removeCallbacks(tick);
         viewer.videoLoading(false);
         player.pause();
@@ -461,6 +475,8 @@ final class Playback implements SeekController.Output {
             // 跨出当前缓冲段后，旧进度不能继续表示新位置的可播放范围。
             if (target < player.getCurrentPosition() || target > remote.bufferedPosition())
                 seek.bufferTo(target);
+            remote.seekTo(target, position.playing());
+            return;
         } else {
             seek.bufferTo(target);
             viewer.waitForVideo();
@@ -470,6 +486,7 @@ final class Playback implements SeekController.Output {
 
     @Override
     public void startPlayer() {
+        g.net.previews.playback(this, true);
         if (!(video instanceof Media3Video)) viewer.waitForVideo();
         lastAdvance = android.os.SystemClock.uptimeMillis();
         player.start();
@@ -484,6 +501,7 @@ final class Playback implements SeekController.Output {
             position.seek(0);
             return;
         }
+        g.net.previews.playback(this, false);
         position.complete();
         seek.removeCallbacks(tick);
         seek.removeCallbacks(bufferTick);
@@ -567,6 +585,8 @@ final class Playback implements SeekController.Output {
     }
 
     void release() {
+        g.net.previews.playback(this, false);
+        g.root.removeCallbacks(finishBarSeek);
         if (video != null) video.removeOnLayoutChangeListener(videoLayout);
         clearSkip();
         clearScan();

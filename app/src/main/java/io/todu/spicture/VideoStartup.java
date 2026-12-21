@@ -3,8 +3,31 @@ package io.todu.spicture;
 import android.os.SystemClock;
 import android.util.Log;
 
-/** 首帧前的累计耗时。只在启用调试日志时采样，不记录服务器、文件名或路径。 */
-final class VideoStartup {
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+
+/** 首帧、缓冲和掉帧统计。只在启用调试日志时采样，不记录服务器、文件名或路径。 */
+final class VideoStartup implements AnalyticsListener {
+    private long bufferingAt = -1;
+
+    @Override
+    public void onPlaybackStateChanged(EventTime event, int state) {
+        if (state == Player.STATE_BUFFERING) {
+            bufferingAt = event.realtimeMs;
+        } else if (bufferingAt >= 0) {
+            if (state == Player.STATE_READY)
+                Log.d(TAG, "缓冲耗时毫秒=" + (event.realtimeMs - bufferingAt)
+                        + "，可播放毫秒=" + event.totalBufferedDurationMs);
+            bufferingAt = -1;
+        }
+    }
+
+    @Override
+    public void onDroppedVideoFrames(EventTime event, int dropped, long elapsedMs) {
+        Log.d(TAG, "掉帧数=" + dropped + "，统计时长毫秒=" + elapsedMs
+                + "，可播放毫秒=" + event.totalBufferedDurationMs);
+    }
+
     private static final String TAG = "SPictureVideo";
     private final long start = SystemClock.elapsedRealtime();
     private volatile long firstData = -1;

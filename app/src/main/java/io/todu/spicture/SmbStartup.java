@@ -1,139 +1,98 @@
 package io.todu.spicture;
 
-import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
-/** 大视频首播只多开一个只读句柄。主线程不等待网络，加载线程按偏移接收下一块。 */
+/** 主句柄负责首块和跳转目标，辅助句柄按偏移交错读取，不等待无关区段。 */
 final class SmbStartup {
-    // jcifs 的默认接收区还要扣除协议头，整读 64 KiB 会产生额外的小请求。
+    // jcifs 默认接收区需要扣除协议头，避免每次整读 64 KiB 产生额外的小请求。
     static final int BLOCK = 60 * 1024;
-    // 给尚在退出的旧读取留一个位置。两个线程都阻塞时直接走主读取，不积压旧视频。
-    private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(
-            0, 2, 10, TimeUnit.SECONDS, new SynchronousQueue<>(),
-            task -> new Thread(task, "SmbVideoStart"));
     private final Server server;
     private final String path;
-    private boolean started;
     private final long length;
     private final VideoRanges ranges;
-    private final ReadCancellation signal = new ReadCancellation(() -> this.stopped);
-    private volatile boolean stopped;
-    private byte[] data = new byte[BLOCK];
-    private long offset = -1;
-    private int count;
-    private boolean pending;
-    private long waitMillis = 12;
+    private final SmbReadLane[] lanes = new SmbReadLane[3];
+    private final long bytesPerSecond;
+    private volatile boolean stopped, sustained;
     private int remaining = (8 << 20) / BLOCK;
+    private int depth = 1;
+    private long expected = -1;
+    private int consecutive;
 
-    SmbStartup(Server server, Media media, VideoRanges ranges) {
+    SmbStartup(Server server, Media media, VideoRanges ranges, boolean sustained, boolean prime) {
         this.server = server;
+        this.sustained = sustained;
         path = media.remote;
         length = media.size;
         this.ranges = ranges;
-        // 主读取负责首块，辅助句柄同时获取下一块。文件头已缓存时直接接上缺口。
-        long next = ranges.afterCached(0);
-        if (next <= VideoRanges.BLOCK) request(next == 0 ? BLOCK : next);
-    }
-
-    private void run() {
-        try (var source = server.source(path, length, signal)) {
-            while (true) {
-                long position;
-                synchronized (this) {
-                    while (!pending && !stopped) {
-                        wait(5000);
-                        if (!pending) return;
-                    }
-                    if (stopped) return;
-                    position = offset;
-                }
-                long startedAt = System.nanoTime();
-                int n = source.readAt(position, data, 0, BLOCK);
-                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
-                if (n <= 0) return;
-                synchronized (this) {
-                    // 慢链路给在途块留出少量时间，避免主读取重复发送同一请求。
-                    waitMillis = Math.max(4, Math.min(64, elapsed / 2 + 2));
-                    count = n;
-                    pending = false;
-                    notifyAll();
-                }
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException unavailable) {
-            // 部分共享限制同一文件的并发打开，主读取路径仍可独立播放。
-        } finally {
-            synchronized (this) {
-                stopped = true;
-                data = null;
-                notifyAll();
-            }
+        bytesPerSecond = media.duration > 0 ? (long) (length * 1000.0 / media.duration) : 0;
+        if (prime) {
+            long gap = ranges.afterCached(0);
+            if (gap <= VideoRanges.BLOCK) request(0, gap == 0 ? BLOCK : gap);
         }
     }
 
-    private void request(long position) {
-        if (pending || stopped || position >= length || ranges.contains(position)
-                || (position == offset && count > 0)) return;
-        if (remaining <= 0) {
-            stop();
-            return;
-        }
-        remaining--;
-        offset = position;
-        count = 0;
-        pending = true;
-        if (!started) {
-            started = true;
-            try {
-                WORKERS.execute(this::run);
-            } catch (RejectedExecutionException busy) {
-                stopped = true;
-            }
-        }
+    void sustain() {
+        sustained = true;
     }
 
-    // 主读取处理当前块，辅助读取只负责紧随其后的一块。跳转后不等待旧位置。
-    synchronized int take(long position, byte[] target) throws InterruptedIOException {
+    private synchronized void request(int lane, long offset) {
+        if (stopped || offset >= length || ranges.contains(offset)) return;
+        for (var other : lanes) if (other != null && other.matches(offset)) return;
+        if (lanes[lane] == null) lanes[lane] = new SmbReadLane(server, path, length, ranges);
+        lanes[lane].request(offset);
+    }
+
+    // 以单块往返耗时估算单通道吞吐，连续读取稳定后再增加句柄。
+    private void adjust() {
+        if (lanes[0] == null || consecutive < 4) return;
+        long ms = lanes[0].latency();
+        long demand = Math.max(bytesPerSecond, sustained ? 6L << 20 : 2L << 20);
+        long inFlight = ms * Math.min(demand, 128L << 20) / 1000;
+        int desired = inFlight >= 2L * BLOCK ? 3 : inFlight >= BLOCK ? 2 : 1;
+        if (desired > depth) depth++;
+        else if (desired < depth && consecutive % 32 == 0) depth--;
+    }
+
+    int take(long position, byte[] target) throws InterruptedIOException {
         if (stopped) return 0;
-        if (position == offset && pending) {
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
-            try {
-                long left;
-                while (pending && !stopped && (left = deadline - System.nanoTime()) > 0)
-                    TimeUnit.NANOSECONDS.timedWait(this, left);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new InterruptedIOException();
+        if (!sustained && --remaining < 0) {
+            stop();
+            return 0;
+        }
+        if (expected == position) consecutive++;
+        else {
+            consecutive = 0;
+            // 缓存命中可能略过若干块，仍在新窗口内的预读可以继续使用。
+            if (expected >= 0 && (position < expected || position - expected > 4L * BLOCK))
+                reset();
+        }
+        expected = position + BLOCK;
+        for (int i = 0; i < lanes.length; i++) {
+            var lane = lanes[i];
+            if (lane == null || !lane.matches(position)) continue;
+            int n = lane.take(position, target);
+            if (n > 0) {
+                expected = position + n;
+                if (i < depth) request(i, expected + (long) depth * BLOCK);
+                return n;
             }
+            break;
         }
-        if (stopped || pending) return 0;
-        if (position == offset && count > 0) {
-            System.arraycopy(data, 0, target, 0, count);
-            int n = count;
-            count = 0;
-            // 下一块由主句柄读取，辅助句柄提前再读一块，与解码和主读取重叠。
-            if (length - position > n + BLOCK) {
-                request(position + n + BLOCK);
-                notifyAll();
-            }
-            return n;
-        }
-        if (length - position > BLOCK) {
-            request(position + BLOCK);
-            notifyAll();
-        }
+        adjust();
+        for (int i = 0; i < depth; i++) request(i, position + (i + 1L) * BLOCK);
         return 0;
     }
 
+    private synchronized void reset() {
+        for (int i = 0; i < lanes.length; i++) {
+            if (lanes[i] != null) lanes[i].stop();
+            lanes[i] = null;
+        }
+        depth = 1;
+    }
+
     synchronized void stop() {
-        if (stopped) return;
         stopped = true;
-        notifyAll();
-        signal.abort();
+        for (var lane : lanes) if (lane != null) lane.stop();
     }
 }
