@@ -347,11 +347,11 @@ final class Actions {
         } else transfer.toLocal(path);
     }
 
-    void copy(String path, InputStream input, TransferBytes bytes, boolean move) {
-        copy(path, input, bytes, move, MediaStore.VOLUME_EXTERNAL);
+    void copy(String path, InputStream input, TransferBytes bytes) {
+        copy(path, input, bytes, false, MediaStore.VOLUME_EXTERNAL);
     }
 
-    void copy(String path, InputStream input, TransferBytes bytes, boolean move, String volume) {
+    void copy(String path, InputStream input, TransferBytes bytes, boolean verifyTarget, String volume) {
         ContentValues values = new ContentValues();
         values.put("relative_path", path);
         values.put("_display_name", m.name);
@@ -369,7 +369,7 @@ final class Actions {
             try (OutputStream out = resolver.openOutputStream(dest)) {
                 bytes.copy(input, out);
             }
-            if (move) {
+            if (verifyTarget) {
                 try (var check = resolver.openInputStream(dest)) {
                     bytes.verify(check);
                 }

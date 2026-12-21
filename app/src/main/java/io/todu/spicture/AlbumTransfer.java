@@ -10,8 +10,9 @@ import android.widget.ProgressBar;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 
-/** 单选和多选共用传输流程。复制阶段可取消，所有副本校验完成后再单独确认移除原件。 */
+/** 单选和多选共用传输流程。服务器直接移动先确认，中转移动在写入完成后确认移除原件。 */
 final class AlbumTransfer {
     static final int PICK_FOLDER = 83;
     private final Gallery g;
@@ -26,12 +27,24 @@ final class AlbumTransfer {
     private volatile boolean cancelled;
     private String targetLabel = "本机";
     private int completed;
+    private final ReadCancellation read = new ReadCancellation(this::stopped);
+    private final Server source;
+    private final String sourceKey, sourceRoot;
+    private final int generation;
+    private final HashSet<Media> moved = new HashSet<>();
+    private boolean direct;
+    private volatile boolean relaying;
+    private String targetScope;
 
     AlbumTransfer(Gallery g, List<Media> items, boolean move) {
         this.g = g;
         this.items = items;
         this.move = move;
         fromNetwork = items.get(0).remote != null;
+        source = fromNetwork ? g.net.server : null;
+        sourceKey = g.album;
+        sourceRoot = g.net.path;
+        generation = g.net.generation;
         dialog = g.sheet();
         status = g.label("", 16, false);
         status.setMaxLines(2);
@@ -81,15 +94,32 @@ final class AlbumTransfer {
         upload = true;
         targetLabel = "「" + album.label(g) + "」";
         new TransferTarget(g, album, browseServer, (server, path) -> {
-            if (move && album.key().equals(g.album) && items.stream().anyMatch(m -> path.equals(m.path))) {
-                if (g.net.uploadServer == server) g.net.uploadServer = null;
-                g.io.execute(server::close);
+            boolean same = server.sameAccount(source);
+            if (move && (same || album.key().equals(sourceKey))
+                    && items.stream().anyMatch(m -> path.equals(m.path))) {
+                release(server);
                 g.toast("请选择其他目录");
                 return;
             }
             if (browseServer) targetLabel = "「" + album.endpoint().host() + path + "」";
-            start(path, server);
+            targetScope = g.net.cacheScope(album.key());
+            direct = same && (!move || items.stream().allMatch(m -> server.sameVolume(m, path)));
+            if (!move || !direct) {
+                start(path, server);
+                return;
+            }
+            // 此时尚未产生副本，取消确认只需关闭目标连接。
+            String text = "将 " + items.size() + " 项移到「" + album.endpoint().host() + path + "」？";
+            g.prompt("移动", g.label(text, 16, false), "移动", () -> {
+                start(path, server);
+                return true;
+            }, () -> release(server));
         }).open();
+    }
+
+    private void release(Server server) {
+        if (g.net.uploadServer == server) g.net.uploadServer = null;
+        ReadCancellation.closeAsync(server::close);
     }
 
     void toLocal(String path) {
@@ -145,70 +175,104 @@ final class AlbumTransfer {
         });
     }
 
-    private void report(int percent, boolean checking) {
-        // 进度条表示整批进度，旁边的百分比表示当前文件所在阶段的进度。
-        int stages = move ? 2 : 1;
-        int stage = completed * stages + (checking ? 1 : 0);
-        int overall = (int) ((stage * 100L + percent) / (items.size() * stages));
+    private void report(int percent) {
+        // 普通移动只传输一次，进度条按已完成文件数和当前文件进度计算。
+        int overall = (int) ((completed * 100L + percent) / items.size());
         g.runOnUiThread(() -> {
             if (!dialog.isShowing() || cancelled) return;
             progress.setIndeterminate(false);
             progress.setProgress(overall);
-            phase.setText((checking ? "正在校验 " : move ? "正在移动 " : "正在复制 ") + percent + "%");
+            phase.setText((move ? "正在移动 " : "正在复制 ") + percent + "%");
         });
     }
 
     private void start(String destination, Server target) {
+        if (fromNetwork && (sourceKey == null || source == null || source != g.net.server || generation != g.net.generation
+                || !sourceKey.equals(g.album) || (direct && move && !g.net.containsFiles(sourceKey, items))
+                || (g.selection.active ? !items.equals(g.selection.snapshot())
+                    : g.viewer == null || g.viewer.m != items.get(0)))) {
+            if (target != null) release(target);
+            g.toast("所选内容已变更，请重新选择");
+            return;
+        }
+        if (direct && move) g.net.stopScanForRemoval();
         var body = g.sheetBody(dialog, move ? "正在移动" : "正在复制");
         status.setText("准备中");
         addProgress(body);
         dialog.setOnCancelListener(d -> {
             cancelled = true;
-            g.toast("已取消，原件和副本均已保留");
+            read.abort();
+            if (target != null) target.abortTransfer();
+            if (!direct || !move || relaying) g.toast("已取消，原件和副本均已保留");
         });
         dialog.setOnDismissListener(d -> {
             if (fromNetwork) g.net.previews.pause(false);
         });
         if (fromNetwork) g.net.previews.pause(true);
         dialog.present(body, false);
-        Server existing = g.net.server;
-        g.io.execute(() -> {
-            try (Server owned = target) {
-                DocumentFolder folder = null;
-                ServerUpload writer = upload
-                        ? owned.uploader(destination) : null;
-                for (var item : items) {
-                    if (stopped()) break;
-                    String label = (completed + 1) + " / " + items.size() + "   " + item.name;
-                    g.runOnUiThread(() -> status.setText(label));
-                    var bytes = new TransferBytes(item.size, move, this::stopped).report(this::report);
-                    if (tree != null && folder == null)
-                        folder = new DocumentFolder(g.getContentResolver(), tree, bytes);
-                    try (var source = fromNetwork
-                            ? existing.source(item.remote, item.size, this::stopped) : null;
-                            var input = source == null
-                                    ? g.getContentResolver().openInputStream(item.uri) : source.input()) {
-                        if (input == null) throw new IOException("无法打开原件");
-                        if (writer != null) writer.put(item, input, move, bytes);
-                        else if (folder != null) folder.copy(item, input, bytes, move);
-                        else new Actions(g, item).copy(destination, input, bytes, move);
-                        if (move && fromNetwork && (existing.sftp() || existing.dav != null))
-                            bytes.remember(item);
+        g.io.execute(() -> run(destination, target));
+    }
+
+    private void run(String destination, Server target) {
+        Exception failure = null;
+        try (Server owned = target) {
+            ServerUpload writer = owned == null ? null : owned.uploader(destination);
+            ServerTransfer nativeTransfer = direct ? writer.direct(sourceRoot) : null;
+            DocumentFolder folder = null;
+            for (var item : items) {
+                if (stopped()) break;
+                String label = (completed + 1) + " / " + items.size() + "   " + item.name;
+                g.runOnUiThread(() -> status.setText(label));
+                var bytes = new TransferBytes(item.size, false, this::stopped)
+                        .report((percent, ignored) -> report(percent));
+                if (tree != null && folder == null)
+                    folder = new DocumentFolder(g.getContentResolver(), tree, bytes);
+                if (nativeTransfer != null && nativeTransfer.run(item, move, bytes)) {
+                    if (move) {
+                        moved.add(item);
+                        item.removed = true;
+                        item.autoCoverAlbum = null;
+                        source.discard(item);
                     }
-                    completed++;
+                    report(100);
+                } else {
+                    // 已经直接移动了部分文件时，不能再对整批发起删除确认。
+                    if (!moved.isEmpty()) throw new IOException("部分项目无法直接移动");
+                    if (move) {
+                        nativeTransfer = null;
+                        relaying = true;
+                    }
+                    copy(item, writer, folder, bytes, destination);
                 }
-                if (move && !fromNetwork && !stopped()) checkLocalSources(g, items);
-                g.runOnUiThread(() -> finish(null));
-            } catch (Exception error) {
-                g.runOnUiThread(() -> finish(error));
-            } finally {
-                if (upload && g.net.uploadServer == target) g.net.uploadServer = null;
+                completed++;
             }
-        });
+            if (move && !fromNetwork && !stopped()) checkLocalSources(g, items);
+        } catch (Exception error) {
+            failure = error;
+        } finally {
+            if (upload && g.net.uploadServer == target) g.net.uploadServer = null;
+        }
+        if (targetScope != null && completed > 0) DirectoryIndex.remove(g, targetScope);
+        if (!moved.isEmpty()) g.net.invalidateRemoved(moved, sourceKey, sourceRoot);
+        Exception result = failure;
+        g.runOnUiThread(() -> finish(result));
+    }
+
+    private void copy(Media item, ServerUpload writer, DocumentFolder folder, TransferBytes bytes, String destination)
+            throws Exception {
+        bytes.check();
+        try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read)
+                : g.getContentResolver().openInputStream(item.uri)) {
+            if (input == null) throw new IOException("无法打开原件");
+            if (writer != null) writer.put(item, input, false, bytes);
+            else if (folder != null) folder.copy(item, input, bytes);
+            else new Actions(g, item).copy(destination, input, bytes);
+        }
     }
 
     private boolean stopped() {
-        return cancelled || g.isDestroyed() || Thread.currentThread().isInterrupted();
+        return cancelled || g.isDestroyed() || Thread.currentThread().isInterrupted()
+                || (fromNetwork && generation != g.net.generation);
     }
 
     static void checkLocalSources(Gallery g, List<Media> items) throws IOException {
@@ -223,6 +287,19 @@ final class AlbumTransfer {
 
     private void finish(Exception error) {
         if (g.isDestroyed()) return;
+        if (fromNetwork && generation != g.net.generation) {
+            dialog.dismiss();
+            return;
+        }
+        if (move && direct && !relaying) {
+            dialog.dismiss();
+            g.net.showRemoved(moved, sourceKey);
+            String count = moved.isEmpty() ? (cancelled ? "已取消" : "移动未完成")
+                    : "已移动 " + moved.size() + " 项";
+            if (error != null || cancelled) count += "，请刷新目录确认";
+            g.toast(count);
+            return;
+        }
         if (!dialog.isShowing()) {
             if (cancelled && !upload && completed > 0) g.reload();
             return;

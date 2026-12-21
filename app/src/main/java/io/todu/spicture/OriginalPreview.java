@@ -22,8 +22,15 @@ import java.util.function.BooleanSupplier;
 final class OriginalPreview {
     private static final Semaphore SLOT = new Semaphore(1, true);
 
+    // 分层图和 RAW 不经过普通流解码，避免为检测格式而顺序读完整个网络文件。
+    static Bitmap special(Gallery g, RemoteSource source, int edge, BooleanSupplier stopped, String mime) {
+        var budget = new PreviewBudget(() -> true);
+        if ("image/jxl".equals(mime) && source.getSize() > budget.remaining()) return null;
+        return load(g, source.limit(budget), null, edge, stopped, mime);
+    }
+
     static Bitmap load(Gallery g, RemoteSource source, java.io.File local,
-            int edge, BooleanSupplier stopped) {
+            int edge, BooleanSupplier stopped, String mime) {
         if (stopped.getAsBoolean()) return null;
         boolean acquired = false;
         HandlerThread reader = null;
@@ -33,13 +40,22 @@ final class OriginalPreview {
                 acquired = SLOT.tryAcquire(80, TimeUnit.MILLISECONDS);
             }
             if (stopped.getAsBoolean()) return null;
-            if (local != null && local.isFile()) return decode(g, local, edge, stopped);
+            if (local != null && local.isFile()) return decode(g, local, edge, stopped, mime);
             reader = new HandlerThread("PreviewSeek", android.os.Process.THREAD_PRIORITY_BACKGROUND);
             reader.start();
             var storage = g.getSystemService(StorageManager.class);
             try (var descriptor = storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY,
                     new RemoteFile(source, stopped), new Handler(reader.getLooper()))) {
-                return decode(g, descriptor, edge, stopped);
+                if (MediaFormats.specialImage(mime)) {
+                    byte[] header = new byte[12];
+                    if (source.readAt(0, header, 0, header.length) != header.length) return null;
+                    var options = new com.bumptech.glide.load.Options().set(PhotoFormats.MIME, mime);
+                    var kind = PhotoFormats.identify(header, options);
+                    if (kind == null || stopped.getAsBoolean()) return null;
+                    var result = PhotoFormats.read(descriptor, kind, edge);
+                    return result == null || stopped.getAsBoolean() ? null : RemotePreview.fit(result, edge);
+                }
+                return decode(g, descriptor, edge, stopped, mime);
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -52,10 +68,10 @@ final class OriginalPreview {
         }
     }
 
-    private static Bitmap decode(Gallery g, Object model, int edge, BooleanSupplier stopped)
+    private static Bitmap decode(Gallery g, Object model, int edge, BooleanSupplier stopped, String mime)
             throws InterruptedException, java.util.concurrent.ExecutionException {
         var requests = Glide.with(g.getApplicationContext());
-        var task = requests.asBitmap().load(model)
+        var task = requests.asBitmap().load(model).set(PhotoFormats.MIME, mime)
                 .diskCacheStrategy(DiskCacheStrategy.NONE)
                 .skipMemoryCache(true)
                 .priority(Priority.LOW)

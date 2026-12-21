@@ -131,6 +131,9 @@ final class AboutPage {
         component(more, "Glide", "BSD-2-Clause · Apache-2.0");
         component(more, "jcifs-ng", "LGPL");
         component(more, "JSch", "BSD-3-Clause · ISC");
+        component(more, "JXL Coder", "Apache-2.0 · BSD-3-Clause");
+        component(more, "libtiff · IJG JPEG", "libtiff · IJG");
+        component(more, "APNG", "Apache-2.0");
         component(more, "libavif", "BSD-2-Clause");
         component(more, "AndroidSVG", "Apache-2.0");
         component(more, "Tink", "Apache-2.0");

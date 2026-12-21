@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.22)
+project(picture LANGUAGES C CXX)
+include(FetchContent)
+
+# 固定源码校验值，只构建解码所需的静态库。
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+foreach(option tiff-tools tiff-tests tiff-contrib tiff-docs tiff-install cxx)
+    set(${option} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(packages "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.gradle/third-party")
+function(source_archive name file url checksum)
+    if(EXISTS "${packages}/${file}")
+        set(url "${packages}/${file}")
+    else()
+        set(url "${url}/${file}")
+    endif()
+    FetchContent_Declare(${name} URL "${url}" URL_HASH SHA256=${checksum})
+endfunction()
+
+# 扫描仪保存的 TIFF 常用 JPEG 压缩，依赖仅供 libtiff 内部链接。
+source_archive(ijg jpegsrc.v9f.tar.gz https://www.ijg.org/files
+    04705c110cb2469caa79fb71fba3d7bf834914706e9641a4589485c1f832565b)
+FetchContent_MakeAvailable(ijg)
+configure_file("${ijg_SOURCE_DIR}/jconfig.txt" "${ijg_BINARY_DIR}/jconfig.h" COPYONLY)
+file(GLOB codec "${ijg_SOURCE_DIR}/j*.c")
+list(FILTER codec EXCLUDE REGEX "/(jpegtran|jmemansi|jmemdos|jmemmac|jmemname)[.]c$")
+add_library(picture_jpeg STATIC ${codec})
+target_include_directories(picture_jpeg PUBLIC "${ijg_SOURCE_DIR}" "${ijg_BINARY_DIR}")
+add_library(JPEG::JPEG ALIAS picture_jpeg)
+set(JPEG_INCLUDE_DIR "${ijg_SOURCE_DIR}")
+set(JPEG_LIBRARY picture_jpeg)
+set(jpeg ON CACHE BOOL "" FORCE)
+source_archive(libtiff tiff-4.7.1.tar.gz https://download.osgeo.org/libtiff
+    f698d94f3103da8ca7438d84e0344e453fe0ba3b7486e04c5bf7a9a3fabe9b69)
+FetchContent_MakeAvailable(libtiff)
+add_library(picture_tiff SHARED tiff.c)
+target_link_libraries(picture_tiff PRIVATE TIFF::tiff jnigraphics)
+target_link_options(picture_tiff PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")

@@ -234,11 +234,16 @@ final class NetworkCover {
             } else {
                 try (var source = server.source(remote, entry.size(), cancelled).preview().reuse(new VideoRanges(3))) {
                     frame = local != null && local.isFile()
-                            ? OriginalPreview.load(g, source, local, EDGE, cancelled) : null;
-                    if (frame == null && !cancelled.getAsBoolean())
-                        frame = RemotePreview.image(source, EDGE, null);
-                    if (frame == null && !cancelled.getAsBoolean())
-                        frame = OriginalPreview.load(g, source, null, EDGE, cancelled);
+                            ? OriginalPreview.load(g, source, local, EDGE, cancelled, entry.mime()) : null;
+                    if (frame == null && !cancelled.getAsBoolean()) {
+                        if (MediaFormats.specialImage(entry.mime())) {
+                            frame = OriginalPreview.special(g, source, EDGE, cancelled, entry.mime());
+                        } else {
+                            frame = RemotePreview.image(source, EDGE, null);
+                            if (frame == null && !cancelled.getAsBoolean())
+                                frame = OriginalPreview.load(g, source, null, EDGE, cancelled, entry.mime());
+                        }
+                    }
                 }
             }
             if (frame == null) return false;

@@ -34,7 +34,8 @@ final class PhotoEditor {
     private enum SaveMode { COPY, REPLACE, STATIC_REPLACE }
     private SaveMode saveMode = SaveMode.COPY;
     private boolean replaceFailed;
-    private int mode, ratio;
+    private static final int ORIGINAL_RATIO = 1;
+    private int mode, ratio = ORIGINAL_RATIO;
     private boolean portrait, saving;
     private volatile boolean closed;
 
@@ -122,7 +123,7 @@ final class PhotoEditor {
                 preview = bitmap;
                 stage.setImage(bitmap);
                 portrait = stage.aspect() < 1;
-                select(CROP);
+                applyRatio();
                 busy.setVisibility(View.GONE);
             });
         });
@@ -148,6 +149,7 @@ final class PhotoEditor {
     }
 
     private void select(int next) {
+        stage.hideBrush();
         mode = next;
         stage.setCropping(mode == CROP);
         stage.drawing = mode == PEN || mode == BLUR && !global;
@@ -272,6 +274,8 @@ final class PhotoEditor {
         value.setGravity(CENTER);
         value.setTextColor(Screen.BLUE);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean tracking;
+
             public void onProgressChanged(SeekBar seek, int n, boolean user) {
                 if (saving) return;
                 value.setText(String.valueOf(n));
@@ -287,9 +291,18 @@ final class PhotoEditor {
                     blurSize = n;
                     stage.brushSize = n / 100f;
                 }
+                if (!intensity && user) stage.showBrush(tracking);
             }
-            public void onStartTrackingTouch(SeekBar seek) {}
-            public void onStopTrackingTouch(SeekBar seek) {}
+
+            public void onStartTrackingTouch(SeekBar seek) {
+                tracking = true;
+                if (!intensity && !saving) stage.showBrush(true);
+            }
+
+            public void onStopTrackingTouch(SeekBar seek) {
+                tracking = false;
+                if (!intensity && !saving) stage.showBrush(false);
+            }
         });
         g.flex(row, bar);
         row.addView(value, g.dp(34), -1);
@@ -362,10 +375,9 @@ final class PhotoEditor {
         localApplied = 0;
         stage.edit.marks.localBlur(null);
         stage.edit.reset();
-        stage.constrain(0);
         portrait = stage.aspect() < 1;
-        ratio = 0;
-        select(CROP);
+        ratio = ORIGINAL_RATIO;
+        applyRatio();
     }
 
     private void rotate(int direction) {
@@ -442,7 +454,7 @@ final class PhotoEditor {
 
     private void applyRatio() {
         int[] pair = RATIOS[ratio];
-        float value = ratio == 0 ? 0 : ratio == 1 ? stage.aspect()
+        float value = ratio == 0 ? 0 : ratio == ORIGINAL_RATIO ? stage.aspect()
                 : (float) pair[portrait ? 1 : 0] / pair[portrait ? 0 : 1];
         stage.constrain(value);
         select(CROP);
@@ -452,14 +464,13 @@ final class PhotoEditor {
         return item.remote == null && item.motion > 0;
     }
 
-    // 只有纯裁切可以保留动态片段。
+    // 笔迹和模糊不能只改封面，否则播放实况时会露出被遮挡的内容。
     private boolean canReplace() {
         var edit = stage.edit;
         if (EditedHdr.gain(preview) && (edit.marks.global != null || !"image/jpeg".equals(item.mime)))
             return false;
         return item.pairedVideo == null && !replaceFailed && item.remote == null && ReplacementFiles.supports(item)
-                && (!localMotion() || !edit.marks.changed() && edit.turns == 0 && edit.tenths == 0
-                        && edit.vertical == 0 && edit.horizontal == 0);
+                && (!localMotion() || !edit.marks.changed());
     }
 
     private void onSave() {
@@ -473,6 +484,9 @@ final class PhotoEditor {
         else choices.add("强制覆盖");
         String note = EditedHdr.gain(preview) && stage.edit.marks.global != null
                 ? "全局模糊后，图片将以普通亮度保存" : "";
+        if (replace && localMotion() && (stage.edit.tenths != 0 || stage.edit.vertical != 0
+                || stage.edit.horizontal != 0))
+            note = "微调旋转和透视校正仅应用于照片";
         if (item.remote != null || !dest.equals(item.path))
             note += (note.isEmpty() ? "" : "\n") + "副本保存到本机 " + dest;
         if (g.security.locked(g.album) && !g.security.locked(dest))

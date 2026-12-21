@@ -957,7 +957,7 @@ final class Network {
     // 详情和多选期间不改变媒体下标。每批最多并行两个独立目录，SFTP 复用单通道。
     void resumeScan() {
         var session = scan;
-        if (!scanVisible || fileOperation != null || session == null || session.reading || session.stopped
+        if (!scanVisible || fileOperation != null || session == null || session.reading
                 || g.viewer != null || g.selection.active || !session.key.equals(g.album)
                 || session.token != generation || g.isDestroyed()) return;
         if (session.result != null) {
@@ -1003,8 +1003,7 @@ final class Network {
                 session.collect(first, page);
                 if (second != null) session.collect(second, extra);
                 session.reading = false;
-                if (session.stopped) display.append(session, true);
-                else resumeScan();
+                resumeScan();
             });
         });
     }
@@ -1350,6 +1349,18 @@ final class Network {
         prepareDelete(items, null, true);
     }
 
+    boolean containsFiles(String key, List<Media> items) {
+        var available = new HashSet<>(g.albums.getOrDefault(key, List.of()));
+        String scope = cacheScope(key);
+        return items.stream().allMatch(item -> scope.equals(item.scope) && available.contains(item));
+    }
+
+    // 防止操作前启动的扫描把已移走的项目重新写回列表。
+    void stopScanForRemoval() {
+        scan = null;
+        loadingAlbum = false;
+    }
+
     private void prepareDelete(List<Media> items, String destination, boolean encrypted) {
         boolean copied = destination != null;
         if (items.isEmpty()) return;
@@ -1359,13 +1370,9 @@ final class Network {
         String dir = path;
         boolean batch = g.selection.active;
         if (fileOperation != null || current == null || key == null || !key.startsWith("net:")) return;
-        var available = new HashSet<>(g.albums.getOrDefault(key, List.of()));
-        String scope = cacheScope(key);
-        for (Media item : items) {
-            if (!scope.equals(item.scope) || !available.contains(item)) {
-                g.toast("请重新打开网络相册");
-                return;
-            }
+        if (!containsFiles(key, items)) {
+            g.toast("请重新打开网络相册");
+            return;
         }
         Runnable remove = () -> {
             if (fileOperation != null || token != generation || !key.equals(g.album)) return;
@@ -1374,11 +1381,10 @@ final class Network {
                 if (encrypted) g.toast("已加密，所选内容有变，已保留服务器原件");
                 return;
             }
-            scan = null;
-            loadingAlbum = false;
+            stopScanForRemoval();
             if (encrypted && g.viewer != null) g.viewer.close();
             var message = fileProgress("正在删除服务器文件");
-            transfers().execute(() -> deleteFiles(current, dir, key, token, items, message, encrypted));
+            transfers().execute(() -> deleteFiles(current, dir, key, token, items, message, encrypted, copied));
         };
         if (encrypted) {
             remove.run();
@@ -1398,14 +1404,14 @@ final class Network {
 
     // 逐个核对路径、大小和修改时间。遇到失败立即停止，只移除已确认删除的项目。
     private void deleteFiles(Server current, String dir, String key, int token, List<Media> items,
-                             TextView message, boolean encrypted) {
+                             TextView message, boolean encrypted, boolean afterMove) {
         var removed = new HashSet<Media>();
         String failure = null;
         for (Media item : items) {
             if (Thread.currentThread().isInterrupted()) break;
             try {
                 if (encrypted) current.discard(item);
-                current.deleteFile(item, dir);
+                current.deleteFile(item, dir, afterMove, encrypted);
             } catch (Exception error) {
                 failure = RemoteActions.failure(error);
                 break;
@@ -1422,26 +1428,13 @@ final class Network {
                 });
         }
         // 先处理已成功的项目，即使用户切换目录或后续文件删除失败也不能漏掉。
-        if (!removed.isEmpty()) {
-            for (var item : removed) FolderPreview.changed(g, item, null);
-            var ids = discardFiles(removed);
-            String scope = items.get(0).scope;
-            NetworkCover.removeItems(g, key, scope, dir, ids);
-        }
+        invalidateRemoved(removed, key, dir);
         String result = failure;
         g.runOnUiThread(() -> {
             if (g.isDestroyed() || token != generation) return;
             if (fileOperation != null) fileOperation.dismiss();
             fileOperation = null;
-            if (!removed.isEmpty()) {
-                var files = new ArrayList<>(g.albums.getOrDefault(key, List.of()));
-                files.removeAll(removed);
-                if (folders.inside() && !files.isEmpty()) FolderPreview.ensureCover(g, files.get(0));
-                g.albums.put(key, files);
-                if (g.viewer != null && removed.contains(g.viewer.m)) g.viewer.close();
-                g.selection.clear();
-                if (key.equals(g.album)) g.render();
-            }
+            showRemoved(removed, key);
             if (encrypted) {
                 String summary = "已加密 " + items.size() + " 项，已删除服务器原件 " + removed.size() + " 项";
                 g.toast(result == null ? summary : summary + "。" + result);
@@ -1450,6 +1443,28 @@ final class Network {
             String count = "已删除 " + removed.size() + " 项";
             g.toast(result == null ? count : removed.isEmpty() ? result : count + "，" + result);
         });
+    }
+
+    // 直接移动和删除都使旧路径失效，只处理服务器已确认的项目。
+    void invalidateRemoved(Set<Media> removed, String key, String dir) {
+        if (!removed.isEmpty()) {
+            for (var item : removed) FolderPreview.changed(g, item, null);
+            var ids = discardFiles(removed);
+            String scope = removed.iterator().next().scope;
+            NetworkCover.removeItems(g, key, scope, dir, ids);
+        }
+    }
+
+    void showRemoved(Set<Media> removed, String key) {
+        if (!removed.isEmpty()) {
+            var files = new ArrayList<>(g.albums.getOrDefault(key, List.of()));
+            files.removeAll(removed);
+            if (folders.inside() && !files.isEmpty()) FolderPreview.ensureCover(g, files.get(0));
+            g.albums.put(key, files);
+            if (g.viewer != null && removed.contains(g.viewer.m)) g.viewer.close();
+            g.selection.clear();
+            if (key.equals(g.album)) g.render();
+        }
     }
 
     void close() {

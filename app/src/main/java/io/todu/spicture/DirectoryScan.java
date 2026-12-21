@@ -23,7 +23,6 @@ final class DirectoryScan {
     final List<Media> additions = new ArrayList<>();
     private final Set<String> seen = new HashSet<>();
     long lastAppend;
-    boolean stopped;
     DirectoryIndex.Snapshot cached, result;
     private List<AlbumFolders.Child> indexedFolders;
     boolean changed;

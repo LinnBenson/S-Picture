@@ -29,26 +29,35 @@ final class ServerUpload {
                 || value.contains("#") || value.contains("%") || value.contains(":");
     }
 
-    void put(Media item, InputStream input, boolean move, TransferBytes bytes) throws Exception {
-        put(item, input, move, bytes, 0);
+    void put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes) throws Exception {
+        put(item, input, verifyTarget, bytes, 0);
     }
 
-    void put(Media item, InputStream input, boolean move, TransferBytes bytes, long modified) throws Exception {
+    void put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, long modified) throws Exception {
         String name = item.name;
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || unsafe(name))
             throw new IOException("文件名无效");
         String temp = directory + ".spicture-" + UUID.randomUUID() + ".part";
-        if (server.dav != null) server.dav.upload(item, input, move, bytes, temp, directory, modified);
-        else if (channel != null) sftp(item, input, move, bytes, temp, modified);
-        else smb(item, input, move, bytes, temp, modified);
+        if (server.dav != null) server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified);
+        else if (channel != null) sftp(item, input, verifyTarget, bytes, temp, modified);
+        else smb(item, input, verifyTarget, bytes, temp, modified);
     }
 
-    private String available(String name) throws Exception {
+    static String candidate(String name, int index) {
+        if (index == 0) return name;
         int dot = name.lastIndexOf('.');
         if (dot < 0) dot = name.length();
+        return name.substring(0, dot) + " (" + index + ")" + name.substring(dot);
+    }
+
+    ServerTransfer direct(String root) {
+        return new ServerTransfer(server, channel, this, directory, root);
+    }
+
+    String available(String name, TransferBytes bytes) throws Exception {
         for (int i = 0; i < 10000; i++) {
-            String path = directory + (i == 0 ? name
-                    : name.substring(0, dot) + " (" + i + ")" + name.substring(dot));
+            bytes.check();
+            String path = directory + candidate(name, i);
             if (channel == null) {
                 try (SmbFile file = server.smbFile(path)) {
                     if (!file.exists()) return path;
@@ -65,7 +74,7 @@ final class ServerUpload {
         throw new IOException("同名文件过多");
     }
 
-    private void smb(Media item, InputStream input, boolean move, TransferBytes bytes, String temp, long modified)
+    private void smb(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified)
             throws Exception {
         try (var file = server.smbFile(temp)) {
             file.createNewFile();
@@ -77,7 +86,7 @@ final class ServerUpload {
                 // 重新打开以避开创建时的文件属性缓存。
                 try (var written = server.smbFile(temp)) {
                     if (written.length() != item.size) throw new IOException();
-                    if (move) {
+                    if (verifyTarget) {
                         try (var in = written.openInputStream()) {
                             bytes.verify(in);
                         }
@@ -91,7 +100,7 @@ final class ServerUpload {
                         // 共享目录可能允许上传但禁止更改属性。
                     }
                 }
-                try (var target = server.smbFile(available(item.name))) {
+                try (var target = server.smbFile(available(item.name, bytes))) {
                     bytes.check();
                     file.renameTo(target, false);
                     published = true;
@@ -102,7 +111,7 @@ final class ServerUpload {
         }
     }
 
-    private void sftp(Media item, InputStream input, boolean move, TransferBytes bytes, String temp, long modified)
+    private void sftp(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified)
             throws Exception {
         boolean published = false;
         try {
@@ -110,7 +119,7 @@ final class ServerUpload {
                 bytes.copy(input, out);
             }
             if (channel.lstat(SftpFiles.literal(temp)).getSize() != item.size) throw new IOException();
-            if (move) {
+            if (verifyTarget) {
                 try (var in = channel.get(SftpFiles.literal(temp))) {
                     bytes.verify(in);
                 }
@@ -124,7 +133,7 @@ final class ServerUpload {
                     // 服务端不支持 SETSTAT 时仍允许完成写入。
                 }
             }
-            String target = available(item.name);
+            String target = available(item.name, bytes);
             bytes.check();
             SftpFiles.rename(channel, temp, target);
             published = true;

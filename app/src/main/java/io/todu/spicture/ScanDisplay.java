@@ -85,27 +85,15 @@ final class ScanDisplay {
 
     private void update() {
         if (action == null) return;
-        String label = active != null ? active.stopped ? "继续" : "暂停"
-                : retry != null ? "重试 " + retry.failed.size() : pending != null ? "查看更新" : "";
+        String label = retry != null ? "重试 " + retry.failed.size() : pending != null ? "查看更新" : "";
         if (label.contentEquals(action.getText()) && !label.isEmpty()) return;
         action.setVisibility(label.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
         action.setText(label);
-        action.setContentDescription(active == null ? label : label + "扫描");
+        action.setContentDescription(label);
     }
 
     private void options() {
-        if (active != null) {
-            var scan = active;
-            if (scan.stopped) {
-                scan.stopped = false;
-                update();
-                g.net.resumeScan();
-                return;
-            }
-            scan.stopped = true;
-            append(scan, true);
-            update();
-        } else if (retry != null) {
+        if (retry != null) {
             var scan = retry;
             var labels = new ArrayList<String>();
             labels.add("重试全部");

@@ -9,7 +9,7 @@ import org.videolan.libvlc.MediaPlayer;
 import java.io.IOException;
 import java.util.ArrayList;
 
-/** MPEG 节目流使用独立的软件解码器，保留详情页原有的手势和播放控件。 */
+/** MPEG 和其他播放器无法解码的视频共用 VLC，保留详情页的手势和控件。 */
 final class MpgVideo extends TextureView implements VideoControl {
     private final Viewer viewer;
     private final Media item;

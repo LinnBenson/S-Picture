@@ -142,6 +142,13 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
             handles.endStartup();
             viewer.videoLoading(false);
             if (!prepared) {
+                // 不支持的视频轨道可能只留下声音，播放器仍会报告就绪。
+                var tracks = player.getCurrentTracks();
+                int video = androidx.media3.common.C.TRACK_TYPE_VIDEO;
+                if (tracks.containsType(video) && !tracks.isTypeSelected(video)) {
+                    viewer.movieError(this);
+                    return;
+                }
                 prepared = true;
                 media.duration = getDuration();
                 viewer.prepared(this, this);

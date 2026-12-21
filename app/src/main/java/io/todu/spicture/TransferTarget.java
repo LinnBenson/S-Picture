@@ -151,6 +151,7 @@ final class TransferTarget {
 
     private void cancel() {
         cancelled = true;
+        server.abortTransfer();
         if (g.net.uploadServer == server) g.net.uploadServer = null;
         g.io.execute(() -> {
             synchronized (server) {

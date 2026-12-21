@@ -69,10 +69,12 @@ final class NetworkPhotoReplace {
         files.failure = "上传或回读校验失败";
         synchronized (server) {
             try (var input = new FileInputStream(files.result)) {
+                // 先完整校验临时文件，失败时原件仍在原路径。
                 server.uploader(item.path).put(temp, input, true, new TransferBytes(size, true, stopped), item.time);
             }
         }
         Media staged = entry(name, size, files.width, files.height, files.outputMime);
+        Media verified = staged;
         try {
             files.failure = "服务器原片已更改或无法改名";
             if (stopped.getAsBoolean()) throw new InterruptedIOException();
@@ -93,7 +95,9 @@ final class NetworkPhotoReplace {
                 throw failure;
             }
             saved = entry(files.outputName, size, files.width, files.height, files.outputMime);
-            verify(saved, files.result, () -> false);
+            files.failure = "新照片校验失败";
+            // 同目录改名不改变内容。版本缺失或变化时仍完整核对，成功后才删除备份。
+            if (!sameVersion(verified, saved)) verify(saved, files.result, () -> false);
             uncertain = false;
             try {
                 server.deleteFile(old, root);
@@ -117,6 +121,13 @@ final class NetworkPhotoReplace {
         } catch (RuntimeException ignored) {
             // 写入已完成，缓存可在下一次扫描中重建。
         }
+    }
+
+    private boolean sameVersion(Media staged, Media published) {
+        if (staged.size != published.size) return false;
+        if (server.dav != null)
+            return WebDav.strong(staged.remoteTag) && staged.remoteTag.equals(published.remoteTag);
+        return staged.time > 0 && staged.time == published.time;
     }
 
     String warning() {

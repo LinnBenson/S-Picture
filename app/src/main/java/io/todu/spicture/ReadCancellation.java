@@ -29,6 +29,10 @@ final class ReadCancellation implements BooleanSupplier {
         });
     }
 
+    static void closeAsync(Runnable close) {
+        CLOSER.execute(close);
+    }
+
     private final BooleanSupplier stopped;
     private ChannelSftp channel;
     private SmbRandomAccessFile file;

@@ -198,13 +198,44 @@ final class WebDav {
                 java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneOffset.UTC));
     }
 
-    void delete(Media item) throws Exception {
+    // 不覆盖已有资源。只有确认冲突来自目标重名才换名重试。
+    boolean transfer(Media item, String directory, boolean move, TransferBytes bytes) throws Exception {
+        for (int i = 0; i < 10000; i++) {
+            bytes.check();
+            String path = directory + ServerUpload.candidate(item.name, i);
+            if (path.equals(item.remote)) continue;
+            var operation = request(item.remote).header("Destination", url(path).toString())
+                    .header("Overwrite", "F").method(move ? "MOVE" : "COPY", null);
+            if (strong(item.remoteTag)) operation.header("If-Match", item.remoteTag);
+            else if (item.time > 0) operation.header("If-Unmodified-Since", date(item.time));
+            else return false;
+            try (var response = send(operation)) {
+                int code = response.code();
+                if (code == 405 || code == 501) return false;
+                if (code == 201 || code == 204) return true;
+                if (code != 412) throw new Failure(code);
+            }
+            var current = stat(item.remote, item.size);
+            if (current.entry.time() != item.time || !Objects.equals(current.tag, item.remoteTag))
+                throw new RemoteActions.Changed();
+            try (var head = send(request(path).head())) {
+                if (!head.isSuccessful()) throw new RemoteActions.Changed();
+            }
+        }
+        throw new IOException("同名文件过多");
+    }
+
+    void delete(Media item, boolean afterMove) throws Exception {
         var current = stat(item.remote, item.size);
         if (current.entry.time() != item.time || !Objects.equals(current.tag, item.remoteTag))
             throw new RemoteActions.Changed();
         var delete = request(item.remote).delete();
         if (strong(current.tag)) {
             delete.header("If-Match", current.tag);
+        } else if (afterMove) {
+            // 与改名一样，缺少强版本标识时使用修改时间作为请求条件。
+            if (item.time <= 0) throw new MissingVersion();
+            delete.header("If-Unmodified-Since", date(item.time));
         } else {
             // 弱标识不能用于 If-Match。核对完整副本后再使用 GET 返回的版本条件。
             if (item.transferredDigest == null) throw new MissingVersion();
@@ -281,7 +312,7 @@ final class WebDav {
         }
     }
 
-    void upload(Media item, InputStream input, boolean move, TransferBytes bytes,
+    void upload(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
                 String temp, String directory, long modified) throws Exception {
         var body = new RequestBody() {
             public MediaType contentType() { return MediaType.get("application/octet-stream"); }
@@ -308,15 +339,12 @@ final class WebDav {
             if (strong(tag) && strong(stored.tag) && !tag.equals(stored.tag))
                 throw new RemoteActions.Changed();
             if (!strong(tag)) tag = stored.tag;
-            if (move) {
+            if (verifyTarget) {
                 try (var in = read(temp, 0, item.size, null)) { bytes.verify(in); }
             }
-            int dot = item.name.lastIndexOf('.');
-            if (dot < 0) dot = item.name.length();
             for (int i = 0; i < 10000; i++) {
                 bytes.check();
-                String name = i == 0 ? item.name : item.name.substring(0, dot)
-                        + " (" + i + ")" + item.name.substring(dot);
+                String name = ServerUpload.candidate(item.name, i);
                 var publish = request(temp).header("Overwrite", "F")
                         .header("Destination", url(directory + name).toString()).method("MOVE", null);
                 if (strong(tag)) publish.header("If-Match", tag);

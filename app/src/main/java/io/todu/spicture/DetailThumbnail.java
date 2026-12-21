@@ -9,10 +9,12 @@ import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
 
-/** 仅为当前已展示的网络媒体补图，不重新下载原片或启动第二个解码器。 */
+/** 仅为当前已展示的媒体补图，不重新下载原片或启动第二个解码器。 */
 final class DetailThumbnail {
     // 从详情补图时沿用网格的生成尺寸，避免返回后复用过小的视频帧。
     private static int edge(Gallery g, Media item) {
+        // 所有本机网格尺寸都能复用 512 像素的缓存。
+        if (item.remote == null) return 512;
         var grid = g.grid;
         if (grid == null || !(grid.getAdapter() instanceof Tiles tiles) || grid.getWidth() <= 0)
             return 1024;
@@ -21,7 +23,9 @@ final class DetailThumbnail {
     }
 
     private static boolean missing(Gallery g, Media item) {
-        return !item.removed && item.remote != null && !g.isDestroyed() && MediaLoad.previewFile(g, item) == null;
+        if (item.removed || item.vault != null || item.trash || g.isDestroyed()) return false;
+        if (item.remote == null && !item.video() && !MediaFormats.specialImage(item.mime)) return false;
+        return !g.thumbnails.hasPreview(item);
     }
 
     // 只复制缩小后的像素，避免离页后后台线程继续引用 Glide 已回收的资源。
@@ -71,12 +75,12 @@ final class DetailThumbnail {
     private static void save(Gallery g, Media item, Bitmap frame, int edge) {
         item.previewFailed = false;
         item.previewRatio = (float) frame.getHeight() / frame.getWidth();
-        g.net.previews.remember(item, frame);
+        if (item.remote != null) g.net.previews.remember(item, frame);
         var writer = g.thumbnails.writer(item, MediaLoad.name(item, edge));
         g.io.execute(() -> {
             if (MediaLoad.previewFile(g, item) != null) return;
             writer.savePreview(frame, () -> Thread.currentThread().isInterrupted());
-            if (item.autoCoverAlbum != null) NetworkCover.usePreview(g, item);
+            if (item.remote != null && item.autoCoverAlbum != null) NetworkCover.usePreview(g, item);
         });
     }
 }

@@ -22,7 +22,11 @@ final class RemotePreview {
                 .preview().reuse(new VideoRanges(3))) {
             var original = RemoteActions.localFile(gallery, media);
             if (original != null && original.isFile())
-                return OriginalPreview.load(gallery, source, original, edge, read);
+                return OriginalPreview.load(gallery, source, original, edge, read, media.mime);
+            if (MediaFormats.specialImage(media.mime)) {
+                if (!foreground.getAsBoolean()) return null;
+                return OriginalPreview.special(gallery, source, edge, read, media.mime);
+            }
             if (!foreground.getAsBoolean()) source.limit(new PreviewBudget(foreground));
             try {
                 Bitmap result = RemotePreview.image(source, edge, readers);
@@ -33,7 +37,7 @@ final class RemotePreview {
             }
             if (!foreground.getAsBoolean()) return null;
             source.limit(null).preview();
-            return OriginalPreview.load(gallery, source, original, edge, read);
+            return OriginalPreview.load(gallery, source, original, edge, read, media.mime);
         } catch (java.io.IOException ignored) {
             return null;
         }

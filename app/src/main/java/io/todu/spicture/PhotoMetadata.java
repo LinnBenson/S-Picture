@@ -19,6 +19,9 @@ final class PhotoMetadata {
         TAG_DATETIME_ORIGINAL, TAG_DATETIME_DIGITIZED, TAG_DATETIME,
         TAG_OFFSET_TIME_ORIGINAL, TAG_OFFSET_TIME_DIGITIZED, TAG_OFFSET_TIME,
         TAG_SUBSEC_TIME_ORIGINAL, TAG_SUBSEC_TIME_DIGITIZED, TAG_SUBSEC_TIME,
+        TAG_SENSITIVITY_TYPE, TAG_STANDARD_OUTPUT_SENSITIVITY, TAG_RECOMMENDED_EXPOSURE_INDEX,
+        TAG_ISO_SPEED, TAG_ISO_SPEED_LATITUDE_YYY, TAG_ISO_SPEED_LATITUDE_ZZZ, TAG_EXPOSURE_INDEX,
+        TAG_SOFTWARE, TAG_X_RESOLUTION, TAG_Y_RESOLUTION, TAG_RESOLUTION_UNIT,
         TAG_SHUTTER_SPEED_VALUE, TAG_BRIGHTNESS_VALUE, TAG_MAX_APERTURE_VALUE,
         TAG_LIGHT_SOURCE, TAG_SCENE_CAPTURE_TYPE, TAG_SENSING_METHOD,
         TAG_CONTRAST, TAG_SATURATION, TAG_SHARPNESS, TAG_DIGITAL_ZOOM_RATIO,
@@ -33,6 +36,7 @@ final class PhotoMetadata {
         TAG_GPS_LATITUDE, TAG_GPS_LATITUDE_REF, TAG_GPS_LONGITUDE, TAG_GPS_LONGITUDE_REF,
         TAG_GPS_ALTITUDE, TAG_GPS_ALTITUDE_REF, TAG_GPS_TIMESTAMP, TAG_GPS_DATESTAMP,
         TAG_GPS_IMG_DIRECTION, TAG_GPS_IMG_DIRECTION_REF, TAG_GPS_SPEED, TAG_GPS_SPEED_REF,
+        TAG_GPS_STATUS, TAG_GPS_MEASURE_MODE, TAG_GPS_DOP, TAG_GPS_DIFFERENTIAL,
         TAG_GPS_TRACK, TAG_GPS_TRACK_REF, TAG_GPS_MAP_DATUM, TAG_GPS_H_POSITIONING_ERROR
     };
 
@@ -60,10 +64,9 @@ final class PhotoMetadata {
                 var saved = new ExifInterface(in);
                 for (String tag : new String[]{TAG_DATETIME_ORIGINAL, TAG_OFFSET_TIME_ORIGINAL,
                         TAG_SUBSEC_TIME_ORIGINAL, TAG_GPS_LATITUDE, TAG_GPS_LATITUDE_REF,
-                        TAG_GPS_LONGITUDE, TAG_GPS_LONGITUDE_REF, TAG_GPS_ALTITUDE}) {
-                    String originalValue = source.getAttribute(tag);
-                    if (originalValue != null && !originalValue.equals(saved.getAttribute(tag)))
-                        throw new IOException();
+                        TAG_GPS_LONGITUDE, TAG_GPS_LONGITUDE_REF, TAG_GPS_ALTITUDE, TAG_GPS_ALTITUDE_REF,
+                        TAG_GPS_DATESTAMP, TAG_GPS_TIMESTAMP}) {
+                    verifyField(source, saved, tag);
                 }
             }
         }
@@ -83,15 +86,36 @@ final class PhotoMetadata {
                 if (value != null) target.setAttribute(key, value);
             }
         }
-        if (target.getAttribute(TAG_DATETIME_ORIGINAL) == null && time > 0) {
-            var date = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault());
-            target.setAttribute(TAG_DATETIME_ORIGINAL,
-                    DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT).format(date));
-            target.setAttribute(TAG_OFFSET_TIME_ORIGINAL,
-                    DateTimeFormatter.ofPattern("xxx", Locale.ROOT).format(date));
-            target.setAttribute(TAG_SUBSEC_TIME_ORIGINAL, String.format(Locale.ROOT, "%03d", time % 1000));
+        if (target.getAttribute(TAG_DATETIME_ORIGINAL) == null) {
+            // 只在没有原始拍摄时间时补写，沿用数字化时间中的时区和小数秒精度。
+            String digitized = target.getAttribute(TAG_DATETIME_DIGITIZED);
+            String offset = target.getAttribute(TAG_OFFSET_TIME_DIGITIZED);
+            String fraction = target.getAttribute(TAG_SUBSEC_TIME_DIGITIZED);
+            boolean valid = digitized != null
+                    && PhotoTimes.parseTime(digitized, offset, fraction, Long.MIN_VALUE) != Long.MIN_VALUE;
+            if (valid) {
+                target.setAttribute(TAG_DATETIME_ORIGINAL, digitized.trim().replace('-', ':'));
+                if (offset != null && !offset.trim().isEmpty() && target.getAttribute(TAG_OFFSET_TIME_ORIGINAL) == null)
+                    target.setAttribute(TAG_OFFSET_TIME_ORIGINAL, offset.trim());
+                if (fraction != null && fraction.trim().matches("[0-9]+")
+                        && target.getAttribute(TAG_SUBSEC_TIME_ORIGINAL) == null)
+                    target.setAttribute(TAG_SUBSEC_TIME_ORIGINAL, fraction.trim());
+            } else if (time > 0) {
+                writeFallbackTime(target, time);
+            }
         }
         target.saveAttributes();
+    }
+
+    private static void writeFallbackTime(ExifInterface target, long time) {
+        var date = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault());
+        target.setAttribute(TAG_DATETIME_ORIGINAL,
+                DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT).format(date));
+        if (target.getAttribute(TAG_OFFSET_TIME_ORIGINAL) == null)
+            target.setAttribute(TAG_OFFSET_TIME_ORIGINAL,
+                    DateTimeFormatter.ofPattern("xxx", Locale.ROOT).format(date));
+        if (target.getAttribute(TAG_SUBSEC_TIME_ORIGINAL) == null)
+            target.setAttribute(TAG_SUBSEC_TIME_ORIGINAL, String.format(Locale.ROOT, "%03d", time % 1000));
     }
 
     // 仅报告字段名称，不在提示中带出定位或拍摄内容。
@@ -104,19 +128,32 @@ final class PhotoMetadata {
     }
 
     static void verify(ExifInterface before, ExifInterface after, long time) throws IOException {
-        for (String key : KEEP) {
-            String value = before.getAttribute(key);
-            if (value == null || value.equals(after.getAttribute(key))) continue;
-            if (!sameMeasurement(key, value, after.getAttribute(key))) throw new Mismatch(key);
-        }
+        for (String key : KEEP) verifyField(before, after, key);
         if (time > 0 && after.getAttribute(TAG_DATETIME_ORIGINAL) == null) throw new Mismatch(TAG_DATETIME_ORIGINAL);
+    }
+
+    private static void verifyField(ExifInterface before, ExifInterface after, String key) throws IOException {
+        String value = before.getAttribute(key);
+        if (value == null) return;
+        String saved = after.getAttribute(key);
+        if (value.equals(saved)) return;
+        if (saved == null) throw new Mismatch(key);
+        boolean equal = switch (key) {
+            case TAG_DATETIME, TAG_DATETIME_ORIGINAL, TAG_DATETIME_DIGITIZED ->
+                    value.trim().replace('-', ':').equals(saved.trim().replace('-', ':'));
+            case TAG_SUBSEC_TIME, TAG_SUBSEC_TIME_ORIGINAL, TAG_SUBSEC_TIME_DIGITIZED ->
+                    value.matches("[0-9]+") && saved.matches("[0-9]+")
+                            && value.replaceFirst("0+$", "").equals(saved.replaceFirst("0+$", ""));
+            default -> sameMeasurement(key, value, saved);
+        };
+        if (!equal) throw new Mismatch(key);
     }
 
     // EXIF 写入器可能约分或改用小数表示；仅数值字段允许等值转换。
     private static boolean sameMeasurement(String key, String before, String after) {
-        if (after == null) return false;
         switch (key) {
-            case TAG_SHUTTER_SPEED_VALUE, TAG_BRIGHTNESS_VALUE, TAG_MAX_APERTURE_VALUE,
+            case TAG_X_RESOLUTION, TAG_Y_RESOLUTION, TAG_EXPOSURE_INDEX, TAG_GPS_DOP,
+                    TAG_SHUTTER_SPEED_VALUE, TAG_BRIGHTNESS_VALUE, TAG_MAX_APERTURE_VALUE,
                     TAG_SUBJECT_DISTANCE, TAG_DIGITAL_ZOOM_RATIO, TAG_FOCAL_PLANE_X_RESOLUTION,
                     TAG_FOCAL_PLANE_Y_RESOLUTION, TAG_FOCAL_LENGTH, TAG_EXPOSURE_TIME, TAG_F_NUMBER, TAG_APERTURE_VALUE,
                     TAG_EXPOSURE_BIAS_VALUE, TAG_LENS_SPECIFICATION, TAG_GPS_LATITUDE,

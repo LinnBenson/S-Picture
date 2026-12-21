@@ -50,6 +50,7 @@ final class AvifPreview implements ResourceDecoder<ParcelFileDescriptor, Bitmap>
         try {
             int count = Os.pread(source.getFileDescriptor(), header, 0, header.length, 0);
             if (count < 12) return false;
+            if (PhotoFormats.identify(header, options) != null) return true;
             var box = java.nio.ByteBuffer.wrap(header);
             int end = Math.min(count, box.getInt());
             if (box.getInt() != 0x66747970) return false; // ftyp
@@ -72,6 +73,11 @@ final class AvifPreview implements ResourceDecoder<ParcelFileDescriptor, Bitmap>
         if (length <= 0 || length > Integer.MAX_VALUE) return null;
         // 映射压缩数据，限制同时解码的原图数量，避免多张高像素照片抢占内存。
         try (var input = new ParcelFileDescriptor.AutoCloseInputStream(source.dup())) {
+            byte[] header = new byte[12];
+            if (input.getChannel().read(java.nio.ByteBuffer.wrap(header), 0) != header.length) return null;
+            var kind = PhotoFormats.identify(header, options);
+            if (kind != null)
+                return BitmapResource.obtain(PhotoFormats.read(source, kind, Math.max(width, height)), pool);
             var data = input.getChannel().map(FileChannel.MapMode.READ_ONLY, 0, length);
             var info = new AvifDecoder.Info();
             if (!AvifDecoder.getInfo(data, (int) length, info)

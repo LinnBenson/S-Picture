@@ -19,6 +19,7 @@ final class VaultTransfer {
     private final TextView label;
     private final ProgressBar bar;
     private volatile boolean cancelled;
+    private final ReadCancellation read = new ReadCancellation(this::stopped);
     private int completed, fallback;
 
     VaultTransfer(Gallery g, List<Media> items, boolean restore) {
@@ -53,7 +54,11 @@ final class VaultTransfer {
         body.addView(label, -1, -2);
         g.pad(bar, 20, 0);
         body.addView(bar, -1, g.dp(24));
-        sheet.setOnCancelListener(d -> cancelled = true);
+        sheet.setOnCancelListener(d -> {
+            cancelled = true;
+            read.abort();
+            if (destination != null) destination.abort();
+        });
         sheet.present(body, false);
         if (!album.isEmpty()) g.net.previews.pause(true);
         g.io.execute(this::run);
@@ -90,9 +95,9 @@ final class VaultTransfer {
                         VaultStore.add(g, item, input, "", "", transfer(item));
                     }
                 } else {
-                    try (var remote = source.source(item.remote, item.size, this::stopped)) {
+                    try (var input = RemoteActions.transferInput(g, source, item, read)) {
                         var bytes = transfer(item);
-                        VaultStore.add(g, item, remote.input(), album, identity, bytes);
+                        VaultStore.add(g, item, input, album, identity, bytes);
                         if (source.sftp() || source.dav != null) bytes.remember(item);
                     }
                 }

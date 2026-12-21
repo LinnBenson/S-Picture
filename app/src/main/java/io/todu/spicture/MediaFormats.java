@@ -12,28 +12,33 @@ final class MediaFormats {
     }
 
     static String resolve(String name, String reported) {
-        // 系统可能把 PSD 归到图片中。没有可用解码器时，不生成列表项或网络封面。
-        if (name.regionMatches(true, name.length() - 4, ".psd", 0, 4)
-                || "image/vnd.adobe.photoshop".equalsIgnoreCase(reported)
-                || "image/x-photoshop".equalsIgnoreCase(reported)
-                || "image/psd".equalsIgnoreCase(reported)
-                || "image/x-psd".equalsIgnoreCase(reported)) {
-            return android.graphics.ImageDecoder.isMimeTypeSupported("image/vnd.adobe.photoshop")
-                    ? "image/vnd.adobe.photoshop" : null;
-        }
-        if (media(reported)) return reported;
         int dot = name.lastIndexOf('.');
-        if (dot < 0) return null;
+        if (dot < 0) return media(reported) ? reported : null;
         String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+        // 系统可能把相机文件归入 HEIF，或仅返回通用二进制类型。
+        String extra = switch (ext) {
+            case "psd" -> "image/vnd.adobe.photoshop";
+            case "avifs" -> "image/avif";
+            case "apng" -> "image/apng";
+            case "cr3" -> "image/x-canon-cr3";
+            case "tif", "tiff" -> "image/tiff";
+            case "jxl" -> "image/jxl";
+            case "wmv" -> "video/x-ms-wmv";
+            case "asf" -> "video/x-ms-asf";
+            case "rmvb", "rm" -> "video/vnd.rn-realvideo";
+            default -> null;
+        };
+        if (extra != null) return extra;
+        if (media(reported)) return reported;
         String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         if (media(type)) return type;
         return switch (ext) {
             case "jpg", "jpeg", "jpe", "jfif", "jfi", "pjpeg", "mpo" -> "image/jpeg";
-            case "apng", "png" -> "image/png";
+            case "png" -> "image/png";
             case "webp" -> "image/webp";
             case "heif", "hif", "heifs" -> "image/heif";
             case "heic", "heics" -> "image/heic";
-            case "avif", "avifs" -> "image/avif";
+            case "avif" -> "image/avif";
             case "svg" -> "image/svg+xml";
             case "ico" -> "image/x-icon";
             case "dib", "bmp" -> "image/bmp";
@@ -45,7 +50,6 @@ final class MediaFormats {
             case "rw2" -> "image/x-panasonic-rw2";
             case "raf" -> "image/x-fuji-raf";
             case "pef" -> "image/x-pentax-pef";
-            case "tif", "tiff" -> "image/tiff";
             case "mov", "qt" -> "video/quicktime";
             case "mkv", "mk3d" -> "video/x-matroska";
             case "webm" -> "video/webm";
@@ -62,6 +66,18 @@ final class MediaFormats {
                 yield media(guess) ? guess : null;
             }
         };
+    }
+
+    static boolean specialImage(String mime) {
+        return switch (mime) {
+            case "image/vnd.adobe.photoshop", "image/jxl", "image/x-canon-cr3", "image/tiff" -> true;
+            default -> false;
+        };
+    }
+
+    static boolean previewOnly(Media item) {
+        return specialImage(item.mime) || "image/apng".equals(item.mime)
+                || item.name.toLowerCase(Locale.ROOT).endsWith(".avifs");
     }
 
     private static boolean media(String type) {

@@ -68,10 +68,23 @@ final class Server implements AutoCloseable {
 
     private volatile Session session;
     private ChannelSftp channel;
-    private jcifs.CIFSContext smb;
+    private volatile jcifs.CIFSContext smb;
     volatile WebDav dav;
     private final Endpoint endpoint;
     private final boolean literal;
+    private String account;
+
+    // 只有协议、地址、虚拟根和账号都一致，才允许目标会话直接操作源路径。
+    boolean sameAccount(Server other) {
+        return other != null && endpoint.equals(other.endpoint) && literal == other.literal
+                && sftp() == other.sftp() && account != null && account.equals(other.account);
+    }
+
+    boolean sameVolume(Media item, String directory) {
+        if (dav != null || sftp()) return true;
+        int end = item.path.indexOf('/', 1);
+        return end > 1 && directory.startsWith(item.path.substring(0, end + 1));
+    }
 
     Server(Endpoint endpoint) {
         this(endpoint, false);
@@ -93,6 +106,7 @@ final class Server implements AutoCloseable {
     void connect(Gallery g, boolean ssh, String user, NetworkLogin login) throws Exception {
         if (login.identity != null && (!ssh || endpoint.base() != null))
             throw new IOException("私钥仅用于 SFTP");
+        account = user;
         String password = login.password;
         if (endpoint.base() != null) {
             dav = new WebDav(endpoint.base(), user, password);
@@ -175,6 +189,7 @@ final class Server implements AutoCloseable {
             Properties p = new Properties();
             // 直接发送 SMB2 协商，避免只接受 SMB2/3 的共享拒绝旧式多协议报头。
             p.setProperty("jcifs.smb.client.useSMB2Negotiation", "true");
+            p.setProperty("jcifs.smb.client.ignoreCopyToException", "false");
             p.setProperty("jcifs.smb.client.minVersion", "SMB202");
             p.setProperty("jcifs.smb.client.maxVersion", "SMB311");
             p.setProperty("jcifs.smb.client.disablePlainTextPasswords", "true");
@@ -301,9 +316,11 @@ final class Server implements AutoCloseable {
         }
     }
 
-    private void checkSftp(Media item) throws Exception {
+    // 加密后自动删除仍需完整比对，手动操作只读取属性和已有的文件头样本。
+    private void checkSftp(Media item, boolean encrypted) throws Exception {
         checkAttributes(item);
-        if (item.transferredDigest != null) {
+        if (encrypted) {
+            if (item.transferredDigest == null) throw new RemoteActions.Changed();
             try (var input = channel.get(SftpFiles.literal(item.remote))) {
                 TransferBytes.verifySource(item, input);
             }
@@ -328,6 +345,18 @@ final class Server implements AutoCloseable {
             throw new RemoteActions.Changed();
     }
 
+    synchronized void checkVersion(Media item) throws Exception {
+        if (item.removed || item.size <= 0 || (item.time <= 0 && !WebDav.strong(item.remoteTag)))
+            throw new RemoteActions.Changed();
+        if (channel != null) {
+            checkSftp(item, false);
+            return;
+        }
+        Entry entry = fileEntry(item.path, item.name, item.size);
+        if (entry.time() != item.time || !Objects.equals(entry.tag(), item.remoteTag))
+            throw new RemoteActions.Changed();
+    }
+
     // 临时文件和改名后的备份需要重新取得版本号，避免依赖改名前的时间或 ETag。
     synchronized Entry fileEntry(String directory, String name, long size) throws Exception {
         String path = directory + name;
@@ -344,11 +373,18 @@ final class Server implements AutoCloseable {
         }
     }
 
-    synchronized void deleteFile(Media item, String root) throws Exception {
+    void deleteFile(Media item, String root) throws Exception {
+        deleteFile(item, root, false, false);
+    }
+
+    synchronized void deleteFile(Media item, String root, boolean afterMove, boolean encrypted) throws Exception {
         checkPath(item, root);
-        if (dav != null) dav.delete(item);
+        if (afterMove && dav == null && item.time <= 0) throw new RemoteActions.Changed();
+        if (dav != null) dav.delete(item, afterMove);
         else if (channel != null) {
-            checkSftp(item);
+            // 普通移动不再下载原件，仍核对文件类型、大小和修改时间。
+            if (afterMove) checkAttributes(item);
+            else checkSftp(item, encrypted);
             channel.rm(SftpFiles.literal(item.remote));
         } else {
             try (var file = smbFile(item.remote)) {
@@ -368,7 +404,7 @@ final class Server implements AutoCloseable {
         String target = item.path + name;
         if (dav != null) return dav.rename(item, target);
         if (channel != null) {
-            checkSftp(item);
+            checkSftp(item, false);
             renameSftp(item.remote, target);
         } else {
             try (var source = smbFile(item.remote); var dest = smbFile(target)) {
@@ -463,6 +499,18 @@ final class Server implements AutoCloseable {
     void cancelListing() {
         if (dav != null) dav.close();
         if (session != null) session.disconnect();
+    }
+
+    // 仅限目录选择器创建的独立目标会话。关闭传输连接不占用主线程。
+    void abortTransfer() {
+        ReadCancellation.closeAsync(() -> {
+            cancelListing();
+            try {
+                if (smb != null) smb.getTransportPool().close();
+            } catch (IOException ignored) {
+                // 任务退出时仍会释放上下文。
+            }
+        });
     }
 
     public void close() {

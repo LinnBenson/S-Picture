@@ -23,7 +23,9 @@ final class CropCanvas extends View {
     int color = 0xffef3434;
     float brushSize = .02f;
     boolean blur;
-    private boolean tracing;
+    private boolean tracing, previewBrush;
+    private final Path brushOutline = new Path();
+    private final Runnable dismissBrush = this::hideBrush;
     private final Matrix inverse = new Matrix();
     private final float[] point = new float[2];
     Runnable changed;
@@ -48,15 +50,11 @@ final class CropCanvas extends View {
         return edit.sideways() ? 1 / aspect : aspect;
     }
 
-    private boolean hasCrop() {
-        return edit.crop.width() < .99999f || edit.crop.height() < .99999f;
-    }
-
     void setCropping(boolean active) {
         if (cropping == active) return;
         adjusting = multiTouch = pinching = false;
         cropping = active;
-        viewport.settle(hasCrop());
+        viewport.settle(edit.hasCrop());
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -78,14 +76,14 @@ final class CropCanvas extends View {
             edit.crop.set((1-width)/2, (1-height)/2, (1+width)/2, (1+height)/2);
         }
         refresh();
-        if (hasCrop()) viewport.animate(true, box);
+        if (edit.hasCrop()) viewport.animate(true, box);
         else viewport.settle(false);
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         adjusting = multiTouch = pinching = false;
-        viewport.settle(hasCrop());
+        viewport.settle(edit.hasCrop());
         refresh();
     }
 
@@ -124,9 +122,45 @@ final class CropCanvas extends View {
             canvas.drawColor(0x99091421);
         }
         canvas.restore();
-        if (drawing) return;
+        if (drawing) {
+            if (previewBrush) drawBrush(canvas, selection);
+            return;
+        }
         if (!cropping || !viewport.focused()) drawGrid(canvas, selection);
         if (cropping) drawHandles(canvas, selection);
+    }
+
+    void showBrush(boolean tracking) {
+        removeCallbacks(dismissBrush);
+        previewBrush = true;
+        invalidate();
+        if (!tracking) postDelayed(dismissBrush, 450);
+    }
+
+    void hideBrush() {
+        removeCallbacks(dismissBrush);
+        if (!previewBrush) return;
+        previewBrush = false;
+        invalidate();
+    }
+
+    // 在原图坐标中按实际笔宽画轮廓，复用笔迹的缩放、旋转和透视变换。
+    private void drawBrush(Canvas canvas, RectF selection) {
+        if (!viewport.image.invert(inverse)) return;
+        point[0] = selection.centerX();
+        point[1] = selection.centerY();
+        inverse.mapPoints(point);
+        float radius = Math.min(image.getWidth(), image.getHeight()) * brushSize / 2;
+        brushOutline.rewind();
+        brushOutline.addCircle(point[0], point[1], radius, Path.Direction.CW);
+        brushOutline.transform(viewport.image);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(g.dp(3));
+        paint.setColor(0x99000000);
+        canvas.drawPath(brushOutline, paint);
+        paint.setStrokeWidth(g.dp(1));
+        paint.setColor(Color.WHITE);
+        canvas.drawPath(brushOutline, paint);
     }
 
     private void drawGrid(Canvas canvas, RectF box) {
@@ -218,7 +252,7 @@ final class CropCanvas extends View {
                 if (!adjusting) return true;
                 adjusting = false;
                 if (!moved) performClick();
-                boolean focus = hasCrop();
+                boolean focus = edit.hasCrop();
                 viewport.animate(focus, box, moved && focus ? 220 : 0);
             }
             case MotionEvent.ACTION_CANCEL -> {
@@ -262,7 +296,7 @@ final class CropCanvas extends View {
                     box.set(start);
                     commitBox();
                 }
-                viewport.animate(cancel ? wasEnlarged : hasCrop(), box, cancel ? 0 : 220);
+                viewport.animate(cancel ? wasEnlarged : edit.hasCrop(), box, cancel ? 0 : 220);
             }
         }
         return true;
@@ -279,6 +313,7 @@ final class CropCanvas extends View {
     private boolean drawStroke(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            hideBrush();
             viewport.layout(frame, box, matrix);
             if (!viewport.selection.contains(event.getX(), event.getY())
                     || !viewport.image.invert(inverse)) return false;

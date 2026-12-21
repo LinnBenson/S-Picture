@@ -43,7 +43,7 @@ final class DocumentFolder {
         return candidate;
     }
 
-    void copy(Media item, InputStream input, TransferBytes bytes, boolean move) throws IOException {
+    void copy(Media item, InputStream input, TransferBytes bytes) throws IOException {
         bytes.check();
         String name = available(item.name);
         Uri file = DocumentsContract.createDocument(resolver, parent, item.mime, name);
@@ -53,11 +53,6 @@ final class DocumentFolder {
         try {
             try (var out = resolver.openOutputStream(file, "w")) {
                 bytes.copy(input, out);
-            }
-            if (move) {
-                try (var check = resolver.openInputStream(file)) {
-                    bytes.verify(check);
-                }
             }
             bytes.check();
         } catch (IOException | RuntimeException failure) {

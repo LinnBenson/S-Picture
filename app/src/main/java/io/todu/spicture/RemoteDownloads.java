@@ -127,14 +127,14 @@ final class RemoteDownloads {
                 file =
                         File.createTempFile(
                                 "remote-" + media.thumbnailId() + ".", extension == null ? ".bin" : "." + extension, dir);
-                try (var source = server.source(media.remote, media.size, read);
+                try (var source = server.source(media.remote, media.size, read).observe(media);
                         var output = new FileOutputStream(file)) {
                     InputStream in = source.input();
                     if (media.size > 524288 && media.mime.equals("image/jpeg")
                             && MediaLoad.previewFile(gallery, media) == null)
                         in = preview(in);
-                    var bytes = new TransferBytes(media.size, server.sftp()
-                            || (server.dav != null && !WebDav.strong(media.remoteTag)), this::stopped);
+                    var bytes = new TransferBytes(media.size,
+                            server.dav != null && !WebDav.strong(media.remoteTag), this::stopped);
                     bytes.report(this::report).copy(in, output);
                     if (media.transferredDigest == null) bytes.remember(media);
                 }

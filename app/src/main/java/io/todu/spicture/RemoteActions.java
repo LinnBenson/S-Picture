@@ -8,7 +8,7 @@ import com.jcraft.jsch.*;
 
 import java.io.*;
 
-/** 仅分享应用下载的单个缓存文件，接收应用没有目录或写入权限。 */
+/** 网络原件的缓存读取和分享。对外分享只授予单个文件的读取权限。 */
 final class RemoteActions {
     static File localFile(Gallery g, Media item) {
         var uri = item.uri;
@@ -18,6 +18,29 @@ final class RemoteActions {
                         && file.getName().startsWith("remote-")
                 ? file
                 : null;
+    }
+
+    // 只复用当前媒体对象持有的完整原件，打开文件后即使缓存被清理也可继续读取。
+    static InputStream transferInput(Gallery g, Server server, Media item, ReadCancellation signal)
+            throws Exception {
+        if (signal.getAsBoolean()) throw new InterruptedIOException();
+        File cached = localFile(g, item);
+        if (cached != null && cached.isFile() && cached.length() == item.size
+                && (item.time > 0 || WebDav.strong(item.remoteTag))) {
+            server.checkVersion(item);
+            try {
+                return new FileInputStream(cached);
+            } catch (FileNotFoundException cleared) {
+                // 清理任务可能恰好移除了副本，改从原路径读取。
+            }
+        }
+        if (signal.getAsBoolean()) throw new InterruptedIOException();
+        var source = server.source(item.remote, item.size, signal).observe(item);
+        return new FilterInputStream(source.input()) {
+            @Override public void close() throws IOException {
+                source.close();
+            }
+        };
     }
 
     static void share(Gallery g, Media item) {

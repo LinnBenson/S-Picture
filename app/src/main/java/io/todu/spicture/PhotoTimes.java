@@ -73,19 +73,31 @@ final class PhotoTimes {
         }
     }
 
-    // 网络目录条目只提供修改时间，另存到本机时优先使用原片 EXIF 中的拍摄时间。
+    // 缺少拍摄时间时使用数字化时间，日期、时区和小数秒必须取自同一组。
     static long taken(ExifInterface source, long fallback) {
         if (source == null) return fallback;
-        String date = source.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL);
+        boolean original = source.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) != null;
+        String date = source.getAttribute(original ? ExifInterface.TAG_DATETIME_ORIGINAL
+                : ExifInterface.TAG_DATETIME_DIGITIZED);
         if (date == null) return fallback;
+        String offset = source.getAttribute(original ? ExifInterface.TAG_OFFSET_TIME_ORIGINAL
+                : ExifInterface.TAG_OFFSET_TIME_DIGITIZED);
+        String fraction = source.getAttribute(original ? ExifInterface.TAG_SUBSEC_TIME_ORIGINAL
+                : ExifInterface.TAG_SUBSEC_TIME_DIGITIZED);
+        return parseTime(date, offset, fraction, fallback);
+    }
+
+    static long parseTime(String date, String offset, String fraction, long fallback) {
         try {
-            var local = LocalDateTime.parse(date.trim(), DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss",
-                    Locale.ROOT).withResolverStyle(java.time.format.ResolverStyle.STRICT));
-            String offset = source.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL);
-            ZoneId zone = offset == null ? ZoneId.systemDefault() : ZoneOffset.of(offset.trim());
-            String fraction = source.getAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL);
-            int ms = fraction != null && fraction.matches("[0-9]+")
-                    ? Integer.parseInt((fraction + "000").substring(0, 3)) : 0;
+            String text = date.trim();
+            String pattern = text.length() > 4 && text.charAt(4) == '-'
+                    ? "uuuu-MM-dd HH:mm:ss" : "uuuu:MM:dd HH:mm:ss";
+            var local = LocalDateTime.parse(text, DateTimeFormatter.ofPattern(pattern, Locale.ROOT)
+                    .withResolverStyle(java.time.format.ResolverStyle.STRICT));
+            ZoneId zone = offset == null || offset.trim().isEmpty()
+                    ? ZoneId.systemDefault() : ZoneOffset.of(offset.trim());
+            String digits = fraction == null ? "" : fraction.trim();
+            int ms = digits.matches("[0-9]+") ? Integer.parseInt((digits + "000").substring(0, 3)) : 0;
             return local.atZone(zone).toInstant().toEpochMilli() + ms;
         } catch (DateTimeException invalid) {
             return fallback;

@@ -273,6 +273,7 @@ final class MediaLoad {
                         .diskCacheStrategy(DiskCacheStrategy.NONE)
                         .skipMemoryCache(m.vault != null || m.trash || m.remote != null)
                         .centerInside();
+        if ("image/tiff".equals(m.mime)) builder.set(PhotoFormats.MIME, m.mime);
         int w = windowWidth(g), h = windowHeight(g);
         // 缺缩略图时需要从当前解码结果缩出一张小图，避免再解码原文件。
         if (primary && m.remote != null && previewFile(g, m) == null) builder.disallowHardwareConfig();
@@ -397,6 +398,7 @@ final class MediaLoad {
                         .signature(new ObjectKey(m.contentKey()))
                         .override(edge, edge)
                         .downsample(DownsampleStrategy.CENTER_INSIDE);
+        if ("image/tiff".equals(m.mime)) request.set(PhotoFormats.MIME, m.mime);
         // 指定时间以绕过系统预制的缩略图，保留 Glide 默认视频解码作为兜底。
         if (m.video()) request.frame(0).set(VideoThumbnail.VIDEO, m)
                 .set(VideoThumbnail.CANCELLED, g.net.previews.session());

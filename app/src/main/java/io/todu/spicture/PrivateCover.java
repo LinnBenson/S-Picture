@@ -30,6 +30,8 @@ final class PrivateCover extends BitmapTransformation {
                 .transform(new MultiTransformation<Bitmap>(java.util.List.of(new FitCenter(), INSTANCE)));
         if (item == null) request.skipMemoryCache(true);
         else request.signature(new com.bumptech.glide.signature.ObjectKey(item.contentKey()));
+        if (file == null && item != null && "image/tiff".equals(item.mime))
+            request.set(PhotoFormats.MIME, item.mime);
         if (file == null && item != null && item.video())
             request.frame(0).set(VideoThumbnail.VIDEO, item).set(VideoThumbnail.CANCELLED, g.net.previews.session());
         request.into(image);

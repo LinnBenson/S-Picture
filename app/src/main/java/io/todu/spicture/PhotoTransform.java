@@ -34,9 +34,13 @@ final class PhotoTransform {
         else crop.set(crop.top, 1 - crop.right, crop.bottom, 1 - crop.left);
     }
 
+    boolean hasCrop() {
+        return crop.width() < .99999f || crop.height() < .99999f;
+    }
+
     boolean changed() {
         return marks.changed() || tenths != 0 || turns != 0 || vertical != 0 || horizontal != 0
-                || crop.width() < .99999f || crop.height() < .99999f;
+                || hasCrop();
     }
 
     void reset() {

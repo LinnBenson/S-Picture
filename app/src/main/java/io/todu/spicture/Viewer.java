@@ -50,6 +50,7 @@ final class Viewer {
     final PhotoGestures gestures;
     final OriginalWindow originals;
     PhotoEditor editor;
+    private PhotoAnimation animation;
 
     Viewer(Gallery g, int index) {
         originals = new OriginalWindow(this, g);
@@ -121,6 +122,8 @@ final class Viewer {
     }
 
     private void clearPage() {
+        if (animation != null) animation.close();
+        animation = null;
         transition.cancel();
         gestures.cancelTap();
         if (motion != null) {
@@ -467,10 +470,11 @@ final class Viewer {
         m.previewFailed = false;
         Media item = m;
         Uri uri = item.uri;
-        if (!item.video() && item.sourceEdge <= 0 && uri != null)
+        if (!item.video() && item.sourceEdge <= 0 && uri != null && !MediaFormats.specialImage(item.mime))
             g.io.execute(() -> item.readSourceEdge(g.getContentResolver(), uri));
         hdrBase = base;
         DetailThumbnail.photo(g, m, target.getDrawable());
+        if (animation == null) animation = PhotoAnimation.open(this, item, target);
         if (editor == null) resumeNeighbors();
         removePreview();
     }
@@ -656,6 +660,13 @@ final class Viewer {
 
     private void editPhoto() {
         if (editor != null || transition.busy() || g.viewer != this) return;
+        if (animation != null && animation.waitForProbe(this::editPhoto)) return;
+        if (MediaFormats.previewOnly(m) || (animation != null && animation.animated())
+                || (image.getDrawable() instanceof android.graphics.drawable.Animatable
+                    && ("image/png".equals(m.mime) || "image/avif".equals(m.mime)))) {
+            g.toast("此格式内容无法编辑");
+            return;
+        }
         if (m.uri == null) {
             g.toast("原图加载中，请稍后再试");
             return;
@@ -725,6 +736,7 @@ final class Viewer {
     }
 
     void pauseNeighbors() {
+        if (animation != null) animation.pause();
         if (image != null && image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation)
             animation.stop();
         originals.pauseAhead();
@@ -745,6 +757,7 @@ final class Viewer {
         updatePhotoHdr();
         if (image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation
                 && !animation.isRunning()) animation.start();
+        if (animation != null) animation.resume();
         originals.ready();
         if (previous != null) loadNeighbor(previous, g.photos.get(index - 1));
         if (next != null) loadNeighbor(next, g.photos.get(index + 1));
@@ -775,6 +788,7 @@ final class Viewer {
                 Glide.with(g)
                         .asBitmap()
                         .load(item.uri)
+                        .set(PhotoFormats.MIME, item.mime)
                         .signature(new com.bumptech.glide.signature.ObjectKey(item.contentKey()))
                         .diskCacheStrategy(DiskCacheStrategy.NONE)
                         .skipMemoryCache(item.vault != null || item.trash || item.remote != null)
@@ -808,13 +822,18 @@ final class Viewer {
 
     void movieError(View view) {
         if (view != video) return;
-        // 专用解码或本机播放器失败时仅回退一次，避免反复打开损坏的文件。
-        boolean systemFallback = floating.active() && view instanceof Media3Video && m.uri != null;
-        boolean fallback = view instanceof MpgVideo
-                || (view instanceof VideoView && m.uri != null && !floating.active());
+        if (playback != null && player != null) {
+            autoStart = playback.playing();
+            try {
+                resumeTime = Math.max(0, player.getCurrentPosition());
+            } catch (IllegalStateException unavailable) {
+                // 系统播放器进入错误状态后可能无法再查询进度。
+            }
+        }
         stopMovie();
-        if (systemFallback || fallback) {
-            movie(systemFallback ? m.uri : null, false);
+        // 每个后端最多尝试一次，避免坏文件在播放器之间反复切换。
+        if (!triedMedia3 || (!triedSystem && m.uri != null && floating.active()) || !triedVlc) {
+            movie(!triedMedia3 ? null : m.uri, false);
             return;
         }
         if (g.floatingViewer == this) {
@@ -849,12 +868,17 @@ final class Viewer {
         return floating.active() ? floating.window : mediaLayer;
     }
 
+    private boolean triedVlc, triedSystem, triedMedia3;
+
     private void movie(Uri uri, boolean initial) {
+        if (initial) triedVlc = triedSystem = triedMedia3 = false;
         openingVideo = true;
         if (startup != null) startup.preparing();
         videoBar = new Playback(this);
         loading.waitFor(0);
-        if (initial && MediaFormats.mpeg(m.name, m.mime)) {
+        if ((initial && MediaFormats.mpeg(m.name, m.mime))
+                || (!triedVlc && triedMedia3 && (triedSystem || uri == null))) {
+            triedVlc = true;
             var mpg = new MpgVideo(this);
             video = mpg;
             videoHost().addView(mpg, 0, new FrameLayout.LayoutParams(-1, -1, CENTER));
@@ -863,6 +887,7 @@ final class Viewer {
         }
         // 悬浮窗优先使用可随圆角裁剪的纹理表面，本机解码不支持时再用系统播放器。
         if (uri == null || initial && floating.active()) {
+            triedMedia3 = true;
             var remote = new Media3Video(this);
             video = remote;
             videoHost().addView(video, 0,
@@ -871,6 +896,7 @@ final class Viewer {
             remote.prepare();
             return;
         }
+        triedSystem = true;
         VideoView view = new VideoView(g);
         video = view;
         videoHost().addView(
@@ -881,6 +907,10 @@ final class Viewer {
                     return true;
                 });
         view.setOnInfoListener((p, what, extra) -> {
+            if (view == video && what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_NOT_PLAYING) {
+                view.post(() -> movieError(view));
+                return true;
+            }
             if (view == video && what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
                 videoFrame(view);
             return false;

@@ -128,7 +128,11 @@ final class Media {
     static android.os.Bundle queryArgs(Long since) {
         var args = new android.os.Bundle();
         args.putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE);
-        args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "media_type IN (1,3)"
+        args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "(media_type IN (1,3) OR (media_type = 0 AND ("
+                + "_display_name LIKE '%.jxl' OR _display_name LIKE '%.cr3' OR _display_name LIKE '%.psd'"
+                + " OR _display_name LIKE '%.tif' OR _display_name LIKE '%.tiff' OR _display_name LIKE '%.apng'"
+                + " OR _display_name LIKE '%.avifs' OR _display_name LIKE '%.wmv' OR _display_name LIKE '%.asf'"
+                + " OR _display_name LIKE '%.rmvb' OR _display_name LIKE '%.rm')))"
                 + (since == null ? "" : " AND generation_modified > " + since));
         return args;
     }
@@ -150,7 +154,7 @@ final class Media {
             "orientation",
             "volume_name",
             "duration",
-            "generation_modified"
+            "generation_modified", "media_type"
         };
         var args = queryArgs(since);
         try (var c =
@@ -162,7 +166,7 @@ final class Media {
                 String mime = MediaFormats.resolve(name, c.getString(3));
                 if (mime == null) continue;
                 String volume = c.getString(12);
-                Uri base =
+                Uri base = c.getInt(15) == 0 ? MediaStore.Files.getContentUri(volume) :
                         mime.startsWith("video/")
                                 ? MediaStore.Video.Media.getContentUri(volume)
                                 : MediaStore.Images.Media.getContentUri(volume);

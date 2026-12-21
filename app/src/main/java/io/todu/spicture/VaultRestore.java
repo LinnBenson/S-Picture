@@ -13,7 +13,7 @@ final class VaultRestore implements AutoCloseable {
     private final Set<String> unavailable = new HashSet<>();
     private final Map<String, NetworkLogin> logins = new HashMap<>();
     private String connected;
-    private Server server;
+    private volatile Server server;
 
     VaultRestore(Gallery g, BooleanSupplier stopped) {
         this.g = g;
@@ -78,6 +78,7 @@ final class VaultRestore implements AutoCloseable {
             } else {
                 var album = match(item);
                 Server target = connect(album);
+                if (stopped.getAsBoolean()) throw new InterruptedIOException();
                 target.uploader(entry.path()).put(item, input, true, transfer.get());
                 DirectoryIndex.remove(g, g.net.cacheScope(album.key()));
             }
@@ -90,6 +91,11 @@ final class VaultRestore implements AutoCloseable {
             }
             return true;
         }
+    }
+
+    void abort() {
+        var active = server;
+        if (active != null) active.abortTransfer();
     }
 
     private void closeServer() {

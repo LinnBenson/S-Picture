@@ -2,7 +2,7 @@ package io.todu.spicture;
 
 import java.io.IOException;
 
-/** 同一视频的系统和备用取帧器共用网络读取上限，命中缓存的区段不扣减。 */
+/** 视频取帧和特殊图片预览限制网络读取量，命中缓存的区段不扣减。 */
 final class PreviewBudget {
     private final java.util.function.BooleanSupplier foreground;
     private int used;
@@ -12,7 +12,7 @@ final class PreviewBudget {
     }
 
     // 预读只探测前几段数据，卡片进入视口后同一次请求可以继续读取。
-    private int remaining() {
+    int remaining() {
         return (foreground.getAsBoolean() ? 12 << 20 : 2 << 20) - used;
     }
 

@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.function.BooleanSupplier;
 
-/** 传输时核对字节数。移动还要回读目标文件，确认内容一致后才允许删除源文件。 */
+/** 传输时核对字节数，仅在加密、原片替换等需要内容校验的场景计算摘要。 */
 final class TransferBytes {
     private final BooleanSupplier cancelled;
     private final byte[] buffer = new byte[65536];
@@ -19,11 +19,11 @@ final class TransferBytes {
         return this;
     }
 
-    TransferBytes(long size, boolean move, BooleanSupplier cancelled) {
+    TransferBytes(long size, boolean computeDigest, BooleanSupplier cancelled) {
         this.size = size;
         this.cancelled = cancelled;
         try {
-            digest = move ? MessageDigest.getInstance("SHA-256") : null;
+            digest = computeDigest ? MessageDigest.getInstance("SHA-256") : null;
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
@@ -65,7 +65,7 @@ final class TransferBytes {
         return digest == null ? null : digest.digest();
     }
 
-    // 移动目标校验通过后保留源摘要，用户确认删除前源文件仍可能改变。
+    // 保存源摘要，供后续需要核对原件的操作使用。
     void remember(Media item) {
         if (original != null) item.transferredDigest = original;
     }

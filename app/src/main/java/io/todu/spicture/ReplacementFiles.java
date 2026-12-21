@@ -16,7 +16,7 @@ import java.util.function.BooleanSupplier;
 /** 本机照片和实况共用备份、校验与回滚流程。临时文件不进入系统媒体库。 */
 final class ReplacementFiles {
     private final File directory;
-    final File original, video, cropped;
+    final File original, video, outputVideo;
     private final File photo;
     final File result;
     int width, height;
@@ -30,7 +30,7 @@ final class ReplacementFiles {
     // 异常只向界面传递操作阶段，不显示包含文件名或位置的底层错误。
     String failure = "读取原片失败";
 
-    ReplacementFiles(Gallery g, Media item, boolean staticOnly) throws IOException {
+    ReplacementFiles(Gallery g, Media item, boolean staticOnly, boolean transformVideo) throws IOException {
         this.staticOnly = staticOnly;
         convert = staticOnly && !staticFormat(item);
         int dot = item.name.lastIndexOf('.');
@@ -51,7 +51,7 @@ final class ReplacementFiles {
         original = new File(directory, "original" + (convert
                 ? (extension.matches("[.][A-Za-z0-9]{1,12}") ? extension : ".img") : suffix));
         video = new File(directory, "clip.mp4");
-        cropped = new File(directory, "crop.mp4");
+        outputVideo = transformVideo ? new File(directory, "edited.mp4") : video;
         photo = new File(directory, "still.jpg");
         result = new File(directory, "result" + (convert ? ".png" : suffix));
     }
@@ -184,7 +184,7 @@ final class ReplacementFiles {
                 if (!photo.renameTo(result)) throw new IOException();
             } else {
                 failure = "实况索引写入或校验失败";
-                MotionJpegWriter.assemble(photo, cropped, result, item.samsungOffset >= 0, exif);
+                MotionJpegWriter.assemble(photo, outputVideo, result, item.samsungOffset >= 0, exif);
                 failure = "三星实况片段无法解码";
                 if (item.samsungOffset >= 0) verifySamsungResult(width, height);
             }
@@ -197,15 +197,15 @@ final class ReplacementFiles {
             PhotoMetadata.rebuild(metadata, new ExifInterface(photo), item.time);
         try (var out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(result)));
                 var jpeg = new FileInputStream(photo);
-                var mp4 = live ? new FileInputStream(cropped) : null) {
+                var mp4 = live ? new FileInputStream(outputVideo) : null) {
             if (jpeg.read() != 255 || jpeg.read() != 216) throw new IOException();
             out.writeShort(0xffd8);
-            JpegMetadata.write(original, out, width, height, cropped.length(), hasCaptureDate);
+            JpegMetadata.write(original, out, width, height, outputVideo.length(), hasCaptureDate);
             CacheCipher.copy(jpeg, out);
             if (live) CacheCipher.copy(mp4, out);
         }
         if (live) try (var in = new FileInputStream(result)) {
-            if (MotionRange.read(in, result.length()) != cropped.length()) throw new IOException();
+            if (MotionRange.read(in, result.length()) != outputVideo.length()) throw new IOException();
         }
         PhotoMetadata.verify(metadata, new ExifInterface(result), item.time);
     }
@@ -255,7 +255,12 @@ final class ReplacementFiles {
         failure = "实况视频读取失败";
         try (var before = new MediaMetadataRetriever(); var after = new MediaMetadataRetriever()) {
             before.setDataSource(video.getPath());
-            after.setDataSource(cropped.getPath());
+            if (outputVideo == video) {
+                // 原片段直接封装时只检查可解码性，三星实况在封装完成后检查。
+                if (item.samsungOffset < 0) checkFrame(before);
+                return;
+            }
+            after.setDataSource(outputVideo.getPath());
             failure = "实况视频定位信息不一致";
             String location = before.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION);
             if (location != null && !sameLocation(location,
@@ -365,7 +370,7 @@ final class ReplacementFiles {
         if (!keepOriginal) original.delete();
         photo.delete();
         video.delete();
-        cropped.delete();
+        if (outputVideo != video) outputVideo.delete();
         result.delete();
         directory.delete();
     }
