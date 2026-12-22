@@ -9,7 +9,7 @@ import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.Set;
 
-/** 按相册位置维护预加载范围，只有本次查看下载的原图随窗口移出而删除。 */
+/** 按相册位置维护预加载范围，翻页只取消离开窗口的任务。 */
 final class OriginalWindow {
     private final Viewer viewer;
     private final Gallery gallery;
@@ -25,6 +25,9 @@ final class OriginalWindow {
     private ImageView decoding;
     private Media current;
     private boolean started;
+    private int lastIndex = -1, direction = 1;
+    private long lastTurn, delay;
+    private final ArrayDeque<Media> remote = new ArrayDeque<>();
     private final Runnable start = this::startAhead;
 
     static int distance(Gallery g) {
@@ -39,14 +42,24 @@ final class OriginalWindow {
 
     // 当前页先订阅下载，再撤销旧预取，翻页时正在传输的原图就能继续使用。
     void focus(int index) {
-        pauseAhead();
+        stopScheduling();
+        long now = android.os.SystemClock.uptimeMillis();
+        if (lastIndex >= 0 && index != lastIndex) direction = Integer.compare(index, lastIndex);
+        delay = lastIndex >= 0 && now - lastTurn < 280 ? 180 : 40;
+        lastIndex = index;
+        lastTurn = now;
         current = gallery.photos.get(index);
         neighbors.clear();
         // 按距离由近到远，视频占一个位置，不向窗口外补齐。
         for (int step = 1; step <= distance; step++) {
-            include(index + step);
-            include(index - step);
+            include(index + direction * step);
+            include(index - direction * step);
         }
+        cancellations.entrySet().removeIf(entry -> {
+            if (neighbors.contains(entry.getKey())) return false;
+            entry.getValue().run();
+            return true;
+        });
         previews.entrySet().removeIf(entry -> {
             if (neighbors.contains(entry.getKey())) return false;
             Glide.with(gallery).clear(entry.getValue());
@@ -71,18 +84,30 @@ final class OriginalWindow {
         if (started || !gallery.foreground() || gallery.viewer != viewer || viewer.m.video()) return;
         started = true;
         // 快速翻页时，先让当前图完成显示，再占用下载和解码队列。
-        gallery.root.postDelayed(start, 120);
+        gallery.root.postDelayed(start, delay);
     }
 
     private void startAhead() {
         if (!started || !gallery.foreground() || gallery.viewer != viewer || current != viewer.m) return;
         for (Media item : neighbors) {
             if (item.removed) continue;
-            if (item.remote != null) fetch(item);
-            else if (item.uri != null && item != adjacent(-1) && item != adjacent(1)
+            if (item.remote != null) {
+                if (!held.containsKey(item) && !cancellations.containsKey(item)) remote.add(item);
+            } else if (item.uri != null && item != adjacent(-1) && item != adjacent(1)
                     && !previews.containsKey(item)) local.add(item);
         }
+        pump();
         decodeNext();
+    }
+
+    // 只提交最近的两项。更远的原图留在窗口内排队，反向翻页时可直接重排。
+    private void pump() {
+        if (!started || viewer.m != current || gallery.viewer != viewer || !gallery.foreground()) return;
+        int limit = PhotoBudget.parallelism();
+        while (!remote.isEmpty() && cancellations.size() < limit) {
+            Media item = remote.removeFirst();
+            if (!item.removed && gallery.net.server != null) fetch(item);
+        }
     }
 
     private Media adjacent(int step) {
@@ -106,7 +131,7 @@ final class OriginalWindow {
 
     ImageView takePreview(Media item) {
         ImageView view = previews.remove(item);
-        if (view != null) view.setTag(this);
+        if (view != null && !MediaLoad.ready(gallery, item, view)) view.setTag(this);
         return view;
     }
 
@@ -122,18 +147,42 @@ final class OriginalWindow {
             cancellations.remove(item);
             File file = DownloadCache.acquire(gallery, item);
             if (file != null) held.put(item, file);
-            viewer.refreshNeighbor(item);
-        }, () -> cancellations.remove(item), true));
+            if (started && neighbors.contains(item)) viewer.refreshNeighbor(item);
+            pump();
+        }, () -> {
+            cancellations.remove(item);
+            pump();
+        }, true));
     }
 
-    void pauseAhead() {
+    private void stopScheduling() {
         started = false;
         gallery.root.removeCallbacks(start);
         local.clear();
+        remote.clear();
         if (decoding != null && !gallery.isDestroyed()) Glide.with(gallery).clear(decoding);
         decoding = null;
+    }
+
+    void pauseAhead() {
+        stopScheduling();
         for (Runnable cancel : cancellations.values()) cancel.run();
         cancellations.clear();
+    }
+
+    // 保留上一页视图本身，Glide 仍持有位图所有权，不复制像素。
+    boolean remember(Media item, ImageView view) {
+        if (view == null || !MediaLoad.retainable(gallery, item, view)) return false;
+        MediaLoad.markReady(gallery, item, view);
+        previews.put(item, view);
+        return true;
+    }
+
+    void trim() {
+        pauseAhead();
+        if (!gallery.isDestroyed())
+            for (ImageView view : previews.values()) Glide.with(gallery).clear(view);
+        previews.clear();
     }
 
     void keepShared(Media item) {
@@ -141,12 +190,9 @@ final class OriginalWindow {
     }
 
     void clear() {
-        pauseAhead();
+        trim();
         current = null;
         neighbors.clear();
-        if (!gallery.isDestroyed())
-            for (ImageView view : previews.values()) Glide.with(gallery).clear(view);
-        previews.clear();
         for (File file : held.values()) DownloadCache.release(gallery, file);
         held.clear();
         releaseUnused();
@@ -160,8 +206,10 @@ final class OriginalWindow {
             iterator.remove();
             File file = RemoteActions.localFile(gallery, item);
             if (file == null) continue;
-            item.uri = null;
-            gallery.io.execute(() -> DownloadCache.discard(gallery, file));
+            if (!DownloadCache.park(item, file)) {
+                item.uri = null;
+                gallery.io.execute(() -> DownloadCache.discard(gallery, file));
+            }
         }
     }
 }

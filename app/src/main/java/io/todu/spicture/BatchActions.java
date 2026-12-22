@@ -11,7 +11,7 @@ import java.util.*;
 final class BatchActions {
     static final int REQUEST = 54;
     private final Gallery g;
-    private String success;
+    private boolean verifying;
     private List<Media> trashing = List.of();
     private List<Uri> restoring;
 
@@ -67,7 +67,7 @@ final class BatchActions {
     }
 
     private void submit(boolean restore) {
-        if (success != null || restoring != null || g.selection.size() == 0) return;
+        if (busy() || g.selection.size() == 0) return;
         var selected = g.selection.snapshot();
         if (selected.size() > 2000) {
             g.toast("每次最多选 2000 项");
@@ -78,21 +78,18 @@ final class BatchActions {
     }
 
     private void send(List<Media> selected, boolean restore) {
-        if (success != null || restoring != null) return;
+        if (busy()) return;
         var files = uris(selected);
         try {
             var request = MediaStore.createTrashRequest(g.getContentResolver(), files, !restore);
             if (restore) restoring = files;
-            else success = "已移入回收站";
             g.startIntentSenderForResult(request.getIntentSender(), REQUEST, null, 0, 0, 0);
             if (!restore) trashing = selected;
         } catch (SecurityException e) {
             restoring = null;
-            success = null;
             g.toast("无法访问所选内容，请检查相册权限");
         } catch (IntentSender.SendIntentException | RuntimeException e) {
             restoring = null;
-            success = null;
             g.toast("提交失败，请分批重试");
         }
     }
@@ -100,9 +97,7 @@ final class BatchActions {
     void result(int code) {
         var trashed = trashing;
         trashing = List.of();
-        String message = success;
-        success = null;
-        if (message == null && restoring == null) return;
+        if (trashed.isEmpty() && restoring == null) return;
         if (code != Activity.RESULT_OK) {
             restoring = null;
             g.toast("操作未确认，已保留选择");
@@ -112,10 +107,26 @@ final class BatchActions {
             g.reload();
             return;
         }
-        g.discardLocal(trashed);
-        g.toast(message);
-        g.selection.clear();
-        g.reload();
+        verifyTrash(trashed, true);
+    }
+
+    private boolean busy() {
+        return verifying || !trashing.isEmpty() || restoring != null;
+    }
+
+    void verifyTrash(List<Media> items, boolean batch) {
+        verifying = true;
+        g.io.execute(() -> {
+            var result = LocalTrash.verify(g.getContentResolver(), items);
+            g.runOnUiThread(() -> {
+                verifying = false;
+                if (g.isDestroyed()) return;
+                g.discardLocal(result.moved());
+                if (batch && items.equals(g.selection.snapshot())) g.selection.clear();
+                if (batch || result.moved().isEmpty()) g.toast(result.message());
+                g.reload();
+            });
+        });
     }
 
     boolean restoring() {

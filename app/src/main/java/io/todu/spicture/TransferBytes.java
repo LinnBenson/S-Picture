@@ -12,9 +12,17 @@ final class TransferBytes {
     private boolean moving;
     private int uploadLanes;
 
-    // 批量照片共享八路写入预算，小文件优先沿用文件间并发。
-    void localSmb(int width) {
-        if (size >= TransferPipe.PARALLEL_MIN && digest == null) uploadLanes = TransferPipe.SMB_LIMIT / width;
+    private boolean fixedUpload;
+
+    // 批量照片共享写入预算，小文件优先沿用文件间并发。
+    void localSmb(int width, int setting) {
+        if (size < TransferPipe.PARALLEL_MIN || digest != null) return;
+        uploadLanes = NetworkConcurrency.smbLanes(setting, width);
+        fixedUpload = setting > 0;
+    }
+
+    boolean fixedUpload() {
+        return fixedUpload;
     }
 
     int uploadLanes() {

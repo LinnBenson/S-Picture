@@ -6,7 +6,6 @@ import java.util.function.IntConsumer;
 
 /** 单个文件只有一个读者和一个写者。写入始终在调用线程上按顺序执行。 */
 final class TransferPipe {
-    static final int SMB_LIMIT = 8;
     static final int PARALLEL_MIN = 1 << 20;
     private static final Executor READERS = new ThreadPoolExecutor(0, 4, 10, TimeUnit.SECONDS,
             new SynchronousQueue<>(), r -> new Thread(r, "TransferRead"),

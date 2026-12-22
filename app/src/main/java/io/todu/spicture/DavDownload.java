@@ -12,13 +12,14 @@ final class DavDownload extends InputStream {
     private final ReadCancellation signal;
     private final Part[] parts;
     private final long split;
-    private int next;
+    private int next, submitted;
+    java.util.function.BooleanSupplier primary;
     private volatile boolean stopped;
     private InputStream response;
     private long position;
     private boolean retried;
 
-    DavDownload(WebDav dav, Media item, ReadCancellation signal, boolean parallel) {
+    DavDownload(WebDav dav, Media item, ReadCancellation signal, int setting) {
         this.dav = dav;
         this.item = item;
         this.signal = signal;
@@ -26,7 +27,8 @@ final class DavDownload extends InputStream {
         long free = vm.maxMemory() - vm.totalMemory() + vm.freeMemory();
         // 主请求顺序读取，最多三个辅助请求各预取 2 MiB。低内存和多文件传输减少并行。
         int helpers = free >= (96L << 20) ? 3 : free >= (32L << 20) ? 1 : 0;
-        if (!parallel || item.size < TransferPipe.PARALLEL_MIN) helpers = 0;
+        if (setting > 0) helpers = Math.min(helpers, setting - 1);
+        if (item.size < TransferPipe.PARALLEL_MIN) helpers = 0;
         parts = new Part[helpers];
         int size = (int) Math.min(item.size / (helpers + 1), 2 << 20);
         split = item.size - (long) size * helpers;
@@ -45,13 +47,16 @@ final class DavDownload extends InputStream {
         }
     }
 
+    // 邻图只同时请求下一段。切到前台后立即提交剩余分段。
     private void startAhead() {
-        next = 0;
-        for (var part : parts) {
+        int end = primary == null || primary.getAsBoolean() ? parts.length : next + 1;
+        while (!stopped && submitted < end) {
+            Part part = parts[submitted++];
             try {
                 WORKERS.execute(part.task);
             } catch (RejectedExecutionException busy) {
                 part.task.cancel(false);
+                submitted = parts.length;
                 break;
             }
         }
@@ -71,7 +76,10 @@ final class DavDownload extends InputStream {
                 return dav.read(item.remote, 0, item.size, signal, item.remoteTag);
             }
             // 忽略 Range 返回 200 的服务器直接沿用完整响应，避免重复下载。
-            if (first instanceof DavSegment part && part.remaining() == split) startAhead();
+            if (first instanceof DavSegment part && part.remaining() == split) {
+                next = 0;
+                startAhead();
+            }
             return first;
         }
         if (next < parts.length && position == parts[next].start) {
@@ -123,6 +131,7 @@ final class DavDownload extends InputStream {
         while (true) {
             if (signal.getAsBoolean()) throw new InterruptedIOException();
             if (response instanceof DavSegment part && part.complete()) release();
+            if (next < parts.length && submitted < parts.length) startAhead();
             if (response == null) response = open();
             try {
                 int n = response.read(data, offset, (int) Math.min(length, item.size - position));

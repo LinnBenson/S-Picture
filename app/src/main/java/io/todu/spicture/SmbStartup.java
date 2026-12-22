@@ -12,8 +12,12 @@ final class SmbStartup {
     private final VideoRanges ranges;
     private final SmbReadLane[] lanes;
     private final long bytesPerSecond;
-    private volatile boolean stopped, sustained;
-    private int remaining = (8 << 20) / BLOCK;
+    private volatile boolean stopped;
+    private final VideoReadPolicy policy;
+    private final boolean fixed;
+    // 同一条输入流从邻图变为当前图时，只扩展后续窗口，不重新打开文件头。
+    java.util.function.BooleanSupplier primary;
+    private boolean warming;
     private int depth = 1;
     private long expected = -1;
     private int consecutive;
@@ -22,27 +26,32 @@ final class SmbStartup {
     private double previousRate;
     private boolean settled;
 
-    SmbStartup(Server server, Media media, VideoRanges ranges, boolean sustained, boolean prime) {
-        this(server, media, ranges, sustained, prime, 3);
+    SmbStartup(Server server, Media media, VideoRanges ranges, VideoReadPolicy policy, boolean prime) {
+        this(server, media, ranges, policy, prime, policy.smbLimit() - 1, policy.fixed());
     }
 
-    // 同批文件分摊辅助句柄，播放器保持原有三路辅助读取上限。
-    SmbStartup(Server server, Media media, VideoRanges ranges, boolean sustained, boolean prime, int helpers) {
+    // 单路下载也保留读前、读后的源版本检查。
+    SmbStartup(Server server, Media media, int setting, int files) {
+        this(server, media, new VideoRanges(1), null, false,
+                NetworkConcurrency.smbLanes(setting, files) - 1, setting > 0);
+    }
+
+    private SmbStartup(Server server, Media media, VideoRanges ranges, VideoReadPolicy policy,
+            boolean prime, int helpers, boolean fixed) {
+        this.fixed = fixed;
         lanes = new SmbReadLane[helpers];
+        // 整文件读取不会跳转，直接从四路起步，减少普通照片在试探阶段消耗的时间。
+        if (policy == null && !fixed) depth = Math.min(3, helpers);
         this.server = server;
-        this.sustained = sustained;
+        this.policy = policy;
         path = media.remote;
         length = media.size;
         this.ranges = ranges;
         bytesPerSecond = media.duration > 0 ? (long) (length * 1000.0 / media.duration) : 0;
-        if (prime) {
+        if (prime && helpers > 0) {
             long gap = ranges.afterCached(0);
             if (gap <= VideoRanges.BLOCK) request(0, gap == 0 ? BLOCK : gap);
         }
-    }
-
-    void sustain() {
-        sustained = true;
     }
 
     private synchronized void request(int lane, long offset) {
@@ -56,23 +65,26 @@ final class SmbStartup {
     private void adjust() {
         if (lanes[0] == null || consecutive < 4) return;
         if (lanes.length > 3) {
-            adjustDownload();
+            adjustWindow();
             return;
         }
         long ms = lanes[0].latency();
-        long demand = Math.max(bytesPerSecond, sustained ? 6L << 20 : 2L << 20);
+        long demand = Math.max(bytesPerSecond, 6L << 20);
         long inFlight = ms * Math.min(demand, 128L << 20) / 1000;
         int desired = inFlight >= 2L * BLOCK ? 3 : inFlight >= BLOCK ? 2 : 1;
         if (desired > depth && depth < lanes.length) depth++;
         else if (desired < depth && consecutive % 32 == 0) depth--;
     }
 
-    // 仅单文件下载按连续交付速度从两路逐步试到八路。增益不足时退回上一档。
-    private void adjustDownload() {
+    // 按连续交付速度逐步试到八路。增益不足时退回上一档。
+    private void adjustWindow() {
         if (settled || consecutive - sampled < 8) return;
         long now = System.nanoTime();
         double rate = (double) (consecutive - sampled) / Math.max(1, now - sampleStart);
-        if (previousRate > 0 && rate < previousRate * 1.05) {
+        if (policy != null && policy.enough(rate * BLOCK * 1e9)) {
+            depth = Math.max(1, depth - 2);
+            settled = true;
+        } else if (previousRate > 0 && rate < previousRate * 1.05) {
             depth = previousDepth;
             settled = true;
         } else if (depth == lanes.length) {
@@ -82,15 +94,32 @@ final class SmbStartup {
             previousDepth = depth;
             depth = Math.min(lanes.length, depth + 2);
         }
+        if (policy != null) {
+            depth = Math.min(depth, Math.max(1, policy.lanes() - 1));
+            releaseAbove(depth);
+        }
         sampled = consecutive;
         sampleStart = now;
     }
 
     int take(long position, byte[] target) throws InterruptedIOException {
-        if (stopped) return 0;
-        if (!sustained && --remaining < 0) {
-            stop();
-            return 0;
+        if (stopped || lanes.length == 0) return 0;
+        if (policy != null) {
+            int allowed = policy.lanes() - 1;
+            if (depth > allowed) {
+                releaseAbove(allowed);
+                depth = Math.max(1, allowed);
+                expected = -1;
+            }
+            if (allowed == 0) return 0;
+        }
+        if (primary != null) {
+            boolean neighbor = !primary.getAsBoolean();
+            if (neighbor != warming) {
+                warming = neighbor;
+                depth = warming ? 1 : Math.min(3, lanes.length);
+                expected = -1;
+            }
         }
         if (expected == position) consecutive++;
         else {
@@ -105,11 +134,13 @@ final class SmbStartup {
             if (expected >= 0 && (position < expected || position - expected > 4L * BLOCK))
                 reset();
         }
+        // 固定档直接启用所选通道，跳转后仍使用同一档位。
+        if (fixed && !warming) depth = policy == null ? lanes.length : Math.max(0, policy.lanes() - 1);
         expected = position + BLOCK;
         for (int i = 0; i < lanes.length; i++) {
             var lane = lanes[i];
             if (lane == null || !lane.matches(position)) continue;
-            int n = lane.take(position, target);
+            int n = lane.take(position, target, policy == null);
             if (n > 0) {
                 expected = position + n;
                 if (i < depth) request(i, expected + (long) depth * BLOCK);
@@ -117,21 +148,25 @@ final class SmbStartup {
             }
             break;
         }
-        adjust();
+        if (!fixed && !warming) adjust();
         for (int i = 0; i < depth; i++) request(i, position + (i + 1L) * BLOCK);
         return 0;
     }
 
-    private synchronized void reset() {
-        for (int i = 0; i < lanes.length; i++) {
+    private void reset() {
+        releaseAbove(0);
+        depth = 1;
+    }
+
+    private synchronized void releaseAbove(int from) {
+        for (int i = from; i < lanes.length; i++) {
             if (lanes[i] != null) lanes[i].stop();
             lanes[i] = null;
         }
-        depth = 1;
     }
 
     synchronized void stop() {
         stopped = true;
-        for (var lane : lanes) if (lane != null) lane.stop();
+        releaseAbove(0);
     }
 }

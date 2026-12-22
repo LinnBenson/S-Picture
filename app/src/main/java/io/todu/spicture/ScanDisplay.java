@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import android.view.View;
 import android.widget.TextView;
 import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 
@@ -8,7 +9,8 @@ import java.util.*;
 /** 已展示的列表只向末尾追加。需要插入、删除或重排时，保留当前位置，等用户选择更新。 */
 final class ScanDisplay {
     private final Gallery g;
-    private TextView action;
+    private View refresh;
+    private TextView retryAction;
     private DirectoryIndex.Snapshot pending;
     private DirectoryScan retry;
     private DirectoryScan active;
@@ -48,7 +50,7 @@ final class ScanDisplay {
         update();
         fixedOrder = null;
         foldersLast = false;
-        action = null;
+        refresh = retryAction = null;
     }
 
     boolean fixed() {
@@ -56,12 +58,14 @@ final class ScanDisplay {
     }
 
     void attach(android.widget.LinearLayout top) {
-        action = g.label("", 13, true);
-        action.setTextColor(Screen.BLUE);
-        action.setGravity(android.view.Gravity.CENTER);
-        g.feedback(action);
-        g.taps.bind(action, v -> options());
-        top.addView(action, g.dp(64), g.dp(48));
+        refresh = g.button(R.drawable.ic_replay, "查看更新", this::options);
+        top.addView(refresh, g.dp(48), g.dp(48));
+        retryAction = g.label("", 13, true);
+        retryAction.setTextColor(Screen.BLUE);
+        retryAction.setGravity(android.view.Gravity.CENTER);
+        g.feedback(retryAction);
+        g.taps.bind(retryAction, v -> options());
+        top.addView(retryAction, g.dp(64), g.dp(48));
         update();
     }
 
@@ -84,12 +88,15 @@ final class ScanDisplay {
     }
 
     private void update() {
-        if (action == null) return;
-        String label = retry != null ? "重试 " + retry.failed.size() : pending != null ? "查看更新" : "";
-        if (label.contentEquals(action.getText()) && !label.isEmpty()) return;
-        action.setVisibility(label.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
-        action.setText(label);
-        action.setContentDescription(label);
+        if (refresh == null) return;
+        // 有失败目录时优先显示重试数量，避免两个入口同时占用标题空间。
+        refresh.setVisibility(retry == null && pending != null ? View.VISIBLE : View.GONE);
+        retryAction.setVisibility(retry == null ? View.GONE : View.VISIBLE);
+        if (retry == null) return;
+        String label = "重试 " + retry.failed.size();
+        if (label.contentEquals(retryAction.getText())) return;
+        retryAction.setText(label);
+        retryAction.setContentDescription(label);
     }
 
     private void options() {

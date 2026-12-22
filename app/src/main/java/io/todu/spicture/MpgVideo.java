@@ -205,6 +205,7 @@ final class MpgVideo extends TextureView implements VideoControl {
         if (ended) {
             ended = false;
             player.stop();
+            if (remoteInput != null) remoteInput.finished(false);
             try {
                 android.system.Os.lseek(input.getFileDescriptor(), 0, android.system.OsConstants.SEEK_SET);
             } catch (android.system.ErrnoException error) {
@@ -222,6 +223,11 @@ final class MpgVideo extends TextureView implements VideoControl {
         post(() -> {
             if (!released && seekDone != null) seekDone.run();
         });
+    }
+
+    void finishReads() {
+        var source = remoteInput;
+        if (source != null) source.finished(true);
     }
 
     void background(boolean hidden) {

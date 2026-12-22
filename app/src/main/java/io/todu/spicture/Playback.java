@@ -503,6 +503,12 @@ final class Playback implements SeekController.Output {
         }
         g.net.previews.playback(this, false);
         position.complete();
+        // 循环播放已在上方进入定位流程。自然结束时保留播放器和末帧供再次播放。
+        if (video instanceof Media3Video remote) {
+            remote.pause();
+            remote.trimBuffers();
+        } else if (video instanceof MpgVideo mpg) mpg.finishReads();
+        if (viewer.videoRanges != null) viewer.videoRanges.trim(false);
         seek.removeCallbacks(tick);
         seek.removeCallbacks(bufferTick);
         seek.bufferTo(seek.getMax());

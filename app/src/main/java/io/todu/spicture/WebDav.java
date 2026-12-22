@@ -61,11 +61,17 @@ final class WebDav {
     }
 
     private Response send(Request.Builder builder) throws IOException {
+        return send(builder, null);
+    }
+
+    private Response send(Request.Builder builder, ReadCancellation signal) throws IOException {
         if (closed) throw new InterruptedIOException();
         var request = builder.build();
         boolean read = request.method().equals("PROPFIND") || request.method().equals("HEAD")
                 || request.method().equals("GET");
-        return (read ? reader : client).newCall(request).execute();
+        var call = (read ? reader : client).newCall(request);
+        if (signal != null) signal.opened(call);
+        return call.execute();
     }
 
     private static final RequestBody PROPERTIES = RequestBody.create(
@@ -77,15 +83,15 @@ final class WebDav {
 
     List<Server.Entry> list(String path) throws Exception {
         var entries = new ArrayList<Server.Entry>();
-        for (var resource : properties(path, true)) entries.add(resource.entry);
+        for (var resource : properties(path, true, null)) entries.add(resource.entry);
         return entries;
     }
 
-    private List<Resource> properties(String path, boolean children) throws Exception {
+    private List<Resource> properties(String path, boolean children, ReadCancellation signal) throws Exception {
         var target = url(path);
         var result = new ArrayList<Resource>();
         try (var response = send(request(path).header("Depth", children ? "1" : "0")
-                .method("PROPFIND", PROPERTIES))) {
+                .method("PROPFIND", PROPERTIES), signal)) {
             if (response.code() != 207) throw new Failure(response.code());
             var parser = Xml.newPullParser();
             parser.setInput(response.body().byteStream(), null);
@@ -102,7 +108,7 @@ final class WebDav {
             var entry = it.next().entry;
             if (entry.size() >= 0) continue;
             if (!children || entry.mime() != null) {
-                try (var head = send(request(children ? path + entry.name() : path).head())) {
+                try (var head = send(request(children ? path + entry.name() : path).head(), signal)) {
                     long size = DavProperties.length(head.header("Content-Length"));
                     if (head.code() == 200 && size >= 0) {
                         it.set(new Resource(new Server.Entry(entry.name(), false, entry.time(),
@@ -147,7 +153,7 @@ final class WebDav {
         return read(path, position, length, signal, tag, -1);
     }
 
-    // 请求区间为 [position, endExclusive)。只有原件传输会主动拆分响应。
+    // 请求区间为 [position, endExclusive)。原件传输和视频预读均需核对分段版本。
     InputStream read(String path, long position, long length, ReadCancellation signal, String tag, long endExclusive)
             throws IOException {
         var builder = request(path);
@@ -202,10 +208,22 @@ final class WebDav {
             java.util.regex.Pattern.compile("(?i)bytes +([0-9]+)-([0-9]+)/([0-9]+)");
 
     private Resource stat(String path, long size) throws Exception {
-        var entries = properties(path, false);
+        return stat(path, size, null);
+    }
+
+    private Resource stat(String path, long size, ReadCancellation signal) throws Exception {
+        var entries = properties(path, false, signal);
         if (entries.size() != 1 || entries.get(0).entry.directory()
                 || entries.get(0).entry.size() != size) throw new RemoteActions.Changed();
         return entries.get(0);
+    }
+
+    Server.Entry fileEntry(String path, long size, ReadCancellation signal) throws Exception {
+        try {
+            return stat(path, size, signal).entry;
+        } finally {
+            signal.released();
+        }
     }
 
     Server.Entry fileEntry(String path, long size) throws Exception {

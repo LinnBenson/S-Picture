@@ -105,13 +105,14 @@ final class Actions {
         String[] names = {
             "分享", "复制到", "移动到", "重命名", m.favorite ? "取消收藏" : "收藏", "删除", "恢复", "彻底删除",
             m.remote != null && g.net.folders.inside() ? "设为顶级相册封面" : "设为相册封面",
-            m.vault != null ? "解除加密并还原" : "添加到加密相册", "提取实况视频"
+            m.vault != null ? "解除加密并还原" : "添加到加密相册", "提取实况视频", "设为目录封面"
         };
         int[] order =
                 m.vault != null ? new int[] {9}
-                        : m.remote != null ? new int[] {0, 10, 1, 2, 3, 9, 8, 5}
+                        : m.remote != null ? new int[] {0, 10, 1, 2, 3, 9, 11, 8, 5}
                         : m.trash ? new int[] {6, 7} : new int[] {0, 10, 4, 1, 2, 3, 9, 8, 5};
         for (int action : order) {
+            if (action == 11 && !FolderPreview.canChoose(g, m)) continue;
             if (action == 10 && (!m.live() || m.uri == null)) continue;
             if (action == 9 && !g.security.enabled()) continue;
             if (action == 5 || action == 7) g.divider(actions, 52);
@@ -131,7 +132,8 @@ final class Actions {
                                 R.drawable.ic_trash,
                                 R.drawable.ic_photos,
                                 m.vault != null ? R.drawable.ic_restore : R.drawable.ic_lock,
-                                R.drawable.ic_live
+                                R.drawable.ic_live,
+                                R.drawable.ic_folder
                             }
                             [action]);
             g.tint(icon, action == 5 || action == 7 ? Screen.DANGER : Screen.BLUE);
@@ -153,6 +155,10 @@ final class Actions {
     }
 
     void perform(int action) {
+        if (action == 11) {
+            g.net.folderPreview.choose(g, m);
+            return;
+        }
         if (action == 10) {
             MotionExtract.start(g, m);
             return;
@@ -205,8 +211,12 @@ final class Actions {
 
     private void setTrashed(boolean trash) {
         confirm(MediaStore.createTrashRequest(resolver, List.of(m.uri), trash), () -> {
-            if (trash) g.discardLocal(List.of(m));
-            refresh();
+            if (!trash) {
+                refresh();
+                return;
+            }
+            if (g.viewer != null && g.viewer.m == m) g.viewer.close();
+            g.batch.verifyTrash(List.of(m), false);
         });
     }
 

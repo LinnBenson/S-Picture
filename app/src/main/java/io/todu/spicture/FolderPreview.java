@@ -5,6 +5,7 @@ import java.io.File;
 /** 目录卡只引用已经生成的缩略图，不为封面额外访问服务器。偏好中只存路径和版本摘要。 */
 final class FolderPreview {
     private static final String PREFIX = "folderPreview:";
+    private static final String MANUAL = "manual:";
     private static final int[] EDGES = {256, 512, 1024};
     private String scope, selected;
 
@@ -15,6 +16,22 @@ final class FolderPreview {
 
     private static String slot(String scope, String path) {
         return PREFIX + scope + "." + ThumbnailStore.hash(path);
+    }
+
+    // 只允许当前目录的直属文件作为目录封面，避免跨层级误设。
+    static boolean canChoose(Gallery g, Media item) {
+        return item.remote != null && !item.removed && g.net.server != null && g.album != null
+                && g.net.folders.inside() && g.net.folders.path().equals(item.path)
+                && g.net.cacheScope(g.album).equals(item.scope);
+    }
+
+    void choose(Gallery g, Media item) {
+        if (!canChoose(g, item)) return;
+        String key = slot(item.scope, item.path);
+        selected = item.contentKey();
+        g.prefs.edit().putString(key, selected).putBoolean(MANUAL + key, true).apply();
+        if (MediaLoad.previewFile(g, item) == null) g.net.previews.requestCover(item);
+        g.toast("已设为目录封面");
     }
 
     void remember(Gallery g, Media item) {
@@ -54,6 +71,7 @@ final class FolderPreview {
             current = item.contentKey();
             break;
         }
+        boolean removed = match == null;
         // 旧封面确实已删除时，直接选取当前列表首项。仅缓存缺失则仍补原文件。
         if (match == null && !items.isEmpty()) {
             match = items.get(0);
@@ -65,7 +83,11 @@ final class FolderPreview {
         String replacement = current;
         return () -> {
             if (!saved.equals(g.prefs.getString(key, null))) return;
-            if (!saved.equals(replacement)) g.prefs.edit().putString(key, replacement).apply();
+            if (!saved.equals(replacement)) {
+                var edit = g.prefs.edit().putString(key, replacement);
+                if (removed) edit.remove(MANUAL + key);
+                edit.apply();
+            }
             if (missing) g.net.previews.requestCover(candidate);
             g.net.folderPreview.selected = replacement;
         };
@@ -76,7 +98,9 @@ final class FolderPreview {
         String key = slot(old.scope, old.path);
         String saved = g.prefs.getString(key, null);
         if (saved == null || !saved.startsWith(old.thumbnailId() + ".")) return;
-        g.prefs.edit().putString(key, next == null ? null : next.contentKey()).apply();
+        var edit = g.prefs.edit().putString(key, next == null ? null : next.contentKey());
+        if (next == null) edit.remove(MANUAL + key);
+        edit.apply();
     }
 
     record Preview(File file, float ratio) {}
@@ -95,20 +119,27 @@ final class FolderPreview {
 
     // 只解除目录卡和缩略图的关联，不清空目录里每张照片的预览。
     void clearCard(Gallery g, String path) {
-        g.prefs.edit().remove(slot(g.net.cacheScope(g.album), path)).apply();
+        String key = slot(g.net.cacheScope(g.album), path);
+        g.prefs.edit().remove(key).remove(MANUAL + key).apply();
     }
 
     static void renamed(Gallery g, String scope, String path, String next) {
         String key = slot(scope, path);
         String id = g.prefs.getString(key, null);
-        g.prefs.edit().remove(key).putString(slot(scope, next), id).apply();
+        String target = slot(scope, next);
+        var edit = g.prefs.edit().remove(key).remove(MANUAL + key).putString(target, id);
+        if (g.prefs.contains(MANUAL + key)) edit.putBoolean(MANUAL + target, true);
+        else edit.remove(MANUAL + target);
+        edit.apply();
     }
 
     static void clear(Gallery g, String scope) {
         String prefix = scope == null ? PREFIX : PREFIX + scope + ".";
         var edit = g.prefs.edit();
         for (String key : g.prefs.getAll().keySet())
-            if (key.startsWith(prefix)) edit.remove(key);
+            // 清缓存保留手动选择，移除网络相册时一并删除。
+            if (key.startsWith(prefix) && (scope != null || !g.prefs.contains(MANUAL + key)))
+                edit.remove(key).remove(MANUAL + key);
         edit.apply();
     }
 }

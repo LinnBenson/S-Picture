@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 final class SmbReadLane {
     private static final int BLOCK = SmbStartup.BLOCK;
     private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(
-            0, 7, 10, TimeUnit.SECONDS, new SynchronousQueue<>(),
+            0, NetworkConcurrency.SMB_MAX - 1, 10, TimeUnit.SECONDS, new SynchronousQueue<>(),
             task -> new Thread(task, "SmbVideoRead"));
     private final Server server;
     private final String path;
@@ -104,17 +104,22 @@ final class SmbReadLane {
             try {
                 WORKERS.execute(this::run);
             } catch (RejectedExecutionException busy) {
+                data = null;
+                pending = false;
                 stopped = true;
             }
         }
     }
 
     // 主读取处理当前块，辅助读取只负责紧随其后的一块。跳转后不等待旧位置。
-    synchronized int take(long position, byte[] target) throws InterruptedIOException {
+    synchronized int take(long position, byte[] target, boolean sequential) throws InterruptedIOException {
         if (stopped) return 0;
         if (position != offset) return 0;
         if (pending) {
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(16, Math.min(100, latency * 2 + 4)));
+            // 整文件传输需要每一块。给首次打开句柄和高延迟响应留出时间，避免主通道重复读取。
+            long waitMs = sequential ? latency == 0 ? 750 : Math.max(100, Math.min(1500, latency * 3))
+                    : Math.max(16, Math.min(100, latency * 2 + 4));
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
             try {
                 long left;
                 while (pending && !stopped && (left = deadline - System.nanoTime()) > 0)

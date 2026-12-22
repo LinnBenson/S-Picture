@@ -166,10 +166,12 @@ final class Media {
                 String mime = MediaFormats.resolve(name, c.getString(3));
                 if (mime == null) continue;
                 String volume = c.getString(12);
-                Uri base = c.getInt(15) == 0 ? MediaStore.Files.getContentUri(volume) :
-                        mime.startsWith("video/")
-                                ? MediaStore.Video.Media.getContentUri(volume)
-                                : MediaStore.Images.Media.getContentUri(volume);
+                // 文件扩展名和媒体库分类可能不一致，操作地址必须使用系统实际登记的集合。
+                Uri base = switch (c.getInt(15)) {
+                    case MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.getContentUri(volume);
+                    case MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.getContentUri(volume);
+                    default -> MediaStore.Files.getContentUri(volume);
+                };
                 boolean rotate = c.getInt(11) % 180 != 0;
                 long taken = c.getLong(4);
                 Media item =

@@ -6,16 +6,18 @@ import androidx.exifinterface.media.ExifInterface;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** 目录、当前原图和邻图各用一条串行队列。原图使用独立文件句柄，不与目录争用协议通道。 */
+/** 当前原图独占前台队列，邻图最多两项并行，不占用目录队列。 */
 final class RemoteDownloads {
     private final Gallery gallery;
     private final Map<Media, Transfer> pending = new IdentityHashMap<>();
-    private final ThreadPoolExecutor worker = queue();
-    private final ThreadPoolExecutor foreground = queue();
-    private final ThreadPoolExecutor prefetch = queue();
+    private final Object priority = new Object();
+    private volatile Transfer focused;
+    private final ThreadPoolExecutor worker = queue(1);
+    private final ThreadPoolExecutor foreground = queue(1);
+    private final ThreadPoolExecutor prefetch = queue(2);
 
-    private static ThreadPoolExecutor queue() {
-        var executor = new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+    private static ThreadPoolExecutor queue(int count) {
+        var executor = new ThreadPoolExecutor(count, count, 15, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         executor.allowCoreThreadTimeOut(true);
         return executor;
     }
@@ -44,6 +46,13 @@ final class RemoteDownloads {
             transfer.reporting = true;
             progress.accept(transfer.percent);
         }
+        if (!ahead) {
+            synchronized (priority) {
+                transfer.primary = true;
+                focused = transfer;
+                priority.notifyAll();
+            }
+        }
         if (transfer.listeners.size() == 1) (ahead ? prefetch : foreground).execute(transfer);
         // 已开始的预取沿用原传输，尚未开始的直接提升至前台队列。
         else if (!ahead && prefetch.remove(transfer)) foreground.execute(transfer);
@@ -54,7 +63,7 @@ final class RemoteDownloads {
             if (!transfer.listeners.isEmpty()) return;
             pending.remove(media, transfer);
             transfer.cancelled = true;
-            transfer.read.abort();
+            transfer.abort();
             foreground.remove(transfer);
             prefetch.remove(transfer);
         };
@@ -65,7 +74,7 @@ final class RemoteDownloads {
             var transfer = pending.remove(item);
             if (transfer == null) continue;
             transfer.cancelled = true;
-            transfer.read.abort();
+            transfer.abort();
             transfer.listeners.clear();
             foreground.remove(transfer);
             prefetch.remove(transfer);
@@ -75,7 +84,7 @@ final class RemoteDownloads {
     void close() {
         for (var transfer : pending.values()) {
             transfer.cancelled = true;
-            transfer.read.abort();
+            transfer.abort();
             transfer.listeners.clear();
         }
         pending.clear();
@@ -103,14 +112,84 @@ final class RemoteDownloads {
         }
         final long ticket = CacheCleanup.revision();
         final ReadCancellation read = new ReadCancellation(this::stopped);
+        volatile boolean primary;
+        volatile TransferRead parallel;
+
+        private void releasePriority() {
+            synchronized (priority) {
+                if (focused == this) focused = null;
+                priority.notifyAll();
+            }
+        }
+
+        // 翻页时让重叠窗口中的邻图暂让带宽。只在两次读取之间等待，不能持有协议锁。
+        private void yieldToCurrent() throws InterruptedIOException {
+            if (stopped()) throw new InterruptedIOException();
+            if (primary || focused == null) return;
+            synchronized (priority) {
+                while (!primary && focused != null && !stopped()) {
+                    try {
+                        priority.wait();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new InterruptedIOException();
+                    }
+                }
+                if (stopped()) throw new InterruptedIOException();
+            }
+        }
+
+        void abort() {
+            releasePriority();
+            read.abort();
+            var active = parallel;
+            if (active != null) active.abort();
+        }
+
+        // 大图共享下载设置，邻图按需提升并发。视频和小文件仍用原来的顺序读取。
+        private InputStream open() throws Exception {
+            if (!media.video() && media.size >= TransferPipe.PARALLEL_MIN) {
+                parallel = new TransferRead(this::stopped, 1, new NetworkConcurrency.Transfer(gallery.prefs));
+                if (stopped()) throw new InterruptedIOException();
+                return parallel.open(server, media, () -> primary);
+            }
+            var source = server.source(media.remote, media.size, read).observe(media);
+            return new FilterInputStream(source.input()) {
+                @Override public void close() throws IOException {
+                    source.close();
+                }
+            };
+        }
 
         boolean stopped() {
             return cancelled || media.removed || !CacheCleanup.current(ticket);
-        };
+        }
 
         Transfer(Server server, Media media) {
             this.server = server;
             this.media = media;
+        }
+
+        private boolean reuse() throws Exception {
+            File cached = DownloadCache.recent(media);
+            if (cached == null) return false;
+            try {
+                if (stopped()) throw new InterruptedIOException();
+                server.checkVersion(media, read);
+            } catch (Exception changed) {
+                DownloadCache.release(gallery, cached);
+                throw changed;
+            }
+            gallery.runOnUiThread(() -> {
+                try {
+                    if (!stopped() && !gallery.isDestroyed() && pending.get(media) == this)
+                        finish(cached);
+                    else if (!cancelled && !gallery.isDestroyed()) finish(null);
+                } finally {
+                    DownloadCache.release(gallery, cached);
+                }
+            });
+            return true;
         }
 
         @Override
@@ -118,6 +197,9 @@ final class RemoteDownloads {
             if (cancelled) return;
             File file = null;
             try {
+                yieldToCurrent();
+                if (reuse()) return;
+                yieldToCurrent();
                 var dir = directory(gallery);
                 dir.mkdirs();
                 String extension =
@@ -126,11 +208,14 @@ final class RemoteDownloads {
                 file =
                         CacheParts.create("remote-" + media.thumbnailId() + ".",
                                 extension == null ? ".bin" : "." + extension, dir);
-                try (var source = server.source(media.remote, media.size, read).observe(media);
-                        var output = new FileOutputStream(file)) {
-                    InputStream in = source.input();
-                    if (media.size > 524288 && media.mime.equals("image/jpeg")
-                            && MediaLoad.previewFile(gallery, media) == null)
+                try (var input = open(); var output = new FileOutputStream(file)) {
+                    InputStream in = primary ? input : new FilterInputStream(input) {
+                        @Override public int read(byte[] b, int offset, int length) throws IOException {
+                            yieldToCurrent();
+                            return super.read(b, offset, length);
+                        }
+                    };
+                    if (primary && media.size > 524288 && media.mime.equals("image/jpeg"))
                         in = preview(in);
                     var bytes = new TransferBytes(media.size,
                             server.dav != null && !WebDav.strong(media.remoteTag), this::stopped);
@@ -167,27 +252,64 @@ final class RemoteDownloads {
             } catch (Exception error) {
                 if (!cancelled) gallery.runOnUiThread(() -> finish(null));
             } finally {
+                releasePriority();
                 CacheParts.finish(file);
             }
         }
 
-        // 从正在下载的第一段读取内嵌预览。把原字节接回流首，不二次请求文件头。
+        // 所有探测字节都接回流首，不重复请求，不修改缓存原件。
         private InputStream preview(InputStream in) throws IOException {
             byte[] header = new byte[65536];
-            new DataInputStream(in).readFully(header);
-            try {
-                var bitmap = RemotePreview.embedded(new ExifInterface(new ByteArrayInputStream(header)), 512);
-                if (bitmap != null) gallery.runOnUiThread(() -> {
-                    if (!cancelled && gallery.viewer != null && gallery.viewer.m == media)
-                        gallery.viewer.showEmbedded(bitmap);
-                });
-            } catch (IOException | RuntimeException ignored) {
-                // 缺少预览或 EXIF 损坏时继续传输原图。
+            var input = new DataInputStream(in);
+            input.readFully(header);
+            int scan = JpegScan.start(header);
+            if (primary && scan >= 0 && PhotoBudget.parallelism() > 1) {
+                int end = JpegScan.end(header, scan);
+                if (end < 0 && !stopped()) {
+                    header = Arrays.copyOf(header, 384 << 10);
+                    input.readFully(header, 65536, header.length - 65536);
+                    end = JpegScan.end(header, 65535);
+                }
+                if (end > scan) {
+                    byte[] frame = Arrays.copyOf(header, end + 2);
+                    frame[end + 1] = (byte) 0xd9;
+                    decodePreview(frame, true);
+                }
+            } else if (MediaLoad.previewFile(gallery, media) == null) {
+                decodePreview(header, false);
             }
             return new SequenceInputStream(new ByteArrayInputStream(header), in);
         }
 
+        private void decodePreview(byte[] data, boolean progressive) {
+            if (stopped() || gallery.io.isShutdown()) return;
+            gallery.io.execute(() -> {
+                if (stopped() || !primary) return;
+                try {
+                    var bitmap = progressive ? firstScan(data)
+                            : RemotePreview.embedded(new ExifInterface(new ByteArrayInputStream(data)), 512);
+                    if (bitmap != null) gallery.runOnUiThread(() -> {
+                        if (!stopped() && pending.get(media) == this && gallery.viewer != null
+                                && gallery.viewer.m == media) gallery.viewer.showEmbedded(bitmap);
+                    });
+                } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
+                    // 临时预览不完整时继续等待原图。
+                }
+            });
+        }
+
+        private android.graphics.Bitmap firstScan(byte[] data) throws IOException {
+            var source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(data));
+            return android.graphics.ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                float scale = 960f / Math.max(w, h);
+                if (scale < 1) decoder.setTargetSize(Math.max(1, Math.round(w * scale)),
+                        Math.max(1, Math.round(h * scale)));
+            });
+        }
+
         private void finish(File file) {
+            releasePriority();
             // 下载完成至主线程交付之间，用户仍可能离页或重新绑定同一张照片。
             if (!pending.remove(media, this) || cancelled || gallery.isDestroyed()) {
                 if (file != null) file.delete();

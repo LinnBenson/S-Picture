@@ -33,6 +33,38 @@ final class ReadCancellation implements BooleanSupplier {
         CLOSER.execute(close);
     }
 
+    // jcifs 的属性查询没有独立取消句柄。撤销等待，不中断共享传输线程；
+    // 已发出的查询只允许在有限的工作线程内收尾。
+    private static final ThreadPoolExecutor METADATA = new ThreadPoolExecutor(
+            4, 4, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+            task -> new Thread(task, "SmbMetadata"));
+
+    static {
+        METADATA.allowCoreThreadTimeOut(true);
+    }
+
+    private java.util.concurrent.FutureTask<Void> metadata;
+
+    void checkMetadata(java.util.concurrent.Callable<Void> check) throws Exception {
+        var task = new java.util.concurrent.FutureTask<>(check);
+        synchronized (this) {
+            if (getAsBoolean()) throw new java.io.InterruptedIOException();
+            metadata = task;
+            METADATA.execute(task);
+        }
+        try {
+            task.get();
+        } catch (java.util.concurrent.ExecutionException failure) {
+            if (failure.getCause() instanceof Exception cause) throw cause;
+            throw new java.io.IOException(failure.getCause());
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw new java.io.InterruptedIOException();
+        } finally {
+            synchronized (this) { metadata = null; }
+            if (task.cancel(false)) METADATA.remove(task);
+        }
+    }
+
     private final BooleanSupplier stopped;
     private ChannelSftp channel;
     private SmbRandomAccessFile file;
@@ -71,6 +103,7 @@ final class ReadCancellation implements BooleanSupplier {
     }
 
     synchronized void abort() {
+        if (metadata != null && metadata.cancel(false)) METADATA.remove(metadata);
         if (request != null) request.cancel();
         if (closing || (channel == null && file == null)) return;
         closing = true;

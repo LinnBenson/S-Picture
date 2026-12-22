@@ -25,7 +25,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     private byte[] ring;
     private long cursor = -1, end;
     private boolean queued;
-    private volatile boolean background, seeking;
+    private volatile boolean background, seeking, finished;
     private final Runnable resumeReads = () -> {
         seeking = false;
         schedule();
@@ -36,6 +36,21 @@ final class MpgInput extends ProxyFileDescriptorCallback {
         seeking = true;
         handler.removeCallbacks(resumeReads);
         handler.postDelayed(resumeReads, 500);
+    }
+
+    // 环形缓冲只能在文件回调线程释放。快速重播时忽略尚未执行的清理。
+    void finished(boolean value) {
+        finished = value;
+        if (!value) return;
+        handler.post(() -> {
+            if (!finished || stopped.getAsBoolean()) return;
+            handler.removeCallbacks(fill);
+            handler.removeCallbacks(resumeReads);
+            queued = seeking = false;
+            ring = null;
+            cursor = end = -1;
+            available = 0;
+        });
     }
 
     void background(boolean hidden) {
@@ -142,7 +157,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     }
 
     private void schedule() {
-        if (background || seeking || queued || limit <= 0 || cursor < 0 || end >= length || stopped.getAsBoolean()) return;
+        if (finished || background || seeking || queued || limit <= 0 || cursor < 0 || end >= length || stopped.getAsBoolean()) return;
         if (end - cursor >= limit) return;
         queued = handler.post(fill);
     }
@@ -150,7 +165,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
     // 每次只补一个块，优先处理已经到达的播放和跳转请求。
     private void prefetch() {
         queued = false;
-        if (background || seeking || stopped.getAsBoolean() || end >= length || end - cursor >= limit) return;
+        if (finished || background || seeking || stopped.getAsBoolean() || end >= length || end - cursor >= limit) return;
         if (ring == null) ring = new byte[limit];
         int at = (int) (end % ring.length);
         int size = (int) Math.min(limit - (end - cursor),

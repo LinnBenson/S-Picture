@@ -12,6 +12,8 @@ final class DownloadCache {
     private static final Map<File, Integer> held = new HashMap<>();
     private static final Set<File> deferred = new HashSet<>();
     private static final Map<File, WeakReference<Media>> owners = new HashMap<>();
+    // 只保留近期原件的版本索引，实际文件仍受容量、过期和手动清理约束。
+    private static final LinkedHashMap<String, File> recent = new LinkedHashMap<>();
     private static final Object sweepLock = new Object();
     private static final long MAX_BYTES = 1L << 30;
     private record Candidate(File file, long size, long used) {}
@@ -32,11 +34,35 @@ final class DownloadCache {
     }
 
     static synchronized void attach(Media item, File file) {
+        recent.remove(item.contentKey());
         owners.put(file, new WeakReference<>(item));
         item.uri = Uri.fromFile(file);
     }
 
+    static synchronized boolean park(Media item, File file) {
+        if (item.removed || item.video() || item.size <= 0 || deferred.contains(file)
+                || (item.time <= 0 && !WebDav.strong(item.remoteTag))) return false;
+        item.uri = null;
+        owners.remove(file);
+        recent.put(item.contentKey(), file);
+        if (recent.size() > 128) recent.remove(recent.keySet().iterator().next());
+        return true;
+    }
+
+    // 调用方在后台复查服务器版本，持有期间不能被限额清理回收。
+    static synchronized File recent(Media item) {
+        File file = recent.get(item.contentKey());
+        if (file == null || deferred.contains(file)) return null;
+        if (!file.isFile() || file.length() != item.size) {
+            recent.remove(item.contentKey());
+            return null;
+        }
+        hold(file);
+        return file;
+    }
+
     private static void invalidate(File file) {
+        recent.values().remove(file);
         var ref = owners.remove(file);
         Media item = ref == null ? null : ref.get();
         if (item != null && Uri.fromFile(file).equals(item.uri)) item.uri = null;

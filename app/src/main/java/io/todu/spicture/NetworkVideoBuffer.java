@@ -8,26 +8,31 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator;
 final class NetworkVideoBuffer extends DefaultLoadControl {
     private final DefaultAllocator pool;
     private final long size;
+    private final int highMs;
+    final VideoReadPolicy reads;
     private volatile VideoBufferPolicy policy;
     private boolean background;
     private long duration;
     private final int window;
     private long nextUpdate;
 
-    NetworkVideoBuffer(long size, long duration, int low, int high) {
+    NetworkVideoBuffer(long size, long duration, int low, int high, int fixed) {
         this(new DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), size, duration, low, high,
-                VideoBufferPolicy.current(size, duration, 0));
+                VideoBufferPolicy.current(size, duration, 0), fixed);
     }
 
     private NetworkVideoBuffer(DefaultAllocator pool, long size, long duration, int low, int high,
-            VideoBufferPolicy initial) {
+            VideoBufferPolicy initial, int fixed) {
         // Media3 只在创建播放器时读取回退时长。后续修正前向预算，不重建解码器。
         super(pool, low, low, high, high, 200, 200, 2000, 2000,
                 VideoBufferPolicy.ceiling(Runtime.getRuntime().maxMemory()),
                 false, false, initial.backMs(), initial.backMs() == 10000);
         this.pool = pool;
         this.size = size;
+        highMs = high;
         this.duration = duration;
+        reads = new VideoReadPolicy(fixed);
+        reads.update(0, rate(), initial.bytes(), highMs, 1f);
         policy = initial;
         window = size < (8L << 20) ? 0 : initial.bytes() >= (32 << 20) ? 512 << 10 : 128 << 10;
     }
@@ -36,13 +41,14 @@ final class NetworkVideoBuffer extends DefaultLoadControl {
         return window;
     }
 
-    private int target() {
-        // 索引占两份，顺序读或 SMB 辅助通道占一份，计入播放器总预算。
-        return policy.bytes() - 3 * window;
+    private long rate() {
+        return duration > 0 ? (long) (size * 1000.0 / duration) : 0;
     }
 
-    boolean highRate() {
-        return policy.highRate();
+    private int target() {
+        // 预留索引和并发读取空间，包括 SFTP 通道的在途数据。
+        int reserve = size < (1L << 20) ? 0 : policy.bytes() >= (24 << 20) ? 3 << 20 : 512 << 10;
+        return policy.bytes() - 2 * window - reserve;
     }
 
     synchronized void duration(long value) {
@@ -72,6 +78,8 @@ final class NetworkVideoBuffer extends DefaultLoadControl {
 
     @Override public synchronized boolean shouldContinueLoading(Parameters p) {
         if (android.os.SystemClock.elapsedRealtime() >= nextUpdate) refresh();
+        reads.update(p.bufferedDurationUs, rate(), policy.bytes(), highMs, p.playbackSpeed);
+        if (!p.playWhenReady && p.bufferedDurationUs >= highMs * 1000L) return false;
         if (background && !p.playWhenReady && p.bufferedDurationUs >= 500000) return false;
         // 回退帧也占用分配器。即使已达预算，也给正在解码的轨道留出继续读取的机会。
         if (p.bufferedDurationUs >= 500000 && pool.getTotalBytesAllocated() >= target()) return false;

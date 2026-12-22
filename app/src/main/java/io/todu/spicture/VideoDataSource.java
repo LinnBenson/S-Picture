@@ -27,6 +27,14 @@ final class VideoDataSource extends BaseDataSource {
         private RemoteSource idle;
         volatile SmbStartup startup;
         volatile boolean paused;
+        VideoReadPolicy policy;
+        volatile DavVideo dav;
+
+        void quiet() {
+            endStartup();
+            var current = dav;
+            if (current != null) current.cancelAhead();
+        }
         VideoIndex index;
         int streamBytes = 128 << 10;
 
@@ -75,7 +83,7 @@ final class VideoDataSource extends BaseDataSource {
 
         synchronized void release(ReadCancellation read) {
             paused = true;
-            endStartup();
+            quiet();
             released = true;
             RemoteSource input = take();
             if (index != null) index.stop();

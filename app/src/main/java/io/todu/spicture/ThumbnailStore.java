@@ -367,6 +367,28 @@ final class ThumbnailStore {
         }
     }
 
+    // 同一相册的各级目录共用来源前缀。保留查看大图时生成的窗口预览。
+    synchronized boolean clearAlbum(String scope) {
+        open();
+        revisions.merge(scope, 1L, Long::sum);
+        for (var preview : pending(scope)) preview.invalid = true;
+        String prefix = scope + ".";
+        boolean ok = true;
+        var it = files.entrySet().iterator();
+        while (it.hasNext()) {
+            var pair = it.next();
+            if (!pair.getKey().startsWith(prefix) || display(pair.getKey())) continue;
+            var entry = pair.getValue();
+            if (!entry.file.delete() && entry.file.exists()) {
+                ok = false;
+                continue;
+            }
+            it.remove();
+            subtract(entry);
+        }
+        return ok;
+    }
+
     // 只有成功读完该来源后才做差集。部分授权不能把未查到的媒体当作已删除。
     void schedule(
             java.util.concurrent.Executor io, String scope, List<Media> items, boolean complete) {

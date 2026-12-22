@@ -15,6 +15,7 @@ final class AlbumPreviews {
                 task.run();
             }, "AlbumThumbnail"));
     private final LinkedHashMap<String, AlbumPreviewRun> tasks = new LinkedHashMap<>();
+    private final Set<String> clearing = new HashSet<>();
     private AlbumPreviewRun current;
     final Set<AlbumProgress> indicators = new HashSet<>();
     // 仍按相册串行调度，第二条线程仅用于旧连接尚未退出时接手下一轮。
@@ -42,7 +43,30 @@ final class AlbumPreviews {
         return false;
     }
 
+    // 清理期间只阻止本相册重新排队，其他相册照常生成。
+    void confirmClear(String key) {
+        String scope = g.net.cacheScope(key);
+        g.prompt("清除缩略图缓存？", g.label("仅清除「" + g.title(key)
+                + "」及其子目录的缩略图。原文件和封面设置不变。", 16, false), "清除", () -> {
+            if (!scope.equals(g.net.cacheScope(key)) || !clearing.add(key)) return true;
+            stop(key);
+            g.io.execute(() -> {
+                boolean ok = g.thumbnails.clearAlbum(scope);
+                g.runOnUiThread(() -> {
+                    clearing.remove(key);
+                    if (!g.isDestroyed() && g.foreground())
+                        g.toast(ok ? "已清除缩略图缓存" : "部分缩略图未能清除");
+                });
+            });
+            return true;
+        }, null);
+    }
+
     void start(String key) {
+        if (clearing.contains(key)) {
+            g.toast("正在清除缩略图缓存");
+            return;
+        }
         for (var album : SavedConnection.destinations(g)) {
             if (!key.equals(album.key())) continue;
             if (g.prefs.contains(AlbumPasswords.slot(key))) enqueue(album, null);
@@ -57,7 +81,7 @@ final class AlbumPreviews {
     }
 
     private void enqueue(SavedConnection album, NetworkLogin login) {
-        if (active(album.key()) || g.album != null || g.viewer != null || g.isDestroyed()) return;
+        if (clearing.contains(album.key()) || active(album.key()) || g.album != null || g.viewer != null || g.isDestroyed()) return;
         if (!PreviewService.begin(g, this)) {
             g.toast("无法启动后台任务");
             return;

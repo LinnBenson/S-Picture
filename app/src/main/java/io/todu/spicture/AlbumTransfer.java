@@ -17,6 +17,7 @@ final class AlbumTransfer {
     static final int PICK_FOLDER = 83;
     private final Gallery g;
     private final List<Media> items;
+    private final NetworkConcurrency.Transfer limits;
     private final boolean move;
     private final boolean fromNetwork;
     private Uri tree;
@@ -39,6 +40,7 @@ final class AlbumTransfer {
     AlbumTransfer(Gallery g, List<Media> items, boolean move) {
         this.g = g;
         this.items = List.copyOf(items);
+        limits = new NetworkConcurrency.Transfer(g.prefs);
         this.move = move;
         fromNetwork = items.get(0).remote != null;
         source = fromNetwork ? g.net.server : null;
@@ -253,6 +255,7 @@ final class AlbumTransfer {
                     // 文档提供方共享目录状态，直接操作与中转不能混排。
                     boolean parallel = network && !direct && folder == null;
                     int width = parallel ? TransferBatch.width(items, completed) : 1;
+                    width = Math.min(width, limits.files(owned != null && owned.sftp()));
                     if (writer != null && width > 1) width = writer.prepareBatch(width);
                     copyGroup(width, writer, folder, destination);
                     continue;
@@ -277,14 +280,14 @@ final class AlbumTransfer {
 
     private void copyGroup(int width, ServerUpload writer, DocumentFolder folder, String destination)
             throws Exception {
-        var batch = new TransferBatch(width, this::stopped, this::report);
+        var batch = new TransferBatch(width, limits, this::stopped, this::report);
         active = batch;
         try {
             batch.run(items, completed, (index, read, bytes) -> {
                 Media item = items.get(index);
                 if (fromNetwork || writer != null)
                     bytes.network(writer != null && writer.smbTarget(), move, read::abort);
-                if (!fromNetwork && writer != null && writer.smbTarget()) bytes.localSmb(width);
+                if (!fromNetwork && writer != null && writer.smbTarget()) bytes.localSmb(width, limits.smbUpload());
                 bytes.check();
                 try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read.signal, read)
                         : g.getContentResolver().openInputStream(item.uri)) {

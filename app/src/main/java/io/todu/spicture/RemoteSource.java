@@ -31,7 +31,10 @@ final class RemoteSource extends MediaDataSource {
     private boolean preview, handoff, delivered, transferring;
     private SmbStartup transferAhead;
 
-    void transfer(SmbStartup parallel) {
+    private int transferRequests;
+
+    void transfer(SmbStartup parallel, int requests) {
+        transferRequests = requests;
         transferring = true;
         transferAhead = parallel;
     }
@@ -223,7 +226,8 @@ final class RemoteSource extends MediaDataSource {
 
     private InputStream videoStream(InputStream input) {
         if (ahead == null || length < (8L << 20)) return input;
-        return new VideoStream(input, () -> ahead.paused || cancelled.getAsBoolean(), ahead.streamBytes);
+        return new VideoStream(input, () -> ahead.paused || (ahead.policy != null && ahead.policy.idle())
+                || cancelled.getAsBoolean(), ahead.streamBytes);
     }
 
     // 连续读取复用响应流，只有跳转时才重新请求。
@@ -233,10 +237,14 @@ final class RemoteSource extends MediaDataSource {
                 || (stream instanceof VideoStream video && video.complete())) {
             if (stream != null) stream.close();
             stream = null;
-            stream = server.dav.read(path, position, length,
-                    cancelled instanceof ReadCancellation signal ? signal : null);
+            var signal = cancelled instanceof ReadCancellation read ? read : null;
+            var parallel = ahead == null ? null : ahead.dav;
+            stream = parallel != null && signal != null ? parallel.open(position, signal)
+                    : server.dav.read(path, position, length, signal);
             if (ranges != null && position > 0) ranges.davPartial = stream instanceof DavSegment;
-            stream = videoStream(stream);
+            // 有界分段已并行预取，避免再复制到顺序环形缓冲。
+            if (parallel == null || !(stream instanceof DavSegment segment)
+                    || segment.remaining() > DavVideo.PART) stream = videoStream(stream);
         }
         return stream.read(buffer, 0, limit);
     }
@@ -283,8 +291,19 @@ final class RemoteSource extends MediaDataSource {
             if (preview) channel.setBulkRequests(4);
             else if (transferring) {
                 // 独立下载通道在握手前设置流水线深度，不改变浏览、缩略图和播放的通道。
-                channel.setBulkRequests(length >= (8L << 20) ? 64 : length >= (1L << 20) ? 32 : 8);
-            } else if (ranges != null) channel.setBulkRequests(server.playbackRequests());
+                int count = transferRequests > 0 ? transferRequests
+                        : length >= (8L << 20) ? 64 : length >= (1L << 20) ? 32 : 8;
+                var vm = Runtime.getRuntime();
+                if (vm.maxMemory() - vm.totalMemory() + vm.freeMemory() < (24L << 20))
+                    count = Math.min(count, 8);
+                channel.setBulkRequests(count);
+            } else if (ranges != null) {
+                int count = server.playbackRequests();
+                // 仅在连接前设置请求队列，避免替换仍有响应在途的 SFTP 队列。
+                if (ahead != null && ahead.policy != null && length >= (1L << 20))
+                    count = ahead.policy.requests(count);
+                channel.setBulkRequests(count);
+            }
             if (cancelled instanceof ReadCancellation signal) signal.opened(channel);
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             channel.connect(12000);

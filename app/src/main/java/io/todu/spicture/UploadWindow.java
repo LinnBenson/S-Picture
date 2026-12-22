@@ -15,7 +15,7 @@ final class UploadWindow implements Closeable {
         Writer open() throws IOException;
     }
 
-    private static final Executor WORKERS = new ThreadPoolExecutor(0, TransferPipe.SMB_LIMIT, 10, TimeUnit.SECONDS,
+    private static final Executor WORKERS = new ThreadPoolExecutor(0, NetworkConcurrency.SMB_MAX, 10, TimeUnit.SECONDS,
             new SynchronousQueue<>(), r -> new Thread(r, "SmbUpload"),
             new ThreadPoolExecutor.CallerRunsPolicy());
 
@@ -69,6 +69,10 @@ final class UploadWindow implements Closeable {
     boolean copy(InputStream input, long length) throws IOException {
         if (limit < 2 || !addLane() || !addLane()) return false;
         width = 2;
+        if (bytes.fixedUpload()) {
+            int target = (int) Math.min(limit, 1 + (length - 1) / block);
+            while (width < target && addLane()) width++;
+        }
         sampleStart = System.nanoTime();
         long sent = 0;
         try {
@@ -135,7 +139,7 @@ final class UploadWindow implements Closeable {
             bytes.uploadProgress(confirmed);
             nextReport = now + 150_000_000L;
         }
-        if (length - confirmed >= 8L * block && ++samples >= 8) adjust(now);
+        if (!bytes.fixedUpload() && length - confirmed >= 8L * block && ++samples >= 8) adjust(now);
     }
 
     // 比较相邻窗口的实际确认速率。增加并发没有收益时退回上一档，避免持续抢占共享。

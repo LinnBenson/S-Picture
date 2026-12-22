@@ -47,7 +47,10 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
                 handles.index = new VideoIndex(handles.streamBytes * 2);
                 handles.index.inspect(server, media.remote, media.size, blocks);
             }
-            handles.startup = server.startVideo(media, blocks, networkBuffer.highRate(), true);
+            handles.policy = networkBuffer.reads;
+            if (server.dav != null && handles.policy.lanes() > 1 && media.size >= (1L << 20) && WebDav.strong(media.remoteTag))
+                handles.dav = new DavVideo(server.dav, media, handles.policy);
+            handles.startup = server.startVideo(media, blocks, handles.policy, true);
             long gap = blocks.afterCached(0);
             if (gap < media.size && gap <= VideoRanges.BLOCK && (gap == 0 || handles.startup == null))
                 handles.prime(server.source(media.remote, media.size, read).reuse(blocks), viewer.g.io);
@@ -71,7 +74,11 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
             low = high - Math.min(15000, high / 4);
         }
         if (media.uri == null) {
-            networkBuffer = new NetworkVideoBuffer(media.size, media.duration, low, high);
+            Server server = viewer.videoServer;
+            var setting = server != null && server.dav != null ? NetworkConcurrency.DAV_PLAY
+                    : server != null && server.sftp() ? NetworkConcurrency.SFTP_PLAY : NetworkConcurrency.SMB_PLAY;
+            networkBuffer = new NetworkVideoBuffer(media.size, media.duration, low, high,
+                    setting.read(viewer.g.prefs));
             return networkBuffer;
         }
         return new DefaultLoadControl.Builder()
@@ -87,15 +94,14 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         media.duration = duration;
         if (networkBuffer == null) return;
         networkBuffer.duration(duration);
-        if (!background && networkBuffer.highRate()) enableParallelReads();
-        else if (prepared) handles.endStartup();
+        enableParallelReads();
     }
 
     private void enableParallelReads() {
-        if (viewer.videoServer == null || viewer.videoRanges == null) return;
-        var current = handles.startup;
-        if (current != null) current.sustain();
-        else handles.startup = viewer.videoServer.startVideo(media, viewer.videoRanges, true, false);
+        if (released || networkBuffer == null || background || handles.paused
+                || viewer.videoServer == null || viewer.videoRanges == null) return;
+        if (handles.startup != null) return;
+        handles.startup = viewer.videoServer.startVideo(media, viewer.videoRanges, handles.policy, false);
     }
 
     void background(boolean hidden) {
@@ -103,17 +109,19 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         background = hidden;
         networkBuffer.visibility(hidden);
         if (hidden) {
-            handles.paused = true;
-            handles.endStartup();
+            pauseReads(true);
             if (handles.index != null) handles.index.stop();
         } else {
-            handles.paused = !player.getPlayWhenReady();
+            pauseReads(!player.getPlayWhenReady());
             updateDuration();
         }
     }
 
     void trimBuffers() {
-        if (networkBuffer != null && !released) networkBuffer.trim();
+        if (networkBuffer != null && !released) {
+            handles.quiet();
+            networkBuffer.trim();
+        }
         if (handles.index != null) handles.index.stop();
     }
 
@@ -192,7 +200,6 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         if (state == Player.STATE_BUFFERING) {
             viewer.waitForVideo();
         } else if (state == Player.STATE_READY) {
-            if (networkBuffer != null && !networkBuffer.highRate()) handles.endStartup();
             viewer.videoLoading(false);
             if (!prepared) {
                 // 不支持的视频轨道可能只留下声音，播放器仍会报告就绪。
@@ -207,6 +214,7 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
                 viewer.prepared(this, this);
             }
         } else if (state == Player.STATE_ENDED && viewer.playback != null) {
+            handles.quiet();
             viewer.playback.complete();
         }
     }
@@ -214,7 +222,6 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
     @Override
     public void onRenderedFirstFrame() {
         if (released || viewer.video != this) return;
-        if (networkBuffer != null && !networkBuffer.highRate()) handles.endStartup();
         firstFrame = true;
         if (!buffering()) viewer.videoLoading(false);
     }
@@ -252,8 +259,16 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         return (int) Math.min(Integer.MAX_VALUE, Math.max(0, player.getDuration()));
     }
     public int getCurrentPosition() { return (int) player.getCurrentPosition(); }
-    public void start() { handles.paused = false; player.play(); }
-    public void pause() { handles.paused = true; player.pause(); }
+    private void pauseReads(boolean paused) {
+        handles.paused = paused;
+        if (handles.policy == null) return;
+        handles.policy.pause(paused);
+        if (paused) handles.quiet();
+        else enableParallelReads();
+    }
+
+    public void start() { pauseReads(background); player.play(); }
+    public void pause() { pauseReads(true); player.pause(); }
     public void volume(float value) { player.setVolume(value); }
     public void onSeek(Runnable done) { seekDone = done; }
 
@@ -262,7 +277,6 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
     }
 
     void seekTo(int target, boolean playing) {
-        if (networkBuffer != null && !networkBuffer.highRate()) handles.endStartup();
         int from = getCurrentPosition();
         // 命中前向缓冲时直接定位，避免选择缓冲区外的下一关键帧。
         boolean buffered = target >= from && target <= player.getBufferedPosition();
@@ -270,8 +284,13 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         player.setSeekParameters(fast ? NEAR_SYNC : SeekParameters.EXACT);
         // 回退可能离开已保留的缓冲区，不能沿用上一次读到片尾的标记。
         if (target < from) loadedToEnd = false;
-        if (networkBuffer != null && !buffered)
+        if (networkBuffer != null && !buffered) {
+            handles.quiet();
+            networkBuffer.reads.seek();
+            if (handles.index != null) handles.index.stop();
+            enableParallelReads();
             viewer.g.net.previews.prioritizeSeek();
+        }
         player.seekTo(target);
         if (media.uri == null) {
             // 在播放器线程处理完定位后检查旧读取。命中缓冲时加载线程没有被中断。

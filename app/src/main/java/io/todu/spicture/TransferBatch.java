@@ -28,12 +28,12 @@ final class TransferBatch {
     private volatile Exception failure;
     private int completed;
 
-    TransferBatch(int width, BooleanSupplier stopped, Progress progress) {
+    TransferBatch(int width, NetworkConcurrency.Transfer limits, BooleanSupplier stopped, Progress progress) {
         this.stopped = stopped;
         this.progress = progress;
         percent = new int[width];
         reads = new TransferRead[width];
-        for (int i = 0; i < width; i++) reads[i] = new TransferRead(this::cancelled, width);
+        for (int i = 0; i < width; i++) reads[i] = new TransferRead(this::cancelled, width, limits);
     }
 
     // 相同名称保持原顺序。大文件独占连接，不与其他文件的预读叠加。

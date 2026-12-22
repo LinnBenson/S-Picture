@@ -101,7 +101,7 @@ final class MediaLoad {
                     boolean waitForDuration = !detail && m.video() && m.duration <= 0;
                     if (!waitForDuration) ready.run();
                     if (detail) {
-                        if (!m.video() && image.getTag() == m && image.getDrawable() != null) {
+                        if (!m.video() && ready(g, m, image)) {
                             image.post(() -> {
                                 if (state.getTag() == token && g.viewer != null) g.viewer.loaded(image);
                             });
@@ -209,24 +209,7 @@ final class MediaLoad {
             return;
         }
         var task = g.io.submit(() -> {
-            Drawable result;
-            try {
-                var source = "file".equals(uri.getScheme())
-                        ? ImageDecoder.createSource(new java.io.File(uri.getPath()))
-                        : ImageDecoder.createSource(g.getContentResolver(), uri);
-                result = ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
-                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                    int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                    item.sourceEdge = Math.max(w, h);
-                    float scale = Math.min((float) width / w, (float) height / h);
-                    if (scale > 0 && scale < 1)
-                        decoder.setTargetSize(Math.max(1, Math.round(w * scale)),
-                                Math.max(1, Math.round(h * scale)));
-                });
-            } catch (java.io.IOException | RuntimeException | OutOfMemoryError unavailable) {
-                result = null;
-            }
-            Drawable decoded = result;
+            Drawable decoded = decode(g, item, uri, width, height);
             Bitmap base = PhotoHdr.baseLayer(decoded);
             g.runOnUiThread(() -> {
                 if (g.isDestroyed() || state.getTag() != this || g.viewer == null) return;
@@ -250,6 +233,27 @@ final class MediaLoad {
             });
         });
         cancel = () -> task.cancel(true);
+    }
+
+    private static Drawable decode(Gallery g, Media item, android.net.Uri uri, int width, int height) {
+        Drawable result;
+        try {
+            var source = "file".equals(uri.getScheme())
+                    ? ImageDecoder.createSource(new java.io.File(uri.getPath()))
+                    : ImageDecoder.createSource(g.getContentResolver(), uri);
+            result = ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                item.sourceEdge = Math.max(w, h);
+                float scale = Math.min((float) width / w, (float) height / h);
+                if (scale > 0 && scale < 1)
+                    decoder.setTargetSize(Math.max(1, Math.round(w * scale)),
+                            Math.max(1, Math.round(h * scale)));
+            });
+        } catch (java.io.IOException | RuntimeException | OutOfMemoryError unavailable) {
+            result = null;
+        }
+        return result;
     }
 
     private static int windowWidth(Gallery g) {
@@ -310,19 +314,82 @@ final class MediaLoad {
         request(smallPhoto(g, item), view, () -> g.root.post(finished), finished);
     }
 
-    // 邻图先显示磁盘缩略图。标准尺寸的静态照片只解码一次，翻页后直接接管该视图。
+    private record Ready(Media item, String version, int width, int height) {}
+
+    static void markReady(Gallery g, Media item, ImageView view) {
+        view.setTag(new Ready(item, item.contentKey(), windowWidth(g), windowHeight(g)));
+    }
+
+    static boolean ready(Gallery g, Media item, ImageView view) {
+        return view.getTag() instanceof Ready frame && frame.item == item && !item.removed
+                && frame.width == windowWidth(g) && frame.height == windowHeight(g)
+                && frame.version.equals(item.contentKey()) && item.uri != null
+                && view.getDrawable() != null && !PhotoHdr.needsOriginal(g, item);
+    }
+
+    private static boolean stillPhoto(Media item) {
+        return item != null && item.uri != null && !item.removed && !item.trash && item.vault == null
+                && ("image/jpeg".equals(item.mime) || "image/bmp".equals(item.mime));
+    }
+
+    static boolean retainable(Gallery g, Media item, ImageView view) {
+        return stillPhoto(item) && !PhotoHdr.needsOriginal(g, item)
+                && view.getDrawable() instanceof android.graphics.drawable.BitmapDrawable bitmap
+                && !PhotoHdr.hasHdr(bitmap) && !bitmap.getBitmap().isRecycled()
+                && bitmap.getBitmap().getAllocationByteCount() <= PhotoBudget.limit();
+    }
+
+    // HDR 屏幕上的 JPEG 要走与详情页相同的系统解码器，不能把普通预览当成最终画面。
+    private static final class Neighbor {
+        java.util.concurrent.Future<?> task;
+    }
+
+    static void cancelNeighbor(ImageView view) {
+        if (view != null && view.getTag() instanceof Neighbor job) {
+            view.setTag(null);
+            if (job.task != null) job.task.cancel(true);
+        }
+    }
+
     static void neighbor(Gallery g, Media item, ImageView view) {
+        if (ready(g, item, view) || view.getTag() instanceof Neighbor) return;
         int w = windowWidth(g), h = windowHeight(g);
-        boolean reusable = item.mime.equals("image/jpeg") && !PhotoHdr.needsOriginal(g, item)
-                && w > 0 && h > 0
-                && (long) w * h <= 2600000 && !item.trash;
+        boolean reusable = stillPhoto(item) && PhotoBudget.fits(w, h, item.width, item.height, PhotoBudget.limit());
+        var job = new Neighbor();
+        view.setTag(job);
+        if (reusable && PhotoHdr.needsOriginal(g, item)) {
+            var uri = item.uri;
+            job.task = g.io.submit(() -> {
+                Drawable decoded = decode(g, item, uri, w, h);
+                g.runOnUiThread(() -> {
+                    if (g.isDestroyed() || view.getTag() != job) return;
+                    view.setTag(null);
+                    if (!(decoded instanceof android.graphics.drawable.BitmapDrawable bitmap)
+                            || !uri.equals(item.uri) || item.removed || w != windowWidth(g) || h != windowHeight(g)
+                            || PhotoHdr.hasHdr(bitmap) || bitmap.getBitmap().getColorSpace() == null
+                            || !bitmap.getBitmap().getColorSpace().isSrgb()) return;
+                    item.checkedSdr = true;
+                    Glide.with(g).clear(view);
+                    view.setImageDrawable(decoded);
+                    markReady(g, item, view);
+                });
+            });
+            return;
+        }
         var next = full(g, item).priority(Priority.LOW);
         if (!reusable) next.override(720, 960);
         else next.disallowHardwareConfig();
         var cached = previewFile(g, item);
         if (cached != null)
             next.thumbnail(Glide.with(g).load(cached).diskCacheStrategy(DiskCacheStrategy.NONE));
-        request(next, view, () -> {}, reusable ? () -> view.setTag(item) : null);
+        request(next, view, () -> {
+            if (view.getTag() == job) view.setTag(null);
+        }, () -> {
+            if (view.getTag() != job) return;
+            view.setTag(null);
+            if (reusable && w == windowWidth(g) && h == windowHeight(g) && retainable(g, item, view))
+                markReady(g, item, view);
+        });
     }
 
     static void cover(Gallery g, Media m, ImageView image, int edge) {

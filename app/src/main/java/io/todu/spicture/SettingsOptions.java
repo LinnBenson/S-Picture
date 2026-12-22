@@ -78,9 +78,29 @@ final class SettingsOptions {
                     value.setText(labels[index]);
                 }));
         previewThreads(card);
+        var video = card(block);
+        var transfer = card(block);
+        for (var setting : NetworkConcurrency.values()) {
+            boolean playback = switch (setting) {
+                case SMB_PLAY, SFTP_PLAY, DAV_PLAY -> true;
+                default -> false;
+            };
+            concurrency(playback ? video : transfer, setting, playback ? R.drawable.ic_play : R.drawable.ic_copy);
+        }
         var connections = option(card(block), "清除连接配置", connectionCount());
         g.taps.bind((View) connections.getParent(), v -> SavedConnection.clear(g,
                 () -> connections.setText(connectionCount())));
+    }
+
+    private void concurrency(LinearLayout card, NetworkConcurrency setting, int icon) {
+        String[] labels = setting.labels();
+        var value = option(card, setting.title, labels[setting.index(g.prefs)]);
+        g.taps.bind((View) value.getParent(), v ->
+                g.sortSheet(setting.title, labels, i -> i == 0 ? R.drawable.ic_grid : icon,
+                        setting.index(g.prefs), index -> {
+                            setting.select(g.prefs, index);
+                            value.setText(labels[index]);
+                        }));
     }
 
     void storage(LinearLayout block) {

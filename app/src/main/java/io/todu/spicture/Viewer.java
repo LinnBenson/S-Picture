@@ -9,9 +9,8 @@ import android.view.*;
 import android.widget.*;
 
 import com.bumptech.glide.Glide;
-import com.bumptech.glide.Priority;
 
-/** 详情页只有一个正在展示的媒体，左右各保留一张低分辨率静态预览。 */
+/** 详情页只有一个正在展示的媒体，左右邻图按内存预算预解码。 */
 final class Viewer {
     final Gallery g;
     final PhotoHdr hdr = new PhotoHdr();
@@ -117,11 +116,15 @@ final class Viewer {
 
     void stop() {
         if (editor != null) editor.detach();
-        clearPage();
+        clearPage(false);
         originals.clear();
     }
 
-    private void clearPage() {
+    private void clearPage(boolean turning) {
+        boolean retain = turning && !resized && animation == null && originals.remember(m, image);
+        MediaLoad.cancelNeighbor(previous);
+        MediaLoad.cancelNeighbor(next);
+        MediaLoad.cancelNeighbor(preview);
         if (animation != null) animation.close();
         animation = null;
         transition.cancel();
@@ -135,7 +138,7 @@ final class Viewer {
         if (info != null) info.remove();
         if (state != null) MediaLoad.unbind(state);
         if (preview != null) preview.animate().cancel();
-        for (ImageView item : new ImageView[] {image, preview, previous, next})
+        for (ImageView item : new ImageView[] {retain ? null : image, preview, previous, next})
             if (item != null && !g.isDestroyed()) Glide.with(g).clear(item);
         previous = next = preview = null;
         stopMovie();
@@ -392,7 +395,8 @@ final class Viewer {
     }
 
     private void show(ImageView incoming) {
-        clearPage();
+        clearPage(incoming != null);
+        MediaLoad.cancelNeighbor(incoming);
         stage.removeAllViews();
         canvas.removeAllViews();
         mediaLayer.removeAllViews();
@@ -423,8 +427,7 @@ final class Viewer {
         if (m.remote != null) heldDownload = DownloadCache.acquire(g, m);
         // 每段视频独立读取初始音量，手动切换静音只影响当前视频。
         muted = m.video() && g.taps.enabled(Playback.OPEN_MUTED);
-        boolean reuse = incoming != null && incoming.getTag() == m && incoming.getDrawable() != null
-                && !PhotoHdr.needsOriginal(g, m);
+        boolean reuse = incoming != null && MediaLoad.ready(g, m, incoming);
         preview = reuse ? null : incoming;
         if (!reuse && preview == null && (m.video() || m.remote != null || !g.recent.source(m))) {
             var cached = new ImageView(g);
@@ -500,12 +503,18 @@ final class Viewer {
     }
 
     void showEmbedded(Bitmap bitmap) {
-        if (image.getDrawable() != null || (preview != null && preview.getDrawable() != null)) return;
+        if (image.getDrawable() != null) return;
+        if (preview != null && preview.getDrawable() != null) {
+            var old = preview.getDrawable();
+            if (Math.max(old.getIntrinsicWidth(), old.getIntrinsicHeight()) * 1.5f
+                    >= Math.max(bitmap.getWidth(), bitmap.getHeight())) return;
+        }
         if (preview == null) {
             preview = new ImageView(g);
             preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
             mediaLayer.addView(preview, 0);
         }
+        Glide.with(g).clear(preview);
         preview.setImageBitmap(bitmap);
     }
 
@@ -760,10 +769,15 @@ final class Viewer {
         if (animation != null) animation.pause();
         if (image != null && image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation)
             animation.stop();
-        originals.pauseAhead();
-        // 停止仍在解码的邻图，已完成的画面交给当前详情页继续持有。
+        originals.trim();
+        MediaLoad.cancelNeighbor(previous);
+        MediaLoad.cancelNeighbor(next);
+        // 后台或低内存时只保留正在显示的照片，系统解码的邻图也要解除引用。
         for (ImageView view : new ImageView[] {previous, next}) {
-            if (view != null && view.getDrawable() == null) Glide.with(g).clear(view);
+            if (view == null || canvas.getTranslationX() != 0) continue;
+            Glide.with(g).clear(view);
+            view.setImageDrawable(null);
+            view.setTag(null);
         }
     }
 
@@ -793,20 +807,12 @@ final class Viewer {
     }
 
     private void loadNeighbor(ImageView view, Media item) {
+        if (item.uri == null && view.getDrawable() == null) MediaLoad.preview(g, item, view);
         if (!m.video() && !item.video() && g.foreground() && item.uri != null) {
-            int w = g.root.getWidth(), h = g.root.getHeight();
-            if (item.remote != null && !"image/webp".equals(item.mime)) {
-                MediaLoad.neighbor(g, item, view);
-                return;
-            }
-            // 小窗口直接复用大图尺寸。大屏限制预览像素，避免三张高分辨率图同时驻留。
-            if (item.mime.equals("image/jpeg") && !PhotoHdr.needsOriginal(g, item)
-                    && w > 0
-                    && h > 0
-                    && (long) w * h <= 1250000)
-                MediaLoad.full(g, item).priority(Priority.LOW).into(view);
-            else if (view.getTag() != originals)
-                MediaLoad.smallPhoto(g, item).into(view);
+            if (MediaLoad.ready(g, item, view)) return;
+            if ((item.remote != null && !"image/webp".equals(item.mime)) || "image/jpeg".equals(item.mime)
+                    || "image/bmp".equals(item.mime)) MediaLoad.neighbor(g, item, view);
+            else if (view.getTag() != originals) MediaLoad.smallPhoto(g, item).into(view);
         }
     }
 

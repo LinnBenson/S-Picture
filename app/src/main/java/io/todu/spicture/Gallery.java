@@ -823,6 +823,8 @@ public class Gallery extends Screen {
         boolean stop = generating.active(key);
         if (remote && !inside) entries.add(stop ? new Entry("停止生成缩略图", R.drawable.ic_stop)
                 : new Entry("生成缩略图", R.drawable.ic_grid));
+        int clearThumbnails = entries.size();
+        if (remote && !inside) entries.add(new Entry("清除缩略图缓存", R.drawable.ic_trash));
         if (remote) entries.add(new Entry("移除网络相册", R.drawable.ic_remove));
         int resetCover = entries.size();
         if (!inside && AlbumCovers.hasLocalCover(this, key))
@@ -833,6 +835,10 @@ public class Gallery extends Screen {
                 i -> menuDrawable(entries.get(i).icon()),
                 subfolders,
                 index -> {
+                    if (remote && !inside && index == clearThumbnails) {
+                        security.prompt(key, () -> generating.confirmClear(key));
+                        return;
+                    }
                     if (index == resetCover) {
                         AlbumCovers.resetLocal(this, key);
                         return;
