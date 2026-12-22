@@ -25,7 +25,7 @@ final class ServerUpload {
             try {
                 extra = (ChannelSftp) channel.getSession().openChannel("sftp");
                 extra.connect(12000);
-                extras.add(new ServerUpload(server, extra, directory));
+                extras.add(new ServerUpload(server, extra, directory, conflicts));
             } catch (com.jcraft.jsch.JSchException | IOException unavailable) {
                 if (extra != null) extra.disconnect();
                 limited = true;
@@ -39,8 +39,7 @@ final class ServerUpload {
     }
 
     // 只在本批次复用已确认的冲突位置，候选名称仍需向服务器确认。
-    private final java.util.concurrent.ConcurrentHashMap<String, Integer> conflicts =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer> conflicts;
 
     boolean smbTarget() {
         return channel == null && server.dav == null;
@@ -55,6 +54,13 @@ final class ServerUpload {
     }
 
     ServerUpload(Server server, ChannelSftp channel, String directory) throws IOException {
+        this(server, channel, directory, new java.util.concurrent.ConcurrentHashMap<>());
+    }
+
+    // 同一上传任务的各 SFTP 通道共用已确认的重名位置，最终选名仍由服务器确认。
+    private ServerUpload(Server server, ChannelSftp channel, String directory,
+            java.util.concurrent.ConcurrentHashMap<String, Integer> conflicts) throws IOException {
+        this.conflicts = conflicts;
         this.server = server;
         this.channel = channel;
         this.directory = directory;

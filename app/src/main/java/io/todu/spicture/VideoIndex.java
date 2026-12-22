@@ -55,18 +55,22 @@ final class VideoIndex {
             stopped = true;
             return;
         }
+        int limit = (int) Math.min(capacity, ranges.cachedTail(length) - offset);
+        if (limit < 8) {
+            stopped = true;
+            return;
+        }
         start = offset;
         pending = true;
         try {
-            WORKERS.execute(() -> load(server, path, length));
+            WORKERS.execute(() -> load(server, path, length, limit));
         } catch (RejectedExecutionException busy) {
             pending = false;
         }
     }
 
-    private void load(Server server, String path, long length) {
+    private void load(Server server, String path, long length, int limit) {
         try (var source = server.source(path, length, signal)) {
-            int limit = (int) Math.min(capacity, length - start);
             byte[] block = new byte[limit];
             int used = 0;
             while (!stopped && used < limit) {

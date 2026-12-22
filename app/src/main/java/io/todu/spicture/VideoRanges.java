@@ -51,6 +51,18 @@ final class VideoRanges {
         return VideoIndex.locate(java.nio.ByteBuffer.wrap(bytes[0], 0, lengths[0]), fileSize);
     }
 
+    // 尾部已有连续缓存时，索引预取只补齐前面的缺口。
+    synchronized long cachedTail(long end) {
+        long before;
+        do {
+            before = end;
+            for (int i = 0; i < lengths.length; i++) {
+                if (starts[i] < end && starts[i] + lengths[i] >= end) end = starts[i];
+            }
+        } while (before != end);
+        return end;
+    }
+
     synchronized boolean contains(long position) {
         for (int i = 0; i < lengths.length; i++)
             if (position >= starts[i] && position - starts[i] < lengths[i]) return true;

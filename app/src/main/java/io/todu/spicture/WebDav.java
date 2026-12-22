@@ -112,26 +112,87 @@ final class WebDav {
                 if (resource != null) result.add(resource);
             }
         }
-        // 先释放目录响应，再单独补查缺少长度的媒体，不为普通文档发送请求。
-        var it = result.listIterator();
-        while (it.hasNext()) {
-            var entry = it.next().entry;
+        // 普通目录没有缺失项。只在确实需要补查时才安排请求。
+        int pending = -1;
+        boolean parallel = false;
+        boolean checked = false;
+        boolean missing = false;
+        for (int i = 0; i < result.size(); i++) {
+            var entry = result.get(i).entry;
             if (entry.size() >= 0) continue;
-            if (!children || entry.mime() != null) {
-                try (var head = send(request(children ? path + entry.name() : path).head(), signal)) {
-                    long size = DavProperties.length(head.header("Content-Length"));
-                    if (head.code() == 200 && size >= 0) {
-                        it.set(new Resource(new Server.Entry(entry.name(), false, entry.time(),
-                                size, entry.tag()), entry.tag()));
-                        continue;
-                    }
-                } catch (IOException failure) {
-                    if (closed || Thread.currentThread().isInterrupted()) throw failure;
-                }
+            missing = true;
+            if (children && entry.mime() == null) {
+                result.set(i, null);
+                continue;
             }
-            it.remove();
+            if (!checked) {
+                long start = System.nanoTime();
+                Resource first = supplement(children ? path + entry.name() : path, entry, signal);
+                result.set(i, first);
+                parallel = children && signal == null && first != null && System.nanoTime() - start >= 20_000_000L;
+                checked = true;
+            } else if (!parallel) {
+                result.set(i, supplement(children ? path + entry.name() : path, entry, signal));
+            } else if (pending < 0) {
+                pending = i;
+            } else {
+                parallel = supplementPair(path, result, pending, i);
+                pending = -1;
+            }
         }
+        if (pending >= 0) {
+            var entry = result.get(pending).entry;
+            result.set(pending, supplement(path + entry.name(), entry, signal));
+        }
+        if (missing) result.removeIf(Objects::isNull);
         return result;
+    }
+
+    // 只给慢目录增加一路补查。目录线程退出等待时，同时撤销排队任务和已发出的请求。
+    private boolean supplementPair(String path, ArrayList<Resource> result, int a, int b) throws Exception {
+        var left = result.get(a).entry;
+        var right = result.get(b).entry;
+        var signal = new ReadCancellation(() -> closed);
+        var task = new java.util.concurrent.FutureTask<>(() -> supplement(path + left.name(), left, signal, true));
+        client.dispatcher().executorService().execute(task);
+        Resource first;
+        Resource second;
+        try {
+            second = supplement(path + right.name(), right, null, true);
+            first = task.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException();
+        } finally {
+            if (task.cancel(true)) signal.abort();
+        }
+        // 只有临时故障才串行补查一次，权限、路径和方法错误沿用原有过滤规则。
+        boolean retryLeft = first != null && first.entry.size() < 0;
+        boolean retryRight = second != null && second.entry.size() < 0;
+        result.set(a, retryLeft ? supplement(path + left.name(), left, null) : first);
+        result.set(b, retryRight ? supplement(path + right.name(), right, null) : second);
+        return !retryLeft && !retryRight && first != null && second != null;
+    }
+
+    private Resource supplement(String path, Server.Entry entry, ReadCancellation signal) throws IOException {
+        return supplement(path, entry, signal, false);
+    }
+
+    private Resource supplement(String path, Server.Entry entry, ReadCancellation signal, boolean parallel)
+            throws IOException {
+        if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        try (var head = send(request(path).head(), signal)) {
+            long size = DavProperties.length(head.header("Content-Length"));
+            if (head.code() == 200 && size >= 0)
+                return new Resource(new Server.Entry(entry.name(), false, entry.time(), size, entry.tag()), entry.tag());
+            // 保留未知长度作为串行回退标记，不交给相册。
+            if (parallel && head.code() == 503 && head.header("Retry-After") == null)
+                return new Resource(entry, entry.tag());
+        } catch (IOException failure) {
+            if (closed || Thread.currentThread().isInterrupted()) throw failure;
+            if (parallel) return new Resource(entry, entry.tag());
+        }
+        return null;
     }
 
     // 只采纳当前目录的直接子项。所有请求都从原连接地址重建，绝不直接访问返回的链接。
@@ -141,13 +202,15 @@ final class WebDav {
         String href = props.href;
         var link = href == null ? null : target.resolve(href);
         if (link == null) return null;
-        var parts = new ArrayList<>(link.pathSegments());
-        if (parts.get(parts.size() - 1).isEmpty()) parts.remove(parts.size() - 1);
+        var parts = link.pathSegments();
+        int count = parts.size();
+        if (parts.get(count - 1).isEmpty()) count--;
         var expected = target.pathSegments();
-        if (parts.size() != expected.size() || parts.isEmpty()) return null;
-        int prefix = children ? parts.size() - 1 : parts.size();
-        if (!parts.subList(0, prefix).equals(expected.subList(0, prefix))) return null;
-        String name = parts.get(parts.size() - 1);
+        if (count == 0 || count != expected.size()) return null;
+        int prefix = children ? count - 1 : count;
+        for (int i = 0; i < prefix; i++)
+            if (!parts.get(i).equals(expected.get(i))) return null;
+        String name = parts.get(count - 1);
         if (name.isEmpty() || name.contains("/") || name.contains("\\")
                 || (children && name.startsWith("."))) return null;
         return new Resource(new Server.Entry(name, props.folder, props.time,

@@ -61,11 +61,16 @@ final class SeekController {
     }
 
     void endDrag(int position) {
+        boolean pausedForDrag = dragging;
         dragging = false;
-        seek(position);
+        seek(position, pausedForDrag);
     }
 
     void seek(int position) {
+        seek(position, dragging);
+    }
+
+    private void seek(int position, boolean alreadyPaused) {
         ended = false;
         if (seeking) {
             // 松手位置与正在解码的目标相同时，不再重复定位。
@@ -74,7 +79,8 @@ final class SeekController {
         }
         seeking = true;
         inFlight = position;
-        output.pausePlayer();
+        // 开始拖动时已暂停，松手时不再重复清空预读和刷新控件。
+        if (!alreadyPaused) output.pausePlayer();
         output.seekFrame(position);
     }
 

@@ -27,6 +27,7 @@ final class OriginalWindow {
     private boolean started;
     private int lastIndex = -1, direction = 1;
     private long lastTurn, delay;
+    private boolean turned;
     private final ArrayDeque<Media> remote = new ArrayDeque<>();
     private final Runnable start = this::startAhead;
 
@@ -44,15 +45,22 @@ final class OriginalWindow {
     void focus(int index) {
         stopScheduling();
         long now = android.os.SystemClock.uptimeMillis();
-        if (lastIndex >= 0 && index != lastIndex) direction = Integer.compare(index, lastIndex);
+        int delta = index - lastIndex;
+        boolean adjacent = lastIndex >= 0 && Math.abs(delta) == 1;
+        boolean continuing = turned && adjacent && delta == direction && now - lastTurn < 2500;
+        turned = adjacent;
+        if (lastIndex >= 0 && delta != 0) direction = Integer.signum(delta);
         delay = lastIndex >= 0 && now - lastTurn < 280 ? 180 : 40;
         lastIndex = index;
         lastTurn = now;
         current = gallery.photos.get(index);
         neighbors.clear();
-        // 按距离由近到远，视频占一个位置，不向窗口外补齐。
+        // 连续同向翻页时只调整窗口内的顺序，仍保留反向邻图。
+        boolean forward = continuing && current.remote != null && distance >= 2;
         for (int step = 1; step <= distance; step++) {
             include(index + direction * step);
+            if (forward && step == 1) continue;
+            if (forward && step == 2) include(index - direction);
             include(index - direction * step);
         }
         cancellations.entrySet().removeIf(entry -> {
