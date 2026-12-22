@@ -89,7 +89,11 @@ final class VideoRanges {
 
     private int page(long position, int reserved) {
         if (reserved == 0 && position == 0) return 0;
-        if (position < (long) reserved * BLOCK) return (int) (position / BLOCK);
+        if (position < (long) reserved * BLOCK) {
+            int slot = (int) (position / BLOCK);
+            // 解析器跳到同页后半段时借用轮转页，保留已读的连续文件头。
+            if (lengths[slot] == 0 || position <= starts[slot] + lengths[slot]) return slot;
+        }
         if (reserved > 0 && position >= fileSize - (long) reserved * BLOCK)
             return bytes.length - 1 - (int) ((fileSize - position - 1) / BLOCK);
         if (last >= reserved && last < bytes.length - reserved && lengths[last] < BLOCK

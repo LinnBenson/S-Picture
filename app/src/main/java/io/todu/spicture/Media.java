@@ -10,6 +10,8 @@ import java.util.*;
 final class Media {
     final String name, folder, path, mime;
     final long time, size;
+    // 没有拍摄时间时列表用修改时间排序，还原时不能把它写成拍摄时间。
+    boolean hasCaptureTime;
     final int width, height;
     volatile int sourceEdge;
     // 仅在当前文件版本经系统原图解码后复用普通预览。
@@ -186,6 +188,7 @@ final class Media {
                                 c.getInt(rotate ? 7 : 8),
                                 c.getInt(9) != 0,
                                 c.getInt(10) != 0);
+                item.hasCaptureTime = taken > 0;
                 item.duration = c.getLong(13);
                 item.modified = c.getLong(14);
                 result.add(item);

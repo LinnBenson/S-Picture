@@ -11,7 +11,8 @@ import java.util.function.Predicate;
 final class CacheCleanup {
     private static final Predicate<String> DOWNLOAD = name -> name.startsWith("remote-");
     private static final Predicate<String> TEMP = name -> name.startsWith("dir-index-") || name.startsWith("cover-net")
-            || name.startsWith("cover-thumb-") || name.startsWith("motion-") || DOWNLOAD.test(name);
+            || name.startsWith("cover-thumb-") || name.startsWith("motion-")
+            || name.startsWith("incoming-") || DOWNLOAD.test(name);
 
     private static volatile long revision;
     private static volatile boolean clearing;

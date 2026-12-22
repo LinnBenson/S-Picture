@@ -225,7 +225,8 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
         resumeRatios();
         if (network && current()) {
             var queue = tiles.g.net.previews;
-            if (direction != 0) queue.stopNearby();
+            if (fast) queue.stopNearby();
+            else if (direction != 0) queue.clearQueuedPreviews();
             if (!fast) queue.scrolling(false);
             grid.removeCallbacks(forward);
             grid.removeCallbacks(idle);

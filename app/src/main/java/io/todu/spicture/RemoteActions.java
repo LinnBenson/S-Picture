@@ -21,13 +21,9 @@ final class RemoteActions {
     }
 
     // 只复用当前媒体对象持有的完整原件，打开文件后即使缓存被清理也可继续读取。
-    static InputStream transferInput(Gallery g, Server server, Media item, ReadCancellation signal)
+    static InputStream transferInput(Gallery g, Server server, Media item, TransferRead transfer)
             throws Exception {
-        return transferInput(g, server, item, signal, null);
-    }
-
-    static InputStream transferInput(Gallery g, Server server, Media item, ReadCancellation signal,
-            TransferRead transfer) throws Exception {
+        var signal = transfer.signal;
         if (signal.getAsBoolean()) throw new InterruptedIOException();
         File cached = item.size > 0 && (item.time > 0 || WebDav.strong(item.remoteTag))
                 ? DownloadCache.acquire(g, item) : null;
@@ -60,13 +56,7 @@ final class RemoteActions {
             }
         }
         if (signal.getAsBoolean()) throw new InterruptedIOException();
-        if (transfer != null) return transfer.open(server, item);
-        var source = server.source(item.remote, item.size, signal).observe(item);
-        return new FilterInputStream(source.input()) {
-            @Override public void close() throws IOException {
-                source.close();
-            }
-        };
+        return transfer.open(server, item);
     }
 
     static void share(Gallery g, Media item) {

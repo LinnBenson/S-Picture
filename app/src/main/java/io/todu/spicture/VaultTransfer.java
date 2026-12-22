@@ -19,8 +19,10 @@ final class VaultTransfer {
     private final TextView label;
     private final ProgressBar bar;
     private volatile boolean cancelled;
-    private final ReadCancellation read = new ReadCancellation(this::stopped);
+    private final NetworkConcurrency.Transfer limits;
+    private volatile TransferBatch active;
     private int completed, fallback;
+    private boolean originalDenied;
 
     VaultTransfer(Gallery g, List<Media> items, boolean restore) {
         this.g = g;
@@ -29,7 +31,8 @@ final class VaultTransfer {
         source = g.net.server;
         album = items.get(0).remote == null ? "" : g.album;
         data = album.isEmpty() ? "" : g.prefs.getString(album, "");
-        destination = restore ? new VaultRestore(g, this::stopped) : null;
+        limits = new NetworkConcurrency.Transfer(g.prefs);
+        destination = restore ? new VaultRestore(g, this::stopped, limits) : null;
         sheet = g.sheet();
         label = g.label("", 15, false);
         bar = new ProgressBar(g, null, android.R.attr.progressBarStyleHorizontal);
@@ -56,7 +59,8 @@ final class VaultTransfer {
         body.addView(bar, -1, g.dp(24));
         sheet.setOnCancelListener(d -> {
             cancelled = true;
-            read.abort();
+            var batch = active;
+            if (batch != null) batch.abort();
             if (destination != null) destination.abort();
         });
         sheet.present(body, false);
@@ -68,40 +72,82 @@ final class VaultTransfer {
         return cancelled || g.isDestroyed() || Thread.currentThread().isInterrupted();
     }
 
-    private TransferBytes transfer(Media item) {
-        int index = completed;
-        return new TransferBytes(item.size, true, this::stopped).report((percent, check) -> {
-            int progress = (int) ((index * 200L + (check ? 100 : 0) + percent) / (2L * items.size()));
-            g.runOnUiThread(() -> {
-                if (!sheet.isShowing()) return;
-                label.setText((index + 1) + " / " + items.size() + "   "
-                        + (check ? "校验 " : "") + percent + "%");
-                bar.setProgress(progress);
-            });
+    private void report(int sum, int slot, int value) {
+        int index = completed + slot;
+        boolean upload = restore && !items.get(index).vault.album().isEmpty();
+        int units = upload ? 100 : 200;
+        int progress = (int) ((completed * (long) units + sum) / ((long) units * items.size()));
+        g.runOnUiThread(() -> {
+            if (!sheet.isShowing()) return;
+            label.setText((index + 1) + " / " + items.size() + "   "
+                    + (value > 100 ? "校验 " + (value - 100) : value) + "%");
+            bar.setProgress(progress);
         });
+    }
+
+    private void addLocal(Media item, TransferBytes bytes) throws Exception {
+        var resolver = g.getContentResolver();
+        try (var file = VaultStore.original(resolver, item.uri);
+             var input = file.createInputStream()) {
+            long modified = PhotoTimes.modified(resolver, item, file.getParcelFileDescriptor());
+            VaultStore.add(g, item, input, "", "", modified, bytes);
+        } catch (SecurityException | UnsupportedOperationException failure) {
+            originalDenied = !MediaManagement.originalAllowed(g);
+            throw failure;
+        }
+    }
+
+    private void addRemote(Media item, String identity, TransferRead read, TransferBytes bytes) throws Exception {
+        try (var input = RemoteActions.transferInput(g, source, item, read)) {
+            VaultStore.add(g, item, input, album, identity, item.time, bytes);
+        }
+    }
+
+    private void restoreItem(Media item, int slot, int width, TransferRead read, TransferBytes bytes) throws Exception {
+        boolean local = destination.write(item, slot, width, read, bytes);
+        item.vault.remove();
+        if (local) {
+            synchronized (this) { fallback++; }
+        }
+    }
+
+    // 任务组全部收尾后才能更换还原目录。中断时也要统计已经安全发布的文件。
+    private void networkGroup(int width, String identity) throws Exception {
+        int first = completed;
+        var batch = new TransferBatch(width, limits, this::stopped, !restore, this::report);
+        active = batch;
+        try {
+            batch.run(items, first, (index, read, bytes) -> {
+                Media item = items.get(index);
+                if (restore) restoreItem(item, index - first, width, read, bytes);
+                else addRemote(item, identity, read, bytes);
+            });
+        } finally {
+            completed += batch.completed();
+            active = null;
+        }
     }
 
     private void run() {
         boolean success = false;
         try (var target = destination) {
             String identity = album.isEmpty() ? "" : AlbumSource.vault(g, album, data);
-            for (Media item : items) {
-                if (stopped()) break;
-                if (restore) {
-                    if (target.write(item, () -> transfer(item))) fallback++;
-                    item.vault.remove();
-                } else if (item.remote == null) {
-                    try (var input = g.getContentResolver().openInputStream(item.uri)) {
-                        VaultStore.add(g, item, input, "", "", transfer(item));
-                    }
+            while (completed < items.size() && !stopped()) {
+                Media item = items.get(completed);
+                if (restore && !item.vault.album().isEmpty()) {
+                    networkGroup(target.prepare(items, completed), identity);
+                } else if (!album.isEmpty()) {
+                    networkGroup(Math.min(limits.files(false), TransferBatch.width(items, completed)), identity);
                 } else {
-                    try (var input = RemoteActions.transferInput(g, source, item, read)) {
-                        var bytes = transfer(item);
-                        VaultStore.add(g, item, input, album, identity, bytes);
-                        if (source.sftp() || source.dav != null) bytes.remember(item);
-                    }
+                    // 本机原件仍逐个处理，不为本地加密创建网络通道。
+                    var bytes = new TransferBytes(item.size, true, this::stopped).report((percent, check) -> {
+                        int value = (check ? 100 : 0) + percent;
+                        report(value, 0, value);
+                    });
+                    if (restore) restoreItem(item, 0, 1, null, bytes);
+                    else addLocal(item, bytes);
+                    completed++;
                 }
-                completed++;
             }
             if (!restore && album.isEmpty() && !stopped()) AlbumTransfer.checkLocalSources(g, items);
             success = !stopped() && completed == items.size();
@@ -132,13 +178,14 @@ final class VaultTransfer {
             return;
         }
         if (!success || !visible || cancelled || (album.isEmpty() && !g.foreground())) {
-            String reason = cancelled ? "已取消" : "加密或校验未完成";
+            String reason = cancelled ? "已取消" : originalDenied ? "需允许读取照片位置才能保留完整原件" : "加密或校验未完成";
             g.toast(reason + (completed > 0 ? "，已加密 " + completed + " 项" : "") + "，原件已保留");
             return;
         }
         if (!album.isEmpty()) {
-            if (source == g.net.server && album.equals(g.album) && data.equals(g.prefs.getString(album, null)))
-                g.net.removeEncryptedSources(items);
+            if (g.foreground() && source == g.net.server && album.equals(g.album)
+                    && data.equals(g.prefs.getString(album, null)))
+                g.net.confirmEncryptedSourceDeletion(items);
             else g.toast("已加密，服务器原件已保留");
             return;
         }
@@ -146,7 +193,7 @@ final class VaultTransfer {
             var uris = new ArrayList<Uri>();
             for (var item : items) uris.add(item.uri);
             var request = MediaStore.createDeleteRequest(g.getContentResolver(), uris);
-            g.toast("已加密，取消删除可保留本机原件");
+            g.toast("已加密");
             new Actions(g, items.get(0)).confirm(request, () -> {
                 g.discardLocal(items);
                 g.selection.clear();

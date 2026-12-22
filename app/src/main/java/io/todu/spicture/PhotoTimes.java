@@ -19,15 +19,17 @@ import java.util.Locale;
 /** 拍摄时间属于照片内容，修改时间属于文件。网络原片的本机缓存时间没有参考意义。 */
 final class PhotoTimes {
     static long modified(ContentResolver resolver, Media item) {
-        if (item.remote != null || item.vault != null) return item.time;
+        if (item.vault != null) return item.vault.modified();
+        if (item.remote != null) return item.time;
         try (var file = resolver.openFileDescriptor(item.uri, "r")) {
-            if (file != null) {
-                long time = fileTime(file);
-                if (time > 0) return time;
-            }
+            if (file != null) return modified(resolver, item, file);
         } catch (Exception unavailable) {
             // 有些提供方只返回管道，再查询媒体库的秒级时间。
         }
+        return indexedTime(resolver, item);
+    }
+
+    private static long indexedTime(ContentResolver resolver, Media item) {
         String column = MediaStore.MediaColumns.DATE_MODIFIED;
         try (var rows = resolver.query(item.uri, new String[]{column}, null, null, null)) {
             if (rows != null && rows.moveToFirst()) return rows.getLong(0) * 1000L;
@@ -35,6 +37,17 @@ final class PhotoTimes {
             // 原修改时间未知时，不用拍摄时间替代。
         }
         return 0;
+    }
+
+    // 导入加密相册时优先复用已经打开的原件，正常文件无需再次访问提供方。
+    static long modified(ContentResolver resolver, Media item, ParcelFileDescriptor file) {
+        try {
+            long time = fileTime(file);
+            if (time > 0) return time;
+        } catch (ErrnoException ignored) {
+            // 非普通文件沿用媒体库的修改时间。
+        }
+        return indexedTime(resolver, item);
     }
 
     private static long fileTime(ParcelFileDescriptor file) throws ErrnoException {

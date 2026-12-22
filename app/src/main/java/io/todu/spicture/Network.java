@@ -1147,7 +1147,7 @@ final class Network {
         if (candidate == null) return;
         var entry = new Server.Entry(candidate.name, false, candidate.time, candidate.size);
         Media source = candidate;
-        if (NetworkCover.write(g, session.server, candidate.path, entry, target, false, false,
+        if (NetworkCover.write(g, session.server, candidate.path, entry, target,
                 () -> source.removed || generation != session.token))
             NetworkCover.publish(g, key, session.data, target);
     }
@@ -1171,7 +1171,7 @@ final class Network {
                     if (!match.directory() || !session.server.canDescend(name)) return;
                     dir += name + "/";
                 } else if (!match.directory() && match.mime() != null
-                        && NetworkCover.write(g, session.server, dir, match, chosen, false, false,
+                        && NetworkCover.write(g, session.server, dir, match, chosen,
                                 () -> generation != session.token)) {
                     NetworkCover.publish(g, session.key, session.data, chosen);
                 }
@@ -1389,8 +1389,8 @@ final class Network {
         prepareDelete(items, destination, false);
     }
 
-    // 仅由加密任务在整批回读校验通过后调用，用户已在导入前确认删除服务器原件。
-    void removeEncryptedSources(List<Media> items) {
+    // 整批加密并回读校验通过后，再询问是否删除服务器原件。
+    void confirmEncryptedSourceDeletion(List<Media> items) {
         prepareDelete(items, null, true);
     }
 
@@ -1431,12 +1431,10 @@ final class Network {
             var message = fileProgress("正在删除服务器文件");
             transfers().execute(() -> deleteFiles(current, dir, key, token, items, message, encrypted, copied));
         };
-        if (encrypted) {
-            remove.run();
-            return;
-        }
         String target = items.size() == 1 ? "「" + items.get(0).remote.substring(dir.length()) + "」" : "选中的 " + items.size() + " 项";
-        String messageText = copied
+        String messageText = encrypted
+                ? target + "已加密。删除后无法恢复服务器原件，取消则保留两份。"
+                : copied
                 ? target + "已复制到" + destination + "。\n确认后将永久删除服务器原件，取消则保留两份。"
                 : "将从服务器删除" + target + "，不会移入本机回收站，无法在应用内恢复。";
         g.prompt(copied ? "完成移动" : "删除服务器原件？",

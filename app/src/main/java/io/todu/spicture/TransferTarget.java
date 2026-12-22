@@ -9,6 +9,7 @@ final class TransferTarget {
     private final SavedConnection album;
     private final BiConsumer<Server, String> selected;
     private DirectoryPicker picker;
+    private AppSheet connecting;
     private Server server;
     private final boolean browseServer;
     private String root;
@@ -43,20 +44,27 @@ final class TransferTarget {
         }
         server = new Server(album.endpoints(), album.literal());
         g.net.uploadServer = server;
-        g.security.prompt(album.key(), () -> picker = new DirectoryPicker(g,
-                album.ssh() || album.endpoint().base() != null, root, this::load, path -> {
-                    if (loading || cancelled || !picker.visible()) return;
-                    picker.dismiss();
-                    g.security.prompt(album.key(), () -> selected.accept(server, path));
-                }, this::cancel));
-        picker.allowCreation(this::createFolder);
+        g.security.prompt(album.key(), () -> {
+            if (g instanceof ShareReceiver) {
+                // 分享直接写入已选相册，不枚举服务器目录。
+                connecting = g.sheet();
+                connecting.setOnCancelListener(d -> cancel());
+                connecting.present(g.sheetBody(connecting, "正在连接"), false);
+            } else {
+                picker = new DirectoryPicker(g, album.ssh() || album.endpoint().base() != null,
+                        root, this::load, path -> {
+                            if (!loading && active()) select(path);
+                        }, this::cancel);
+                picker.allowCreation(this::createFolder);
+            }
+        });
         loading = true;
         g.io.execute(() -> {
             NetworkLogin secret = entered == null ? album.login(g) : entered;
             if (secret == null) {
                 g.runOnUiThread(() -> {
                     if (!active()) return;
-                    picker.dismiss();
+                    dismissTarget();
                     cancel();
                     g.security.prompt(album.key(), () -> new TransferTarget(g, album, browseServer, selected).promptLogin());
                 });
@@ -68,15 +76,29 @@ final class TransferTarget {
                     if (cancelled || g.isDestroyed()) return;
                     server.connect(g, album.ssh(), album.user(), secret);
                 }
-                read(browseServer ? "/" : initial, browseServer && !initial.equals("/") ? initial : null);
+                if (connecting == null) read(root, browseServer && !initial.equals("/") ? initial : null);
+                else g.runOnUiThread(() -> {
+                    if (active()) select(root);
+                });
             } catch (Exception error) {
                 fail("目标相册连接失败");
             }
         });
     }
 
+    private void select(String path) {
+        dismissTarget();
+        g.security.prompt(album.key(), () -> selected.accept(server, path));
+    }
+
+    private void dismissTarget() {
+        if (connecting != null) connecting.dismiss();
+        else picker.dismiss();
+    }
+
     private boolean active() {
-        return !cancelled && !g.isDestroyed() && picker.visible();
+        return !cancelled && !g.isDestroyed() && !g.isFinishing()
+                && (connecting != null ? connecting.isShowing() : picker.visible());
     }
 
     private void load(String path) {
@@ -141,8 +163,8 @@ final class TransferTarget {
         g.runOnUiThread(() -> {
             if (!active()) return;
             loading = false;
-            if (!picker.restore()) {
-                picker.dismiss();
+            if (connecting != null || !picker.restore()) {
+                dismissTarget();
                 cancel();
             }
             g.toast(message);

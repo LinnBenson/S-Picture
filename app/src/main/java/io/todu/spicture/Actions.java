@@ -41,39 +41,6 @@ final class Actions {
         body.addView(row, -1, -2);
     }
 
-    // 原图可能来自外部存储，详情面板先显示媒体库已有信息。
-    void metadata(LinearLayout body) {
-        LinearLayout extra = g.box(true);
-        body.addView(extra, -1, -2);
-        g.io.execute(
-                () -> {
-                    try (InputStream input = resolver.openInputStream(m.uri)) {
-                        var exif = new android.media.ExifInterface(input);
-                        String model = exif.getAttribute("Model");
-                        double aperture = exif.getAttributeDouble("FNumber", 0);
-                        double seconds = exif.getAttributeDouble("ExposureTime", 0);
-                        int iso = exif.getAttributeInt("ISOSpeedRatings", 0);
-                        StringJoiner params = new StringJoiner("    ");
-                        if (aperture > 0) params.add("ƒ/" + aperture);
-                        if (seconds > 0)
-                            params.add(
-                                    (seconds < 1
-                                                    ? "1/" + Math.round(1 / seconds)
-                                                    : String.valueOf(seconds))
-                                            + " 秒");
-                        if (iso > 0) params.add("ISO " + iso);
-                        g.runOnUiThread(
-                                () -> {
-                                    if (g.isDestroyed()) return;
-                                    if (model != null) detail(extra, R.drawable.ic_camera, model);
-                                    if (params.length() > 0)
-                                        detail(extra, R.drawable.ic_exposure, params.toString());
-                                });
-                    } catch (Exception ignored) {
-                    }
-                });
-    }
-
     LinearLayout details() {
         var facts = g.box(true);
         facts.setPadding(g.dp(16), 0, g.dp(16), g.dp(12));
@@ -82,19 +49,17 @@ final class Actions {
         g.pad(filename, 6, 4);
         filename.setEllipsize(android.text.TextUtils.TruncateAt.END);
         facts.addView(filename);
-        detail(
-                facts,
-                R.drawable.ic_date,
-                android.text.format.DateFormat.format("yyyy.MM.dd · HH:mm:ss", m.time)
-                        .toString());
+        if (m.video() && m.vault == null) {
+            detail(facts, R.drawable.ic_date, android.text.format.DateFormat
+                    .format("yyyy.MM.dd · HH:mm:ss", m.time).toString());
+        } else MediaDetails.load(this, facts);
         g.divider(facts, 6);
         String size = android.text.format.Formatter.formatFileSize(g, m.size);
         String format = m.mime.substring(m.mime.lastIndexOf('/') + 1).toUpperCase(Locale.ROOT);
         if (m.live()) format += m.pairedVideo == null ? " + MP4" : " + MOV";
         detail(facts, R.drawable.ic_file, format + "  ·  " + size);
         if (m.width > 0) detail(facts, R.drawable.ic_size, m.width + " × " + m.height);
-        detail(facts, R.drawable.ic_folder, m.path);
-        if (!m.video()) metadata(facts);
+        detail(facts, R.drawable.ic_folder, m.vault == null ? m.path : m.vault.path());
         return facts;
     }
 
@@ -366,6 +331,13 @@ final class Actions {
         values.put("relative_path", path);
         values.put("_display_name", m.name);
         values.put("mime_type", m.mime);
+        long modified = 0;
+        if (m.vault != null) {
+            // 老记录只存了一个相册时间，缺少独立修改时间时沿用它，避免还原日期变成今天。
+            modified = m.vault.modified() > 0 ? m.vault.modified() : m.time;
+            if (m.vault.taken() > 0) values.put(MediaStore.MediaColumns.DATE_TAKEN, m.vault.taken());
+            if (m.favorite) values.put(MediaStore.MediaColumns.IS_FAVORITE, 1);
+        }
         values.put("is_pending", 1);
         Uri dest =
                 resolver.insert(
@@ -376,11 +348,15 @@ final class Actions {
         if (dest == null || dest.equals(m.uri)) throw new IllegalStateException("未创建副本");
         // 写入、关闭、发布任一步失败都只回滚本次插入的目标记录。
         try {
-            try (OutputStream out = resolver.openOutputStream(dest)) {
+            var file = resolver.openFileDescriptor(dest, "w");
+            if (file == null) throw new IOException("无法打开目标文件");
+            try (var out = new ParcelFileDescriptor.AutoCloseOutputStream(file)) {
                 bytes.copy(input, out);
+                PhotoTimes.restore(file, modified);
             }
             if (verifyTarget) {
-                try (var check = resolver.openInputStream(dest)) {
+                try (var original = VaultStore.original(resolver, dest);
+                     var check = original.createInputStream()) {
                     bytes.verify(check);
                 }
             }
@@ -388,6 +364,7 @@ final class Actions {
             values.clear();
             values.put("is_pending", 0);
             if (resolver.update(dest, values, null, null) != 1) throw new IOException("未能发布副本");
+            PhotoTimes.recheck(resolver, dest, modified);
         } catch (Exception failure) {
             try {
                 if (resolver.delete(dest, null, null) != 1)

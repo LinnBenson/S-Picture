@@ -28,6 +28,7 @@ final class RemoteSource extends MediaDataSource {
     }
     VideoDataSource.Reuse ahead;
     private PreviewBudget budget;
+    private boolean videoPreview;
     private boolean preview, handoff, delivered, transferring;
     private SmbStartup transferAhead;
 
@@ -37,6 +38,11 @@ final class RemoteSource extends MediaDataSource {
         transferRequests = requests;
         transferring = true;
         transferAhead = parallel;
+    }
+
+    RemoteSource videoPreview(PreviewBudget budget) {
+        videoPreview = true;
+        return limit(budget);
     }
 
     void keepForPlayback() {
@@ -147,6 +153,14 @@ final class RemoteSource extends MediaDataSource {
                         copied += hit;
                         continue;
                     }
+                }
+                // 取帧时解析器常先跳到首个关键帧，再回读其前面的索引。沿用已打开的
+                // 响应补齐首个缓存页内的间隙，后续回读直接命中，跨页仍按偏移定位。
+                long next = start + count;
+                if (videoPreview && stream != null && cursor < VideoRanges.BLOCK
+                        && cursor > next && next >= 0 && budget.remaining() > cursor - next) {
+                    refill(next);
+                    continue;
                 }
                 refill(cursor);
             }

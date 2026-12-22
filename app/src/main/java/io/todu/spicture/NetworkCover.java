@@ -159,7 +159,7 @@ final class NetworkCover {
                     }
                 }
                 if (candidate == null || obsolete.getAsBoolean() || target.exists()
-                        || !write(g, source, path, candidate, target, false, true, obsolete)) return;
+                        || !write(g, source, path, candidate, target, false, DirectoryScan.media(scope, path, candidate), obsolete, null)) return;
                 publish(g, key, data, target);
             } catch (Exception ignored) {
                 // 封面不可用不影响相册，下次打开目录时再尝试。
@@ -210,16 +210,16 @@ final class NetworkCover {
 
     static boolean write(Gallery g, Server server, String path, Server.Entry entry,
             File target, File local) {
-        return write(g, server, path, entry, target, true, false, () -> false, local);
+        return write(g, server, path, entry, target, true, null, () -> false, local);
     }
 
     static boolean write(Gallery g, Server server, String path, Server.Entry entry,
-            File target, boolean explicit, boolean automatic, BooleanSupplier obsolete) {
-        return write(g, server, path, entry, target, explicit, automatic, obsolete, null);
+            File target, BooleanSupplier obsolete) {
+        return write(g, server, path, entry, target, false, null, obsolete, null);
     }
 
     private static boolean write(Gallery g, Server server, String path, Server.Entry entry,
-            File target, boolean explicit, boolean automatic, BooleanSupplier obsolete, File local) {
+            File target, boolean explicit, Media automatic, BooleanSupplier obsolete, File local) {
         File temp = null;
         long ticket = CacheCleanup.revision();
         String remote = path + entry.name();
@@ -230,7 +230,7 @@ final class NetworkCover {
             temp = CacheParts.create("cover-net-", "", g.getCacheDir());
             Bitmap frame;
             if (entry.mime().startsWith("video/")) {
-                frame = RemotePreview.video(g, server, remote, entry.size(), null, EDGE, cancelled);
+                frame = RemotePreview.video(g, server, remote, entry.size(), automatic, EDGE, cancelled);
             } else {
                 try (var source = server.source(remote, entry.size(), cancelled).preview().reuse(new VideoRanges(3))) {
                     frame = local != null && local.isFile()
@@ -249,13 +249,24 @@ final class NetworkCover {
             if (frame == null) return false;
             frame = RemotePreview.fit(frame, EDGE);
             try (var out = CacheCipher.output(temp, target)) {
-                if (cancelled.getAsBoolean() || !PreviewEncoding.write(frame, entry.size(), out, cancelled))
-                    return false;
+                if (cancelled.getAsBoolean()) return false;
+                // 新建相册时只编码一次，列表复用缩略图，封面仍按自己的文件名加密。
+                File preview = null;
+                if (automatic != null) {
+                    String name = MediaLoad.name(automatic, EDGE);
+                    g.thumbnails.previewWriter(automatic, name).savePreview(frame, cancelled);
+                    preview = g.thumbnails.find(name, automatic);
+                }
+                if (preview != null) {
+                    try (var in = CacheCipher.input(preview)) {
+                        CacheCipher.copy(in, out);
+                    }
+                } else if (!PreviewEncoding.write(frame, entry.size(), out, cancelled)) return false;
             } finally {
                 frame.recycle();
             }
             // 读取中断时不发布残缺的封面。
-            return store(g, ticket, temp, target, automatic ? remote : null, cancelled);
+            return store(g, ticket, temp, target, automatic != null ? remote : null, cancelled);
         } catch (Exception ignored) {
             return false;
         } finally {

@@ -34,6 +34,12 @@ final class ServerUpload {
         return Math.min(target, extras.size() + 1);
     }
 
+    // 还原切换目录时只释放旧目录的附加通道，主通道由会话管理。
+    void closeExtras() {
+        for (var extra : extras) extra.channel.disconnect();
+        extras.clear();
+    }
+
     ServerUpload forSlot(int slot) {
         return slot == 0 || channel == null ? this : extras.get(slot - 1);
     }

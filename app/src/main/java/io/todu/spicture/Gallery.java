@@ -88,13 +88,15 @@ public class Gallery extends Screen {
         }
         tab = b != null && b.getBoolean("albums");
         inMore = tab && b.getBoolean("more");
-        AvifPreview.install(this);
+        if (!(this instanceof ShareReceiver)) AvifPreview.install(this);
         security = new AlbumSecurity(this);
         net = new Network(this);
         flow = prefs.getBoolean("flow", true);
         previousView = flow ? 1 : 0;
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
+        // 分享入口只需要相册名称和传输服务，不启动媒体网格和全库扫描。
+        if (this instanceof ShareReceiver) return;
         if (!allowed() && !prefs.contains("asked")) ask();
         else reload();
     }
@@ -151,6 +153,10 @@ public class Gallery extends Screen {
             MediaManagement.refresh(this);
             if (g.length == 0 || g[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 toast("未授权读取照片位置，修改时可能仍需确认");
+            return;
+        }
+        if (r == Vault.LOCATION) {
+            vault.locationResult();
             return;
         }
         if (r == PhotoEditor.LOCATION) {
@@ -285,6 +291,7 @@ public class Gallery extends Screen {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
+        if (this instanceof ShareReceiver) return;
         if (floatingViewer != null) floatingViewer.floating.resize();
         if (viewer == null && !net.active) render();
         else if (viewer != null) viewer.resized = true;
@@ -358,6 +365,7 @@ public class Gallery extends Screen {
     @Override
     protected void onStart() {
         super.onStart();
+        if (this instanceof ShareReceiver) return;
         root.postDelayed(cacheSweep, 3000);
         updates.start();
         started = true;
@@ -837,7 +845,7 @@ public class Gallery extends Screen {
                 subfolders,
                 index -> {
                     if (remote && !inside && index == clearThumbnails) {
-                        security.prompt(key, () -> generating.confirmClear(key));
+                        security.prompt(key, () -> generating.confirmClear(key, null));
                         return;
                     }
                     if (index == resetCover) {

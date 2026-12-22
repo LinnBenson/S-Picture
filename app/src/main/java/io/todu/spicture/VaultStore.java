@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import android.content.ContentResolver;
+import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -21,7 +23,7 @@ final class VaultStore {
     private static final String FORMAT = "spicture-vault-v1";
 
     record Entry(File directory, String path, String volume, String album, String source,
-                 StreamingAead cipher) {
+                 long taken, long modified, StreamingAead cipher) {
         File data() { return new File(directory, "content"); }
         byte[] binding() { return directory.getName().getBytes(StandardCharsets.UTF_8); }
 
@@ -41,6 +43,16 @@ final class VaultStore {
             new File(directory, "info").delete();
             directory.delete();
         }
+    }
+
+    // 导入和还原校验都要求系统提供原始字节，不接受位置脱敏或视频转码后的内容。
+    static AssetFileDescriptor original(ContentResolver resolver, Uri uri) throws IOException {
+        var options = new android.os.Bundle();
+        if (android.os.Build.VERSION.SDK_INT >= 31)
+            options.putBoolean(MediaStore.EXTRA_ACCEPT_ORIGINAL_MEDIA_FORMAT, true);
+        var file = resolver.openTypedAssetFileDescriptor(MediaStore.setRequireOriginal(uri), "*/*", options);
+        if (file == null) throw new FileNotFoundException();
+        return file;
     }
 
     private static File root(Gallery g) {
@@ -75,7 +87,8 @@ final class VaultStore {
         var cipher = new AesGcmHkdfStreaming(key, "HmacSha256", 32, 65536, 0);
         Arrays.fill(key, (byte) 0);
         var entry = new Entry(dir, json.getString("path"), json.getString("volume"),
-                json.getString("album"), json.getString("source"), cipher);
+                json.getString("album"), json.getString("source"), json.optLong("taken", 0),
+                json.optLong("modified", json.getString("album").isEmpty() ? 0 : json.getLong("time")), cipher);
         // 旧相册只在首次缺尺寸时补读，在提交列表前确定卡片高度。
         if (gallery != null && (json.getInt("width") <= 0 || json.getInt("height") <= 0)
                 && dimensions(gallery, entry, entry.data(), json)) {
@@ -94,7 +107,8 @@ final class VaultStore {
         Uri uri = VaultProvider.uri();
         var item = new Media(uri, json.getString("name"), TITLE, json.getString("mime"),
                 json.getLong("time"), json.getLong("size"), json.getInt("width"),
-                json.getInt("height"), false, false);
+                json.getInt("height"), json.optBoolean("favorite"), false);
+        item.hasCaptureTime = entry.taken() > 0;
         item.duration = json.getLong("duration");
         item.scope = "vault";
         item.vault = entry;
@@ -148,7 +162,7 @@ final class VaultStore {
 
     // 先落盘，再重新读取受保护的元数据并逐字节校验。未完成的目录不出现在相册里。
     static void add(Gallery g, Media item, InputStream in, String album, String source,
-                    TransferBytes bytes) throws Exception {
+                    long modified, TransferBytes bytes) throws Exception {
         File dir = new File(root(g), UUID.randomUUID().toString());
         if (!dir.mkdirs()) throw new IOException();
         File part = new File(dir, "pending");
@@ -160,6 +174,8 @@ final class VaultStore {
                     .put("name", item.name).put("mime", item.mime).put("time", item.time)
                     .put("width", item.width).put("height", item.height).put("size", item.size)
                     .put("duration", item.duration).put("path", item.path)
+                    .put("taken", item.hasCaptureTime ? item.time : 0).put("modified", modified)
+                    .put("favorite", item.favorite)
                     .put("volume", item.remote == null ? MediaStore.getVolumeName(item.uri) : "")
                     .put("album", album).put("source", source);
             Arrays.fill(key, (byte) 0);

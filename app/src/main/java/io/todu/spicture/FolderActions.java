@@ -9,13 +9,17 @@ final class FolderActions {
         String name = AlbumFolders.name(path);
         String album = g.album;
         int token = g.net.generation;
-        g.choose(name, new String[]{"清除缩略图", "重命名"},
-                g.menuIcons(R.drawable.ic_trash, R.drawable.ic_edit), index -> {
+        g.choose(name, new String[]{"重置目录封面", "清除缩略图缓存", "重命名"},
+                g.menuIcons(R.drawable.ic_restore, R.drawable.ic_trash, R.drawable.ic_edit), index -> {
             if (token != g.net.generation || !album.equals(g.album)) return;
             if (index == 0) {
-                g.net.folderPreview.clearCard(g, path);
+                g.net.folderPreview.resetCover(g, path);
                 if (g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, null);
-                g.toast("已清除目录缩略图");
+                g.toast("已重置目录封面");
+                return;
+            }
+            if (index == 1) {
+                g.generating.confirmClear(album, path);
                 return;
             }
             var field = new EditText(g);

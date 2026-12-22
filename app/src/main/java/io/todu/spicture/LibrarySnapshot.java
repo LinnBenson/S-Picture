@@ -52,6 +52,7 @@ record LibrarySnapshot(List<Media> items, Map<String, Stamp> volumes, ZoneId zon
         Media item = items.get(index);
         if (old.removed || old.modified != item.modified || old.favorite != item.favorite
                 || old.trash != item.trash || old.size != item.size || old.time != item.time
+                || old.hasCaptureTime != item.hasCaptureTime
                 || old.width != item.width || old.height != item.height || !old.uri.equals(item.uri)
                 || !old.name.equals(item.name) || !old.path.equals(item.path) || !old.mime.equals(item.mime))
             return false;

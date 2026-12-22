@@ -32,7 +32,12 @@ final class PreviewQueue {
                 task.run();
             }, "PreviewCache"), (task, pool) -> task.run());
     // 只在写盘期间持有已解码图片，快速返回相册时无需再次访问服务器。
-    private record Saving(Bitmap frame, long ticket) {}
+    private record Saving(Bitmap frame, long ticket, ThumbnailStore.Writer writer) {
+        // 尚未落盘的位图也会被网格直接读取，清理后不能再命中。
+        boolean available() {
+            return !writer.invalidated() && CacheCleanup.current(ticket);
+        }
+    }
     private final ConcurrentHashMap<String, Saving> saving = new ConcurrentHashMap<>();
     private boolean fast;
     private volatile int directory;
@@ -78,7 +83,7 @@ final class PreviewQueue {
         Bitmap bitmap = reference == null ? null : reference.get();
         if (bitmap == null) {
             var pending = saving.get(item.contentKey());
-            if (pending != null && CacheCleanup.current(pending.ticket)) bitmap = pending.frame;
+            if (pending != null && pending.available()) bitmap = pending.frame;
         }
         if (bitmap == null || bitmap.isRecycled()) return false;
         view.setImageBitmap(bitmap);
@@ -209,6 +214,11 @@ final class PreviewQueue {
         if (!value) start();
     }
 
+    // 慢滚时只丢弃尚未开始的预读，已在读取的卡片可以直接转为可见任务。
+    void clearQueuedPreviews() {
+        nearby.clear();
+    }
+
     void stopNearby() {
         nearby.clear();
         for (Job job : running) if (job.listeners.isEmpty()) job.abort();
@@ -226,7 +236,7 @@ final class PreviewQueue {
     private void enqueue(Media item, int width) {
         if (item.removed || item.remote == null || cooling(item) || pending(item) != null) return;
         var pending = saving.get(item.contentKey());
-        if (pending != null && CacheCleanup.current(pending.ticket)) return;
+        if (pending != null && pending.available()) return;
         Long until = warmMisses.get(item.contentKey());
         if (until != null && now() < until) return;
         var ref = recent.get(item.contentKey());
@@ -375,7 +385,15 @@ final class PreviewQueue {
         else if (free < (48L << 20)) limit = Math.min(limit, 2);
         // 先交接已进入视口的任务，再撤销其余预读，避免同一文件重新连接。
         if (!waiting.isEmpty()) {
-            for (Job job : running) if (job.listeners.isEmpty() && !job.cancelled) job.abort();
+            int needed = waiting.size() + running.size() - limit;
+            for (Job job : running) {
+                if (needed <= 0) break;
+                if (job.cancelled) needed--;
+                else if (job.listeners.isEmpty()) {
+                    job.abort();
+                    needed--;
+                }
+            }
             while (running.size() < limit && !waiting.isEmpty()) {
                 Job next = nextJob();
                 if (next == null) return;
@@ -462,7 +480,7 @@ final class PreviewQueue {
             slots.release(false, video);
             // 只有正常完成的一方能提交位图，迟到的超时或离屏取消不再撤销本地保存。
             Saving pending = frame != null && !stopped() && CacheCleanup.current(job.ticket)
-                    ? new Saving(frame, job.ticket) : null;
+                    ? new Saving(frame, job.ticket, writer) : null;
             if (pending != null) saving.put(job.media.contentKey(), pending);
             // 即使是主线程发起的取消，也必须等遍历 running 完成后再移除任务。
             g.root.post(() -> finish(job, cancelled ? null : frame));
@@ -483,6 +501,8 @@ final class PreviewQueue {
                 limited = !job.foreground && !job.cover;
                 result = RemotePreview.decode(g, server, job.media, job.edge, read,
                         () -> job.foreground || job.cover, readers);
+                // 可见缩略图在解码线程提前提交纹理，预读图片等真正显示时再上传。
+                if (result != null && job.foreground && !stopped()) result.prepareToDraw();
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
                 g.root.post(() -> finish(job, null));

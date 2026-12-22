@@ -6,6 +6,8 @@ import java.util.List;
 /** 验证只发生在相册入口。页面留在后台时保留会话，返回相册列表时撤销所有读取权限。 */
 final class Vault {
     private final Gallery g;
+    static final int LOCATION = 77;
+    private List<Media> pending;
     private int request;
     boolean busy;
 
@@ -47,20 +49,33 @@ final class Vault {
         g.recent.clear();
     }
 
+    // 权限弹窗期间若已退出浏览或更改选择，不再使用旧的导入请求。
+    void locationResult() {
+        var items = pending;
+        pending = null;
+        if (items == null || busy || open() || !g.security.enabled()) return;
+        if (g.selection.active ? !items.equals(g.selection.snapshot())
+                : g.viewer == null || g.viewer.m != items.get(0)) return;
+        // 即使拒绝，也只尝试打开未脱敏的原件。系统仍允许读取应用自己的文件。
+        new VaultTransfer(g, items, false).start();
+    }
+
     void transfer(List<Media> items) {
-        if (items.isEmpty() || busy || !g.security.enabled()) return;
-        boolean restore = open();
-        boolean remote = items.get(0).remote != null;
-        String detail = restore
-                ? "若无法还原到原目录，将保存到本机 " + VaultStore.FALLBACK
-                : remote ? "全部加密并通过校验后，将自动永久删除服务器上的 " + items.size()
-                        + " 个原件。\n卸载应用或清除数据会丢失加密相册。"
-                : "加密后会询问是否删除原件。保留的原件仍可被其他应用访问。\n卸载应用或清除数据会丢失加密相册。";
-        g.prompt(restore ? "解除加密并还原" : "添加到加密相册",
-                g.label(detail, 16, false), restore ? "还原" : remote ? "加密并删除原件" : "加密", () -> {
-                    if (!busy && open() == restore && g.security.enabled())
-                        new VaultTransfer(g, List.copyOf(items), restore).start();
-                    return true;
-                }, null);
+        if (items.isEmpty() || busy || pending != null || !g.security.enabled()) return;
+        if (!open()) {
+            if (items.get(0).remote == null && !MediaManagement.originalAllowed(g)) {
+                pending = List.copyOf(items);
+                g.requestPermissions(new String[]{android.Manifest.permission.ACCESS_MEDIA_LOCATION}, LOCATION);
+                return;
+            }
+            new VaultTransfer(g, List.copyOf(items), false).start();
+            return;
+        }
+        String detail = "若无法还原到原目录，将保存到本机 " + VaultStore.FALLBACK;
+        g.prompt("解除加密并还原", g.label(detail, 16, false), "还原", () -> {
+            if (!busy && open() && g.security.enabled())
+                new VaultTransfer(g, List.copyOf(items), true).start();
+            return true;
+        }, null);
     }
 }

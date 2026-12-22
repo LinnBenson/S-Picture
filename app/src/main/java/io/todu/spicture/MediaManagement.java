@@ -36,7 +36,7 @@ final class MediaManagement {
                 }, null);
     }
 
-    private static boolean originalAllowed(Gallery g) {
+    static boolean originalAllowed(Gallery g) {
         return g.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
     }

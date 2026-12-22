@@ -59,14 +59,19 @@ final class AlbumTransfer {
 
     // 从相册列表进入时提供起始目录，最终只写入用户在系统选择器中确认的位置。
     void pickFolder(String path) {
+        pickFolder(path, null);
+    }
+
+    void pickFolder(String path, String volume) {
         if (g.folderTransfer != null) return;
         g.folderTransfer = this;
         try {
             var intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             var album = path == null ? null : g.albums.get(path);
-            if (album != null && !album.isEmpty()) {
-                String volume = MediaStore.getVolumeName(album.get(0).uri);
+            if (volume == null && album != null && !album.isEmpty())
+                volume = MediaStore.getVolumeName(album.get(0).uri);
+            if (volume != null) {
                 String root = MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)
                         ? "primary" : volume.toUpperCase(java.util.Locale.ROOT);
                 String folder = path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
@@ -82,8 +87,8 @@ final class AlbumTransfer {
 
     void toFolder(Uri uri) {
         // 系统选目录期间页面可能重建，避免把旧选择交给新的相册连接。
-        if (g.selection.active ? !items.equals(g.selection.snapshot())
-                : g.viewer == null || items.size() != 1 || g.viewer.m != items.get(0)) {
+        if (!(g instanceof ShareReceiver) && (g.selection.active ? !items.equals(g.selection.snapshot())
+                : g.viewer == null || items.size() != 1 || g.viewer.m != items.get(0))) {
             g.toast("所选内容已变更，请重新选择");
             return;
         }
@@ -255,6 +260,15 @@ final class AlbumTransfer {
                     // 文档提供方共享目录状态，直接操作与中转不能混排。
                     boolean parallel = network && !direct && folder == null;
                     int width = parallel ? TransferBatch.width(items, completed) : 1;
+                    // 未知大小的分享流逐项暂存，避免多个大视频同时占用缓存。
+                    if (g instanceof ShareReceiver) {
+                        for (int slot = 0; slot < width; slot++) {
+                            if (items.get(completed + slot).size <= 0) {
+                                width = Math.max(1, slot);
+                                break;
+                            }
+                        }
+                    }
                     width = Math.min(width, limits.files(owned != null && owned.sftp()));
                     if (writer != null && width > 1) width = writer.prepareBatch(width);
                     copyGroup(width, writer, folder, destination);
@@ -280,20 +294,27 @@ final class AlbumTransfer {
 
     private void copyGroup(int width, ServerUpload writer, DocumentFolder folder, String destination)
             throws Exception {
-        var batch = new TransferBatch(width, limits, this::stopped, this::report);
+        var batch = new TransferBatch(width, limits, this::stopped, false, this::report);
         active = batch;
         try {
             batch.run(items, completed, (index, read, bytes) -> {
                 Media item = items.get(index);
+                if (item.size <= 0 && g instanceof ShareReceiver receiver) {
+                    receiver.copyStream(item, destination, writer == null ? null : writer.forSlot(index - completed),
+                            folder, read.signal);
+                    return;
+                }
                 if (fromNetwork || writer != null)
                     bytes.network(writer != null && writer.smbTarget(), move, read::abort);
                 if (!fromNetwork && writer != null && writer.smbTarget()) bytes.localSmb(width, limits.smbUpload());
                 bytes.check();
-                try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read.signal, read)
+                try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read)
                         : g.getContentResolver().openInputStream(item.uri)) {
                     if (input == null) throw new IOException("无法打开原件");
                     if (writer != null) writer.forSlot(index - completed).put(item, input, false, bytes);
                     else if (folder != null) folder.copy(item, input, bytes);
+                    else if (g instanceof ShareReceiver receiver)
+                        receiver.save(item, destination, input, bytes);
                     else new Actions(g, item).copy(destination, input, bytes);
                 }
             });
@@ -322,6 +343,11 @@ final class AlbumTransfer {
         if (g.isDestroyed()) return;
         if (fromNetwork && generation != g.net.generation) {
             dialog.dismiss();
+            return;
+        }
+        if (g instanceof ShareReceiver receiver) {
+            dialog.dismiss();
+            receiver.complete(completed, items.size(), cancelled, error);
             return;
         }
         if (move && direct && !relaying) {

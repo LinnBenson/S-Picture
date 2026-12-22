@@ -93,6 +93,18 @@ final class DirectoryScan {
         this.depth = depth;
     }
 
+    // 封面和目录列表使用同一份版本信息，确保缩略图缓存键一致。
+    static Media media(String scope, String directory, Server.Entry entry) {
+        String type = entry.mime();
+        if (type == null) return null;
+        var item = new Media(null, entry.name(), directory, type, entry.time(),
+                entry.size(), 0, 0, false, false);
+        item.remote = directory + entry.name();
+        item.scope = scope;
+        item.remoteTag = entry.tag();
+        return item;
+    }
+
     Page parse(String directory, List<Server.Entry> entries) {
         var items = new ArrayList<Media>();
         var children = new ArrayList<AlbumFolders.Child>();
@@ -120,13 +132,8 @@ final class DirectoryScan {
                 }
                 changed = true;
             }
-            String type = entry.mime();
-            if (type == null) continue;
-            var item = new Media(null, entry.name(), directory, type, entry.time(),
-                    entry.size(), 0, 0, false, false);
-            item.remote = remote;
-            item.scope = scope;
-            item.remoteTag = entry.tag();
+            var item = media(scope, directory, entry);
+            if (item == null) continue;
             if (replacement != null) {
                 item.sftpHeader = replacement;
                 item.modified = java.nio.ByteBuffer.wrap(replacement).getLong();

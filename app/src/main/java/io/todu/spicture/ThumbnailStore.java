@@ -373,26 +373,49 @@ final class ThumbnailStore {
         }
     }
 
-    // 同一相册的各级目录共用来源前缀。保留查看大图时生成的窗口预览。
-    synchronized boolean clearAlbum(String scope) {
+    record ClearResult(int deleted, int failed) {}
+
+    // 旧缩略图只存了文件标识。仅在本相册仍有这类条目时才需要读取目录。
+    synchronized boolean needsFolderListing(String scope) {
         open();
-        revisions.merge(scope, 1L, Long::sum);
-        for (var preview : pending(scope)) preview.invalid = true;
         String prefix = scope + ".";
-        boolean ok = true;
+        for (var pair : files.entrySet()) {
+            if (pair.getValue().folder == null && pair.getKey().startsWith(prefix)
+                    && !display(pair.getKey())) return true;
+        }
+        return false;
+    }
+
+    // 同一相册的各级目录共用来源前缀。保留查看大图时生成的窗口预览。
+    synchronized ClearResult clearThumbnails(String scope, String path, Set<String> fileIds) {
+        open();
+        // 目录标识在写入时已记录，按完整路径匹配，避免误清同名目录。
+        String folder = path == null ? null : hash(path);
+        if (path == null) revisions.merge(scope, 1L, Long::sum);
+        for (var preview : pending(scope))
+            if (path == null || path.equals(preview.item.path)) preview.invalid = true;
+        String prefix = scope + ".";
+        int deleted = 0, failed = 0;
         var it = files.entrySet().iterator();
         while (it.hasNext()) {
             var pair = it.next();
             if (!pair.getKey().startsWith(prefix) || display(pair.getKey())) continue;
             var entry = pair.getValue();
-            if (!entry.file.delete() && entry.file.exists()) {
-                ok = false;
+            if (folder != null && !folder.equals(entry.folder)) {
+                if (entry.folder != null || fileIds.isEmpty()) continue;
+                String name = pair.getKey();
+                int end = name.indexOf('.', prefix.length());
+                if (end < 0 || !fileIds.contains(name.substring(0, end))) continue;
+            }
+            if (entry.file.delete()) deleted++;
+            else if (entry.file.exists()) {
+                failed++;
                 continue;
             }
             it.remove();
             subtract(entry);
         }
-        return ok;
+        return new ClearResult(deleted, failed);
     }
 
     // 只有成功读完该来源后才做差集。部分授权不能把未查到的媒体当作已删除。
@@ -536,9 +559,13 @@ final class ThumbnailStore {
             return this;
         }
 
+        boolean invalidated() {
+            return preview != null && preview.invalid;
+        }
+
         void savePreview(Bitmap bitmap, java.util.function.BooleanSupplier cancelled) {
             try {
-                if (preview == null || !preview.invalid) store.persist(this, bitmap, cancelled);
+                if (!invalidated()) store.persist(this, bitmap, cancelled);
             } finally {
                 if (preview != null) synchronized (store.pending) {
                     store.pending.remove(preview);

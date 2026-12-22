@@ -76,7 +76,10 @@ final class DetailThumbnail {
         item.previewFailed = false;
         item.previewRatio = (float) frame.getHeight() / frame.getWidth();
         if (item.remote != null) g.net.previews.remember(item, frame);
-        var writer = g.thumbnails.writer(item, MediaLoad.name(item, edge));
+        // 网络详情补图也要随目录清理失效，避免退出详情后旧任务回写。
+        String name = MediaLoad.name(item, edge);
+        var writer = item.remote == null ? g.thumbnails.writer(item, name)
+                : g.thumbnails.previewWriter(item, name);
         g.io.execute(() -> {
             if (MediaLoad.previewFile(g, item) != null) return;
             writer.savePreview(frame, () -> Thread.currentThread().isInterrupted());

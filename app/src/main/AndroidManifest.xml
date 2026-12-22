@@ -20,6 +20,18 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/network_share"/>
         </provider>
+        <activity android:name=".ShareReceiver" android:exported="true"
+            android:theme="@style/ShareTheme"
+            android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="video/*"/>
+            </intent-filter>
+        </activity>
         <activity android:name=".Gallery" android:exported="true" android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

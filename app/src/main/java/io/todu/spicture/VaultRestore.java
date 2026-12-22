@@ -14,8 +14,12 @@ final class VaultRestore implements AutoCloseable {
     private final Map<String, NetworkLogin> logins = new HashMap<>();
     private String connected;
     private volatile Server server;
+    private ServerUpload writer;
+    private String directory;
+    private final NetworkConcurrency.Transfer limits;
 
-    VaultRestore(Gallery g, BooleanSupplier stopped) {
+    VaultRestore(Gallery g, BooleanSupplier stopped, NetworkConcurrency.Transfer limits) {
+        this.limits = limits;
         this.g = g;
         this.stopped = stopped;
         for (var album : SavedConnection.destinations(g)) albums.put(album.key(), album);
@@ -59,31 +63,68 @@ final class VaultRestore implements AutoCloseable {
         }
     }
 
-    // 返回是否使用了本机备用目录。写入和回读校验都通过后才允许移除加密原件。
-    boolean write(Media item, java.util.function.Supplier<TransferBytes> transfer) throws Exception {
+    // 只在组间切换连接。相同账号、相册绑定和目录的相邻文件共用一组写入通道。
+    int prepare(List<Media> items, int first) throws InterruptedIOException {
+        var entry = items.get(first).vault;
+        try {
+            Server target = connect(match(items.get(first)));
+            if (stopped.getAsBoolean()) throw new InterruptedIOException();
+            if (!entry.path().equals(directory)) {
+                if (writer != null) writer.closeExtras();
+                writer = target.uploader(entry.path());
+                directory = entry.path();
+            }
+            int width = Math.min(TransferBatch.width(items, first), limits.files(target.sftp()));
+            for (int slot = 1; slot < width; slot++) {
+                var next = items.get(first + slot).vault;
+                if (!entry.album().equals(next.album()) || !entry.source().equals(next.source())
+                        || !entry.path().equals(next.path())) {
+                    width = slot;
+                    break;
+                }
+            }
+            return width == 1 ? 1 : writer.prepareBatch(width);
+        } catch (Exception unavailable) {
+            if (stopped.getAsBoolean()) throw new InterruptedIOException();
+            // 不能把上一次连接或目录当作本次目标。
+            clearWriter();
+            return 1;
+        }
+    }
+
+    // 网络故障时重新打开密文并重建摘要，备用副本也必须通过回读校验。
+    boolean write(Media item, int slot, int width, TransferRead read, TransferBytes bytes) throws Exception {
         VaultStore.Entry entry = item.vault;
         try (var input = entry.input()) {
-            if (stopped.getAsBoolean()) throw new InterruptedIOException();
+            bytes.check();
             if (entry.album().isEmpty()) {
                 if (!MediaStore.getExternalVolumeNames(g).contains(entry.volume())
                         || !entry.path().contains("/")) throw new IOException();
-                new Actions(g, item).copy(entry.path(), input, transfer.get(), true, entry.volume());
+                new Actions(g, item).copy(entry.path(), input, bytes, true, entry.volume());
             } else {
-                var album = match(item);
-                Server target = connect(album);
-                if (stopped.getAsBoolean()) throw new InterruptedIOException();
-                target.uploader(entry.path()).put(item, input, true, transfer.get());
-                DirectoryIndex.remove(g, g.net.cacheScope(album.key()));
+                if (writer == null) throw new IOException();
+                // 解密流按顺序认证，上传检查长度和发布结果，不再下载临时文件。
+                if (writer.smbTarget()) bytes.localSmb(width, limits.smbUpload());
+                if (bytes.uploadLanes() < 2 && item.size >= TransferPipe.PARALLEL_MIN)
+                    bytes.network(writer.smbTarget(), false, read::abort);
+                writer.forSlot(slot).put(item, input, false, bytes, entry.modified());
+                DirectoryIndex.remove(g, g.net.cacheScope(entry.album()));
             }
             return false;
         } catch (Exception unavailable) {
-            if (stopped.getAsBoolean()) throw new InterruptedIOException();
+            bytes.check();
             try (var input = entry.input()) {
-                new Actions(g, item).copy(VaultStore.FALLBACK, input, transfer.get(), true,
+                new Actions(g, item).copy(VaultStore.FALLBACK, input, bytes.restart(), true,
                         MediaStore.VOLUME_EXTERNAL_PRIMARY);
             }
             return true;
         }
+    }
+
+    private void clearWriter() {
+        if (writer != null) writer.closeExtras();
+        writer = null;
+        directory = null;
     }
 
     void abort() {
@@ -92,6 +133,7 @@ final class VaultRestore implements AutoCloseable {
     }
 
     private void closeServer() {
+        clearWriter();
         if (server == null) return;
         if (g.net.uploadServer == server) g.net.uploadServer = null;
         server.close();

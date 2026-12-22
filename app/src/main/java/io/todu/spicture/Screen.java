@@ -468,7 +468,7 @@ abstract class Screen extends Activity {
     }
 
     // 带当前值的操作行与普通菜单项共用文字边距和最小触控高度。
-    private void styleMenuItem(View item) {
+    void styleMenuItem(View item) {
         pad(item, 22, 14);
         item.setMinimumHeight(dp(56));
         feedback(item);

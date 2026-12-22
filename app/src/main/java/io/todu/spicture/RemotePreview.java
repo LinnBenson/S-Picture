@@ -54,7 +54,7 @@ final class RemotePreview {
         var ranges = server.ranges(media);
         var budget = new PreviewBudget(foreground);
         Bitmap frame = null;
-        try (var source = server.source(path, length, cancelled).observe(media).reuse(ranges).limit(budget);
+        try (var source = server.source(path, length, cancelled).observe(media).reuse(ranges).videoPreview(budget);
                 var reader = new MediaMetadataRetriever()) {
             if (cancelled.getAsBoolean()) return null;
             reader.setDataSource(source);

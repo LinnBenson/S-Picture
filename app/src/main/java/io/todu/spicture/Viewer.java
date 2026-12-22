@@ -653,6 +653,8 @@ final class Viewer {
             return;
         }
         boolean local = m.remote == null && !m.trash;
+        if (m.remote != null && !m.trash && g.security.enabled())
+            shortcut(R.drawable.ic_lock, "添加到加密相册", 9);
         if (m.trash) shortcut(R.drawable.ic_restore, "恢复", 6);
         else shortcut(R.drawable.ic_share, "分享", 0);
         if (local) {

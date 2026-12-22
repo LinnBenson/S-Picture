@@ -44,22 +44,58 @@ final class AlbumPreviews {
     }
 
     // 清理期间只阻止本相册重新排队，其他相册照常生成。
-    void confirmClear(String key) {
+    void confirmClear(String key, String path) {
         String scope = g.net.cacheScope(key);
-        g.prompt("清除缩略图缓存？", g.label("仅清除「" + g.title(key)
-                + "」及其子目录的缩略图。原文件和封面设置不变。", 16, false), "清除", () -> {
-            if (!scope.equals(g.net.cacheScope(key)) || !clearing.add(key)) return true;
-            stop(key);
+        int token = g.net.generation;
+        String range = path == null ? "「" + g.title(key) + "」及其子目录的缩略图。"
+                : "「" + AlbumFolders.name(path) + "」内图片和视频的缩略图（含封面），不含下级目录。";
+        g.prompt("清除缩略图缓存？", g.label("仅清除" + range + "原文件和封面设置不变。",
+                16, false), "清除", () -> {
+            if (path != null && (token != g.net.generation || !key.equals(g.album))) return true;
+            if (!scope.equals(g.net.cacheScope(key))) return true;
+            // 清理单个目录时不打断整本相册的生成任务。
+            if (path != null && active(key)) {
+                g.toast("请先停止生成相册缩略图");
+                return true;
+            }
+            if (!clearing.add(key)) return true;
+            if (path == null) stop(key);
+            Server server = g.net.server;
             g.io.execute(() -> {
-                boolean ok = g.thumbnails.clearAlbum(scope);
+                var result = clearCache(server, scope, path);
                 g.runOnUiThread(() -> {
                     clearing.remove(key);
-                    if (!g.isDestroyed() && g.foreground())
-                        g.toast(ok ? "已清除缩略图缓存" : "部分缩略图未能清除");
+                    if (g.isDestroyed()) return;
+                    if (result != null && path != null && token == g.net.generation && key.equals(g.album)
+                            && g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, null);
+                    if (!g.foreground()) return;
+                    if (result == null) g.toast("无法读取目录，未清除缩略图");
+                    else if (result.failed() > 0)
+                        g.toast("已清除 " + result.deleted() + " 张，失败 " + result.failed() + " 张");
+                    else if (result.deleted() == 0)
+                        g.toast("没有可清除的缩略图缓存");
+                    else g.toast("已清除 " + result.deleted() + " 张缩略图");
                 });
             });
             return true;
         }, null);
+    }
+
+    // 列目录时不占用缓存锁，也不下载媒体。文件标识与 Media.thumbnailId 一致。
+    private ThumbnailStore.ClearResult clearCache(Server server, String scope, String path) {
+        Set<String> ids = Set.of();
+        if (path != null && g.thumbnails.needsFolderListing(scope)) {
+            if (server == null) return null;
+            ids = new HashSet<>();
+            try {
+                for (var entry : server.list(path)) {
+                    if (!entry.directory()) ids.add(scope + "." + ThumbnailStore.hash(path + entry.name()));
+                }
+            } catch (Exception unavailable) {
+                return null;
+            }
+        }
+        return g.thumbnails.clearThumbnails(scope, path, ids);
     }
 
     void start(String key) {

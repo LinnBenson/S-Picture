@@ -262,7 +262,10 @@ final class Server implements AutoCloseable {
                     return openingAlbum ? OPEN_RESPONSE_MS : super.getResponseTimeout();
                 }
             };
-            smb = new BaseContext(config).withCredentials(SmbLogin.credentials(user, password, literal));
+            // 空账号和空密码表示匿名共享，不在认证失败后降级为匿名访问。
+            var context = new BaseContext(config);
+            smb = user.isEmpty() && password.isEmpty() ? context.withAnonymousCredentials()
+                    : context.withCredentials(SmbLogin.credentials(user, password, literal));
         }
     }
 
@@ -381,19 +384,10 @@ final class Server implements AutoCloseable {
         }
     }
 
-    // 加密后自动删除仍需完整比对，手动操作只读取属性和已有的文件头样本。
-    private void checkSftp(Media item, boolean encrypted) throws Exception {
-        checkSftp(item, encrypted, channel);
-    }
-
-    private void checkSftp(Media item, boolean encrypted, ChannelSftp channel) throws Exception {
+    // 使用文件属性和已有的文件头样本识别替换，不为删除操作重新下载整个文件。
+    private void checkSftp(Media item, ChannelSftp channel) throws Exception {
         checkAttributes(item, channel);
-        if (encrypted) {
-            if (item.transferredDigest == null) throw new RemoteActions.Changed();
-            try (var input = channel.get(SftpFiles.literal(item.remote))) {
-                TransferBytes.verifySource(item, input);
-            }
-        } else if (item.sftpHeader != null) {
+        if (item.sftpHeader != null) {
             if (!Arrays.equals(SftpFiles.header(channel, item), item.sftpHeader))
                 throw new RemoteActions.Changed();
         } else return;
@@ -429,7 +423,7 @@ final class Server implements AutoCloseable {
                 if (signal.getAsBoolean()) throw new InterruptedIOException();
                 probe.connect(12000);
                 if (signal.getAsBoolean()) throw new InterruptedIOException();
-                checkSftp(item, false, probe);
+                checkSftp(item, probe);
             } finally {
                 signal.released();
                 probe.disconnect();
@@ -451,7 +445,7 @@ final class Server implements AutoCloseable {
         if (item.removed || item.size <= 0 || (item.time <= 0 && !WebDav.strong(item.remoteTag)))
             throw new RemoteActions.Changed();
         if (channel != null) {
-            checkSftp(item, false);
+            checkSftp(item, channel);
             return;
         }
         verifyEntry(item, fileEntry(item.path, item.name, item.size));
@@ -484,12 +478,12 @@ final class Server implements AutoCloseable {
 
     synchronized void deleteFile(Media item, String root, boolean afterMove, boolean encrypted) throws Exception {
         checkPath(item, root);
-        if (afterMove && dav == null && item.time <= 0) throw new RemoteActions.Changed();
-        if (dav != null) dav.delete(item, afterMove);
+        if ((afterMove || encrypted) && dav == null && item.time <= 0) throw new RemoteActions.Changed();
+        if (dav != null) dav.delete(item, afterMove || encrypted);
         else if (channel != null) {
             // 普通移动不再下载原件，仍核对文件类型、大小和修改时间。
             if (afterMove) checkAttributes(item, channel);
-            else checkSftp(item, encrypted);
+            else checkSftp(item, channel);
             channel.rm(SftpFiles.literal(item.remote));
         } else {
             try (var file = smbFile(item.remote)) {
@@ -509,7 +503,7 @@ final class Server implements AutoCloseable {
         String target = item.path + name;
         if (dav != null) return dav.rename(item, target);
         if (channel != null) {
-            checkSftp(item, false);
+            checkSftp(item, channel);
             renameSftp(item.remote, target);
         } else {
             try (var source = smbFile(item.remote); var dest = smbFile(target)) {

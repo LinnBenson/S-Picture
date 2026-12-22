@@ -118,7 +118,7 @@ final class FolderPreview {
     }
 
     // 只解除目录卡和缩略图的关联，不清空目录里每张照片的预览。
-    void clearCard(Gallery g, String path) {
+    void resetCover(Gallery g, String path) {
         String key = slot(g.net.cacheScope(g.album), path);
         g.prefs.edit().remove(key).remove(MANUAL + key).apply();
     }
