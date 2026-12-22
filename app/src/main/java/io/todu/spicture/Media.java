@@ -35,7 +35,7 @@ final class Media {
     // 只有索引或解码结果能确认比例，首次显示的正方形占位不算。
     boolean ratioKnown;
     String scope = "local";
-    long modified;
+    long modified, fileModified;
     private volatile String identity, version;
 
     // 网络和加密图片可能缺少尺寸，只读取本地文件头，避免把预览像素当作原图尺寸。
@@ -140,6 +140,11 @@ final class Media {
     }
 
     static List<Media> read(ContentResolver resolver, String volumeName, Long since) {
+        return read(resolver, volumeName, since, null);
+    }
+
+    // 备份只查已选目录，沿用相册的格式识别和媒体地址规则。
+    static List<Media> read(ContentResolver resolver, String volumeName, Long since, String album) {
         List<Media> result = new ArrayList<>();
         String[] fields = {
             "_id",
@@ -159,6 +164,11 @@ final class Media {
             "generation_modified", "media_type"
         };
         var args = queryArgs(since);
+        if (album != null) {
+            String selection = args.getString(ContentResolver.QUERY_ARG_SQL_SELECTION);
+            args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection + " AND relative_path = ?");
+            args.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[]{album});
+        }
         try (var c =
                 resolver.query(MediaStore.Files.getContentUri(volumeName), fields, args, null)) {
             if (c == null) throw new IllegalStateException("媒体库查询失败");
@@ -191,11 +201,12 @@ final class Media {
                 item.hasCaptureTime = taken > 0;
                 item.duration = c.getLong(13);
                 item.modified = c.getLong(14);
+                if (album != null) item.fileModified = c.getLong(5);
                 result.add(item);
             }
         }
         // 增量记录由 LibrarySnapshot 合并后统一稳定排序，保留同一时间的原始顺序。
-        if (since == null) result.sort(Comparator.comparingLong((Media m) -> m.time).reversed());
+        if (since == null && album == null) result.sort(Comparator.comparingLong((Media m) -> m.time).reversed());
         return result;
     }
 }

@@ -306,10 +306,7 @@ abstract class Screen extends Activity {
     }
 
     LinearLayout sheetBody(AppSheet dialog, String title) {
-        LinearLayout body = box(true);
-        body.addView(panelHeader(title, "关闭弹层", dialog::cancel), -1, dp(52));
-        body.setPadding(0, 0, 0, dp(8));
-        return body;
+        return dialog.body(title);
     }
 
     void showScrollable(AppSheet dialog, LinearLayout body) {
@@ -477,16 +474,14 @@ abstract class Screen extends Activity {
     void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
             java.util.function.IntConsumer action) {
 
+        choose(title, options, icons, extra, 0, action);
+    }
+
+    // 自定义行只占显示位置，不改变菜单操作的索引。
+    void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
+            int extraIndex, java.util.function.IntConsumer action) {
         var dialog = sheet();
         LinearLayout body = sheetBody(dialog, title);
-        if (extra != null && extra.isClickable()) {
-            styleMenuItem(extra);
-            body.addView(extra, -1, -2);
-        } else if (extra != null) {
-            var params = new LinearLayout.LayoutParams(-1, -2);
-            params.setMargins(dp(18), 0, dp(8), 0);
-            body.addView(extra, params);
-        }
         for (int i = 0; i < options.length; i++) {
             int index = i;
             TextView item = label(options[i], 16, false);
@@ -499,6 +494,14 @@ abstract class Screen extends Activity {
                         action.accept(index);
                     });
             body.addView(item, -1, -2);
+        }
+        if (extra != null && extra.isClickable()) {
+            styleMenuItem(extra);
+            body.addView(extra, extraIndex, new LinearLayout.LayoutParams(-1, -2));
+        } else if (extra != null) {
+            var params = new LinearLayout.LayoutParams(-1, -2);
+            params.setMargins(dp(18), 0, dp(8), 0);
+            body.addView(extra, extraIndex, params);
         }
         showScrollable(dialog, body);
     }

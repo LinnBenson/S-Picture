@@ -55,7 +55,7 @@ final class RemoteBatch {
             g.net.previews.pause(this, false);
         });
         g.net.previews.pause(this, true);
-        dialog.present(body, false);
+        dialog.present(body, true);
         next();
     }
 

@@ -90,14 +90,14 @@ final class WebDav {
 
     private record Resource(Server.Entry entry, String tag) {}
 
-    List<Server.Entry> list(String path, boolean openingAlbum) throws Exception {
+    List<Server.Entry> list(String path, boolean openingAlbum, boolean backup) throws Exception {
         var entries = new ArrayList<Server.Entry>();
-        for (var resource : properties(path, true, null, openingAlbum)) entries.add(resource.entry);
+        for (var resource : properties(path, true, null, openingAlbum, backup)) entries.add(resource.entry);
         return entries;
     }
 
     private List<Resource> properties(String path, boolean children, ReadCancellation signal,
-            boolean openingAlbum) throws Exception {
+            boolean openingAlbum, boolean backup) throws Exception {
         var target = url(path);
         var result = new ArrayList<Resource>();
         try (var response = send(request(path).header("Depth", children ? "1" : "0")
@@ -112,6 +112,8 @@ final class WebDav {
                 if (resource != null) result.add(resource);
             }
         }
+        // 备份保留未知长度的目录项，避免误判为缺失文件，也不为每一项追加 HEAD。
+        if (backup) return result;
         // 普通目录没有缺失项。只在确实需要补查时才安排请求。
         int pending = -1;
         boolean parallel = false;
@@ -285,7 +287,7 @@ final class WebDav {
     }
 
     private Resource stat(String path, long size, ReadCancellation signal) throws Exception {
-        var entries = properties(path, false, signal, false);
+        var entries = properties(path, false, signal, false, false);
         if (entries.size() != 1 || entries.get(0).entry.directory()
                 || entries.get(0).entry.size() != size) throw new RemoteActions.Changed();
         return entries.get(0);
@@ -412,7 +414,7 @@ final class WebDav {
 
     void renameFolder(String parent, String path, String target) throws Exception {
         Server.Entry old = null;
-        for (var entry : list(parent, false)) {
+        for (var entry : list(parent, false, false)) {
             if ((parent + entry.name() + "/").equals(target))
                 throw new java.nio.file.FileAlreadyExistsException(target);
             if (entry.directory() && (parent + entry.name() + "/").equals(path)) old = entry;
@@ -428,7 +430,7 @@ final class WebDav {
     }
 
     void upload(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
-                String temp, String directory, long modified, ServerUpload writer) throws Exception {
+                String temp, String directory, long modified, ServerUpload writer, boolean replace) throws Exception {
         var body = new RequestBody() {
             public MediaType contentType() { return MediaType.get("application/octet-stream"); }
             public long contentLength() { return item.size; }
@@ -460,11 +462,12 @@ final class WebDav {
             for (int i = writer.firstCandidate(item.name); i < 10000; i++) {
                 bytes.check();
                 String name = ServerUpload.candidate(item.name, i);
-                var publish = request(temp).header("Overwrite", "F")
+                var publish = request(temp).header("Overwrite", replace ? "T" : "F")
                         .header("Destination", url(directory + name).toString()).method("MOVE", null);
                 if (strong(tag)) publish.header("If-Match", tag);
                 try (var response = send(publish)) {
                     if (response.code() == 412) {
+                        if (writer.fixedName()) throw new Failure(412);
                         if (strong(tag) && !tag.equals(stat(temp, item.size).tag))
                             throw new RemoteActions.Changed();
                         writer.conflict(item.name, i);

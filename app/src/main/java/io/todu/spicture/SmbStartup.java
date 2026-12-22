@@ -76,9 +76,9 @@ final class SmbStartup {
         else if (desired < depth && consecutive % 32 == 0) depth--;
     }
 
-    // 按连续交付速度逐步试到八路。增益不足时退回上一档。
+    // 高并发时至少观察两轮连续读取，增益不足时退回上一档。
     private void adjustWindow() {
-        if (settled || consecutive - sampled < 8) return;
+        if (settled || consecutive - sampled < Math.max(8, (depth + 1) * 2)) return;
         long now = System.nanoTime();
         double rate = (double) (consecutive - sampled) / Math.max(1, now - sampleStart);
         if (policy != null && policy.enough(rate * BLOCK * 1e9)) {

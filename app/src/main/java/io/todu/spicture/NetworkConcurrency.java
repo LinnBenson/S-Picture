@@ -16,14 +16,13 @@ enum NetworkConcurrency {
     BATCH("批量传输并发", Unit.FILES);
 
     static final int SMB_MAX = 16;
-    static final int SMB_AUTO = 8;
 
-    // 多文件平分单次任务的预算；低内存时不为手动高档额外分配缓冲。
+    // 自动与手动共用并发上限，多文件平分通道，内存紧张时优先缩减缓冲。
     static int smbLanes(int setting, int files) {
         Runtime vm = Runtime.getRuntime();
         long free = vm.maxMemory() - vm.totalMemory() + vm.freeMemory();
-        int limit = free < (24L << 20) ? 2 : free < (48L << 20) ? SMB_AUTO : SMB_MAX;
-        return Math.max(1, Math.min(limit, setting == 0 ? SMB_AUTO : setting) / files);
+        int limit = free < (24L << 20) ? 2 : free < (48L << 20) ? 8 : SMB_MAX;
+        return Math.max(1, Math.min(limit, setting == 0 ? SMB_MAX : setting) / files);
     }
 
     private enum Unit {

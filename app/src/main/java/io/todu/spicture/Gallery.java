@@ -59,6 +59,7 @@ public class Gallery extends Screen {
     final Vault vault = new Vault(this);
     final AlbumPreviews generating = new AlbumPreviews(this);
     final Selection selection = new Selection();
+    BackupRelease release;
     final TrashDeletion deletion = new TrashDeletion(this);
     final BatchActions batch = new BatchActions(this);
     SelectionBar selectionBar;
@@ -150,6 +151,16 @@ public class Gallery extends Screen {
 
     @Override
     public void onRequestPermissionsResult(int r, String[] p, int[] g) {
+        if (r == BackupRelease.LOCATION) {
+            if (release != null) {
+                if (MediaManagement.originalAllowed(this)) release.start();
+                else {
+                    release.finish();
+                    toast("需要读取原始照片才能核对备份");
+                }
+            }
+            return;
+        }
         if (r == MediaManagement.LOCATION) {
             MediaManagement.refresh(this);
             if (g.length == 0 || g[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -166,6 +177,7 @@ public class Gallery extends Screen {
             return;
         }
         if (r != 1) return;
+        if (Backup.enabled(prefs)) BackupJob.request(this);
         MediaAccess state = access();
         if (settingsVisible || state == MediaAccess.NONE)
             toast(state == MediaAccess.NONE ? "请在应用权限中允许访问照片和视频" : state.label);
@@ -367,6 +379,7 @@ public class Gallery extends Screen {
     protected void onStart() {
         super.onStart();
         if (this instanceof ShareReceiver) return;
+        if (prefs.contains(Backup.TARGET)) root.post(() -> BackupJob.ensure(getApplicationContext()));
         root.postDelayed(cacheSweep, 3000);
         updates.start();
         started = true;
@@ -436,6 +449,7 @@ public class Gallery extends Screen {
 
     @Override
     protected void onDestroy() {
+        if (release != null) release.finish();
         generating.shutdown();
         albumEpoch++;
         if (viewer != null) viewer.stop();
@@ -448,13 +462,22 @@ public class Gallery extends Screen {
             }
         }).start();
         if (vault.open()) vault.leave();
-        net.routes.close();
         net.previews.shutdown();
         super.onDestroy();
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == AlbumScan.PICK_DIRECTORY) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                AlbumScan.selected(this, data.getData(), () -> {
+                    if (isDestroyed() || !allowed()) return;
+                    deferredReload = true;
+                    resumeLibrary();
+                });
+            }
+            return;
+        }
         if (request == AlbumTransfer.PICK_FOLDER) {
             var pending = folderTransfer;
             folderTransfer = null;
@@ -475,6 +498,11 @@ public class Gallery extends Screen {
         if (request == APP_SETTINGS) {
             toast(access().label);
             reload();
+            return;
+        }
+        if (request == BackupRelease.REQUEST) {
+            if (release != null) release.finish();
+            if (result == RESULT_OK) reload();
             return;
         }
         if (request == TrashDeletion.REQUEST) {
@@ -721,7 +749,7 @@ public class Gallery extends Screen {
     }
 
     boolean hidden(String key) {
-        return !key.startsWith("net:") && prefs.getBoolean("hide:" + key, false);
+        return prefs.getBoolean("hide:" + key, false);
     }
 
     String title(String key) {
@@ -770,6 +798,7 @@ public class Gallery extends Screen {
             if (name.isEmpty() || name.equals(folder)) edit.remove(slot);
             else edit.putString(slot, name);
             edit.apply();
+            if (!remote && Backup.albums(prefs).contains(path)) Backup.changed(this);
             render();
             return true;
         }, null);
@@ -824,18 +853,29 @@ public class Gallery extends Screen {
         record Entry(String name, int icon) {}
         var entries = new ArrayList<Entry>();
         if (inside) entries.add(new Entry("排序", R.drawable.ic_drag));
-        if (!remote) entries.add(new Entry(toggle, hidden(key) ? R.drawable.ic_show : R.drawable.ic_hide));
-        else if (inside) entries.add(new Entry(NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码",
+        int visibility = !remote || !inside ? entries.size() : -1;
+        if (visibility >= 0) entries.add(new Entry(toggle, hidden(key) ? R.drawable.ic_show : R.drawable.ic_hide));
+        int editNetwork = remote ? entries.size() : -1;
+        if (remote && inside) entries.add(new Entry(NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码",
                 R.drawable.ic_key));
-        else entries.add(new Entry("修改配置", R.drawable.ic_settings));
+        else if (remote) entries.add(new Entry("修改配置", R.drawable.ic_settings));
+        int lockIndex = entries.size();
         entries.add(new Entry(lock, security.locked(key) ? R.drawable.ic_unlock : R.drawable.ic_lock));
+        int rename = entries.size();
         entries.add(new Entry("修改名称", R.drawable.ic_edit));
         boolean stop = generating.active(key);
-        if (remote && !inside) entries.add(stop ? new Entry("停止生成缩略图", R.drawable.ic_stop)
+        int generate = remote && !inside ? entries.size() : -1;
+        if (generate >= 0) entries.add(stop ? new Entry("停止生成缩略图", R.drawable.ic_stop)
                 : new Entry("生成缩略图", R.drawable.ic_grid));
         int clearThumbnails = entries.size();
         if (remote && !inside) entries.add(new Entry("清除缩略图缓存", R.drawable.ic_trash));
+        int removeNetwork = remote ? entries.size() : -1;
         if (remote) entries.add(new Entry("移除网络相册", R.drawable.ic_remove));
+        int backup = !remote && !inside && key.contains("/") ? entries.size() : -1;
+        if (backup >= 0) entries.add(new Entry(Backup.albums(prefs).contains(key)
+                ? "关闭备份" : "启用备份", R.drawable.ic_backup_busy));
+        int free = backup >= 0 && Backup.albums(prefs).contains(key) ? entries.size() : -1;
+        if (free >= 0) entries.add(new Entry("释放已备份空间", R.drawable.ic_remove));
         int resetCover = entries.size();
         if (!inside && AlbumCovers.hasLocalCover(this, key))
             entries.add(new Entry("还原封面", R.drawable.ic_restore));
@@ -843,54 +883,70 @@ public class Gallery extends Screen {
                 title(key),
                 entries.stream().map(Entry::name).toArray(String[]::new),
                 i -> menuDrawable(entries.get(i).icon()),
-                subfolders,
+                subfolders, remote && !inside ? 1 : 0,
                 index -> {
                     if (remote && !inside && index == clearThumbnails) {
                         security.prompt(key, () -> generating.confirmClear(key, null));
+                        return;
+                    }
+                    if (index == visibility) {
+                        // 本机和网络相册共用隐藏设置，移出最后一个相册时返回相册页。
+                        prefs.edit().putBoolean("hide:" + key, !hidden(key)).apply();
+                        album = null;
+                        if (inMore && grid != null && grid.getAdapter() instanceof Tiles tiles
+                                && tiles.hiddenOnly && tiles.getItemCount() == 1) inMore = false;
+                        render();
+                        return;
+                    }
+                    if (index == backup) {
+                        if (prefs.contains(Backup.TARGET)) Backup.toggle(this, key);
+                        else BackupCard.choose(this, () -> Backup.toggle(this, key));
+                        return;
+                    }
+                    if (index == free) {
+                        if (release == null) new BackupRelease(this, key).start();
                         return;
                     }
                     if (index == resetCover) {
                         AlbumCovers.resetLocal(this, key);
                         return;
                     }
-                    int i = inside ? index : index + 1;
-                    if (remote && !inside && i == 4) {
+                    if (index == generate) {
                         if (stop) generating.stop(key);
                         else generating.start(key);
                         return;
                     }
-                    if (i == 0) {
+                    if (inside && index == 0) {
                         SortMenu.show(this, key);
                         return;
                     }
-                    if (i == 2) {
+                    if (index == lockIndex) {
                         security.toggle(key);
                         return;
                     }
-                    if (i == 3) {
+                    if (index == rename) {
                         security.prompt(key, () -> renameAlbum(key));
                         return;
                     }
-                    if (remote && i == 1) {
+                    if (index == editNetwork) {
                         security.prompt(key, () -> {
                             if (inside) net.editLogin(key);
                             else net.editConfig(key);
                         });
                         return;
                     }
-                    if (!remote) prefs.edit().putBoolean("hide:" + key, !hidden(key)).apply();
-                    else {
-                        generating.stop(key);
-                        var scope = net.cacheScope(key);
-                        if (floatingViewer != null && scope.equals(floatingViewer.m.scope)) {
-                            floatingViewer.m.removed = true;
-                            if (floatingViewer.videoServer != null) floatingViewer.videoServer.releaseBuffers();
-                        }
-                        security.forget(key);
-                        AlbumDrag.forgetNetwork(this, key);
-                        discardNetworkCache(scope);
+                    if (index != removeNetwork) return;
+                    generating.stop(key);
+                    var scope = net.cacheScope(key);
+                    if (floatingViewer != null && scope.equals(floatingViewer.m.scope)) {
+                        floatingViewer.m.removed = true;
+                        if (floatingViewer.videoServer != null) floatingViewer.videoServer.releaseBuffers();
                     }
-                    if (remote && key.equals(album)) {
+                    security.forget(key);
+                    if (key.equals(prefs.getString(Backup.TARGET, null))) Backup.target(this, null);
+                    AlbumDrag.forgetNetwork(this, key);
+                    discardNetworkCache(scope);
+                    if (key.equals(album)) {
                         net.close();
                         albums.remove(key);
                     }

@@ -15,6 +15,15 @@ final class ServerUpload {
     private final String directory;
     private final java.util.ArrayList<ServerUpload> extras = new java.util.ArrayList<>();
     private boolean limited;
+    private boolean fixedName;
+
+    // 仅备份专属的写入器使用固定目标名，普通复制仍按原规则另存。
+    ServerUpload forBackup() {
+        fixedName = true;
+        return this;
+    }
+
+    boolean fixedName() { return fixedName; }
 
     // 按本批文件数逐条打开 SFTP 独立通道。服务器拒绝扩容时，保留已经可用的通道。
     int prepareBatch(int width) {
@@ -25,7 +34,9 @@ final class ServerUpload {
             try {
                 extra = (ChannelSftp) channel.getSession().openChannel("sftp");
                 extra.connect(12000);
-                extras.add(new ServerUpload(server, extra, directory, conflicts));
+                var writer = new ServerUpload(server, extra, directory, conflicts);
+                writer.fixedName = fixedName;
+                extras.add(writer);
             } catch (com.jcraft.jsch.JSchException | IOException unavailable) {
                 if (extra != null) extra.disconnect();
                 limited = true;
@@ -86,13 +97,22 @@ final class ServerUpload {
     }
 
     void put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, long modified) throws Exception {
+        put(item, input, verifyTarget, bytes, modified, false);
+    }
+
+    void putBackup(Media item, InputStream input, TransferBytes bytes, boolean replace) throws Exception {
+        put(item, input, false, bytes, 0, replace);
+    }
+
+    private void put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
+            long modified, boolean replace) throws Exception {
         String name = item.name;
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || unsafe(name))
             throw new IOException("文件名无效");
         String temp = directory + ".spicture-" + UUID.randomUUID() + ".part";
-        if (server.dav != null) server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified, this);
-        else if (channel != null) sftp(item, input, verifyTarget, bytes, temp, modified);
-        else smb(item, input, verifyTarget, bytes, temp, modified);
+        if (server.dav != null) server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified, this, replace);
+        else if (channel != null) sftp(item, input, verifyTarget, bytes, temp, modified, replace);
+        else smb(item, input, verifyTarget, bytes, temp, modified, replace);
     }
 
     static String candidate(String name, int index) {
@@ -127,8 +147,8 @@ final class ServerUpload {
         throw new IOException("同名文件过多");
     }
 
-    private void smb(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified)
-            throws Exception {
+    private void smb(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
+            boolean replace) throws Exception {
         try (var file = server.smbFile(temp)) {
             file.createNewFile();
             boolean published = false;
@@ -158,9 +178,9 @@ final class ServerUpload {
                 }
                 // 写临时文件可以并行，选名和无覆盖改名串行，避免不同原名生成同一候选。
                 synchronized (this) {
-                    try (var target = server.smbFile(available(item.name, bytes))) {
+                    try (var target = server.smbFile(fixedName ? directory + item.name : available(item.name, bytes))) {
                         bytes.check();
-                        file.renameTo(target, false);
+                        file.renameTo(target, replace);
                         published = true;
                     }
                 }
@@ -170,8 +190,8 @@ final class ServerUpload {
         }
     }
 
-    private void sftp(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified)
-            throws Exception {
+    private void sftp(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
+            boolean replace) throws Exception {
         boolean published = false;
         try {
             try (var out = channel.put(SftpFiles.literal(temp))) {
@@ -194,9 +214,10 @@ final class ServerUpload {
             }
             // 各通道只并行写各自的临时文件，选名与改名使用同一把锁。
             synchronized (server) {
-                String target = available(item.name, bytes);
+                String target = fixedName ? directory + item.name : available(item.name, bytes);
                 bytes.check();
-                SftpFiles.rename(channel, temp, target);
+                if (replace) SftpFiles.replace(channel, temp, target);
+                else SftpFiles.rename(channel, temp, target);
                 published = true;
             }
         } finally {

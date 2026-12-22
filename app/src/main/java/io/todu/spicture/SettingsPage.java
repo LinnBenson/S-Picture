@@ -152,6 +152,7 @@ final class SettingsPage {
         list = scroll(page, block, section.name());
         switch (section) {
             case BROWSE -> {
+                options.card(block).addView(new BackupCard(g, options), -1, -2);
                 options.browsing(options.card(block));
                 if (home) links(block);
             }

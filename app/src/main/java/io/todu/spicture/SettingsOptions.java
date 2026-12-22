@@ -41,6 +41,8 @@ final class SettingsOptions {
             management.setTag(MediaManagement.class);
             g.taps.bind((View) management.getParent(), v -> MediaManagement.open(g));
         }
+        var scan = option(card, "通知系统扫描", "选择目录");
+        g.taps.bind((View) scan.getParent(), v -> AlbumScan.pick(g));
     }
 
     String accessLabel() {
@@ -268,12 +270,20 @@ final class SettingsOptions {
     }
 
     private void toggle(LinearLayout card, String title, String key, boolean defaultValue) {
+        toggle(card, title, key, defaultValue, null);
+    }
+
+    void toggle(LinearLayout card, String title, String key, boolean defaultValue, Runnable changed) {
         var row = line(card);
         SwitchCompat control = g.toggleControl(title);
         control.setChecked(g.prefs.getBoolean(key, defaultValue));
         control.setSoundEffectsEnabled(false);
         control.setHapticFeedbackEnabled(false);
-        control.setOnCheckedChangeListener((v, enabled) -> g.taps.change(key, enabled, v));
+        control.setClickable(true);
+        control.setOnCheckedChangeListener((v, enabled) -> {
+            g.taps.change(key, enabled, v);
+            if (changed != null) changed.run();
+        });
         row.addView(control, new LinearLayout.LayoutParams(0, -2, 1));
         // 整行可切换，读屏只保留原生开关一个焦点。
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

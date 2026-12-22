@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.SystemClock;
 import java.io.EOFException;
 import java.io.IOException;
@@ -14,56 +16,83 @@ final class AddressRoutes {
             new LinkedBlockingQueue<>(), task -> new Thread(task, "AddressProbe"));
     private final Map<List<Endpoint>, Scan> startup = new HashMap<>();
     private final Map<List<Endpoint>, Endpoint> selected = new HashMap<>();
-    private boolean closed;
+    private static AddressRoutes instance;
+    private final SharedPreferences history;
+    private boolean started;
 
-    AddressRoutes(Gallery g) {
+    // 页面与后台任务共用选址结果，不持有 Activity。空闲探测线程由线程池自动回收。
+    static synchronized AddressRoutes shared(Context context) {
+        if (instance == null) instance = new AddressRoutes(context.getApplicationContext());
+        return instance;
+    }
+
+    private AddressRoutes(Context context) {
+        history = context.getSharedPreferences("networkRoutes", Context.MODE_PRIVATE);
         workers.allowCoreThreadTimeOut(true);
+    }
+
+    synchronized void start(Gallery g) {
+        if (started) return;
+        started = true;
         g.io.execute(() -> {
             for (var album : SavedConnection.destinations(g)) prepare(album.endpoints());
         });
     }
 
     private synchronized void prepare(List<Endpoint> list) {
-        if (closed || list.size() < 2 || selected.containsKey(list)) return;
+        if (list.size() < 2 || selected.containsKey(list)) return;
         startup.computeIfAbsent(list, Scan::new);
     }
 
+    // 只保存成功地址在当前配置中的序号，地址增删、排序或端口变化后自动失效。
+    private String slot(List<Endpoint> list) {
+        return ThumbnailStore.hash(list.toString());
+    }
+
     synchronized void forget(List<Endpoint> list) {
+        if (list.size() < 2) return;
         startup.remove(list);
         selected.remove(list);
+        history.edit().remove(slot(list)).apply();
     }
 
-    synchronized void close() {
-        closed = true;
-        startup.clear();
-        selected.clear();
-        workers.shutdownNow();
-    }
-
-    // 启动时网络尚未就绪也允许正常打开首地址；配置表单不额外触发后台扫描。
     Endpoint preferred(List<Endpoint> list) throws InterruptedException {
+        if (list.size() == 1) return list.get(0);
         Scan scan;
         synchronized (this) {
             Endpoint known = selected.get(list);
             if (known != null) return known;
             scan = startup.get(list);
         }
-        if (scan == null) return list.get(0);
-        var first = scan.first();
-        return first == null ? list.get(0) : first;
+        // 不持锁等待探测。后台独立启动或启动探测均失败时直接尝试上次成功的地址。
+        Endpoint first = scan == null ? null : scan.first();
+        synchronized (this) {
+            Endpoint known = selected.get(list);
+            if (known != null) return known;
+            if (first != null && startup.get(list) == scan) return first;
+            int index = history.getInt(slot(list), 0);
+            return list.get(index >= 0 && index < list.size() ? index : 0);
+        }
     }
 
     synchronized void remember(List<Endpoint> list, Endpoint address) {
-        if (closed || list.size() < 2) return;
+        if (list.size() < 2) return;
         startup.remove(list);
-        selected.put(list, address);
+        if (address.equals(selected.put(list, address))) return;
+        history.edit().putInt(slot(list), list.indexOf(address)).apply();
     }
 
-    synchronized Scan alternatives(List<Endpoint> list, Endpoint failed) throws IOException {
-        if (closed) throw new IOException("连接已关闭");
+    synchronized Scan alternatives(List<Endpoint> list, Endpoint failed) {
         var remaining = new ArrayList<>(list);
         remaining.remove(failed);
-        return new Scan(remaining);
+        // 同时打开相册和备份时，同一地址故障只触发一轮探测。
+        selected.remove(list, failed);
+        Scan scan = startup.get(list);
+        if (scan != null && scan.list.equals(remaining) && SystemClock.elapsedRealtime() < scan.deadline)
+            return scan;
+        scan = new Scan(remaining);
+        startup.put(list, scan);
+        return scan;
     }
 
     // 手动测试独立于启动和故障切换，不读写已选地址。分批给长列表中的每组留足探测时间。
@@ -71,11 +100,8 @@ final class AddressRoutes {
         boolean[] results = new boolean[items.size()];
         int width = workers.getMaximumPoolSize();
         for (int start = 0; start < items.size(); start += width) {
-            Scan scan;
-            synchronized (this) {
-                if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                scan = new Scan(items.subList(start, Math.min(start + width, items.size())));
-            }
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            Scan scan = new Scan(items.subList(start, Math.min(start + width, items.size())));
             for (int i = 0; i < scan.size(); i++) results[start + i] = scan.available(i);
         }
         return results;

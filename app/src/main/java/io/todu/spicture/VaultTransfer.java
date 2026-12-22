@@ -63,7 +63,7 @@ final class VaultTransfer {
             if (batch != null) batch.abort();
             if (destination != null) destination.abort();
         });
-        sheet.present(body, false);
+        sheet.present(body, true);
         if (!album.isEmpty()) g.net.previews.pause(this, true);
         g.io.execute(this::run);
     }

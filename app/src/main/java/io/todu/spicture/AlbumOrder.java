@@ -102,10 +102,12 @@ enum AlbumOrder {
             if (excluded) hiddenCount++;
             if (excluded == hidden) keys.add(key);
         }
-        // 网络相册不支持隐藏，只在普通列表中读取配置。
-        if (!hidden) {
-            for (String key : g.prefs.getAll().keySet())
-                if (key.startsWith("net:")) keys.add(key);
+        // 网络相册按已保存的配置分组，无需连接服务器或加载封面。
+        for (String key : g.prefs.getAll().keySet()) {
+            if (!key.startsWith("net:")) continue;
+            boolean excluded = g.hidden(key);
+            if (excluded) hiddenCount++;
+            if (excluded == hidden) keys.add(key);
         }
         var order = current(g, null).comparator(g::title, k -> latest(g, k));
         keys.sort(order.thenComparing(Comparator.naturalOrder()));

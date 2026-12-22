@@ -327,6 +327,12 @@ final class Actions {
     }
 
     void copy(String path, InputStream input, TransferBytes bytes, boolean verifyTarget, String volume) {
+        copy(resolver, m, path, input, bytes, verifyTarget, volume);
+    }
+
+    // 后台同步沿用普通副本的待发布和失败回滚流程，不依赖界面生命周期。
+    static Uri copy(ContentResolver resolver, Media m, String path, InputStream input,
+            TransferBytes bytes, boolean verifyTarget, String volume) {
         ContentValues values = new ContentValues();
         values.put("relative_path", path);
         values.put("_display_name", m.name);
@@ -381,5 +387,6 @@ final class Actions {
                 throw new IllegalStateException(failure);
             }
         }
+        return dest;
     }
 }

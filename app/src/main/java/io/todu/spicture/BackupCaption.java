@@ -1,0 +1,57 @@
+package io.todu.spicture;
+
+import android.content.SharedPreferences;
+import android.view.View;
+import android.widget.TextView;
+
+/** 只更新可见相册的数量行，状态变化无需重新绑定封面。 */
+final class BackupCaption implements SharedPreferences.OnSharedPreferenceChangeListener,
+        View.OnAttachStateChangeListener {
+    private final SharedPreferences prefs;
+    private final TextView count;
+    private String key, summary;
+
+    BackupCaption(SharedPreferences prefs, TextView count) {
+        this.prefs = prefs;
+        this.count = count;
+        count.addOnAttachStateChangeListener(this);
+    }
+
+    void bind(String path, String summary) {
+        this.summary = summary;
+        key = path == null ? null : Backup.STATUS + path;
+        if (key == null) {
+            prefs.unregisterOnSharedPreferenceChangeListener(this);
+            count.setText(summary);
+        } else {
+            if (count.isAttachedToWindow()) prefs.registerOnSharedPreferenceChangeListener(this);
+            refresh();
+        }
+    }
+
+    private void refresh() {
+        String state = prefs.getBoolean(Backup.PAUSE, false) ? "已暂停" :
+                switch (prefs.getInt(key, Backup.WAIT)) {
+                    case Backup.DONE -> "备份完成";
+                    case Backup.BUSY -> "备份中";
+                    case Backup.ERROR -> "备份出错";
+                    default -> "等待备份";
+                };
+        String text = "[" + state + "] " + summary;
+        if (!text.contentEquals(count.getText())) count.setText(text);
+    }
+
+    @Override public void onViewAttachedToWindow(View view) {
+        if (key == null) return;
+        prefs.registerOnSharedPreferenceChangeListener(this);
+        refresh();
+    }
+
+    @Override public void onViewDetachedFromWindow(View view) {
+        prefs.unregisterOnSharedPreferenceChangeListener(this);
+    }
+
+    @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String changed) {
+        if (key != null && (key.equals(changed) || Backup.PAUSE.equals(changed))) refresh();
+    }
+}

@@ -75,6 +75,7 @@ final class Server implements AutoCloseable {
     static final int OPEN_CONNECT_MS = 3000;
     static final int OPEN_RESPONSE_MS = 5000;
     private volatile boolean openingAlbum;
+    private boolean backup;
     private volatile boolean closed;
     private final boolean literal;
     private String account;
@@ -109,29 +110,44 @@ final class Server implements AutoCloseable {
 
     void connect(Gallery g, boolean ssh, String user, NetworkLogin login) throws Exception {
         if (endpoints.size() > 1) endpoint = g.net.routes.preferred(endpoints);
-        open(g, ssh, user, login);
+        open(g, g.getFilesDir(), ssh, user, login);
     }
 
     // SMB 和 WebDAV 直到首次列目录才真正访问服务器。成功后不再更换本会话的地址。
     List<Entry> openAlbum(Gallery g, boolean ssh, String user, NetworkLogin login, String root)
             throws Exception {
+        return openRoot(g, g, ssh, user, login, root);
+    }
+
+    // 后台共用选址和故障切换逻辑，仍只接受已信任的主机，不弹出认证界面。
+    List<Entry> openBackup(Context context, boolean ssh, String user, NetworkLogin login, String root)
+            throws Exception {
+        backup = true;
+        return openRoot(context, null, ssh, user, login, root);
+    }
+
+    private List<Entry> openRoot(Context context, Gallery g, boolean ssh, String user,
+            NetworkLogin login, String root) throws Exception {
         openingAlbum = endpoints.size() > 1;
         try {
-            return tryAddresses(g, ssh, user, login, root);
+            var routes = AddressRoutes.shared(context);
+            endpoint = routes.preferred(endpoints);
+            return tryAddresses(routes, context.getFilesDir(), g, ssh, user, login, root);
         } finally {
             // 只在首次连接和读取根目录时缩短等待，后续浏览与传输沿用正常超时。
             openingAlbum = false;
         }
     }
 
-    private List<Entry> tryAddresses(Gallery g, boolean ssh, String user, NetworkLogin login, String root)
+    private List<Entry> tryAddresses(AddressRoutes routes, File files, Gallery g, boolean ssh,
+            String user, NetworkLogin login, String root)
             throws Exception {
         try {
-            connect(g, ssh, user, login);
-            return readRoot(g, root);
+            open(g, files, ssh, user, login);
+            return readRoot(routes, root);
         } catch (Exception first) {
             if (closed || endpoints.size() == 1 || !AddressRoutes.unreachable(first)) throw first;
-            var alternatives = g.net.routes.alternatives(endpoints, endpoint);
+            var alternatives = routes.alternatives(endpoints, endpoint);
             Exception last = first;
             for (int i = 0; i < alternatives.size(); i++) {
                 var next = alternatives.candidate(i);
@@ -140,8 +156,8 @@ final class Server implements AutoCloseable {
                 disconnect();
                 endpoint = next;
                 try {
-                    open(g, ssh, user, login);
-                    return readRoot(g, root);
+                    open(g, files, ssh, user, login);
+                    return readRoot(routes, root);
                 } catch (Exception failure) {
                     if (!AddressRoutes.unreachable(failure)) throw failure;
                     last = failure;
@@ -151,14 +167,14 @@ final class Server implements AutoCloseable {
         }
     }
 
-    private List<Entry> readRoot(Gallery g, String root) throws Exception {
+    private List<Entry> readRoot(AddressRoutes routes, String root) throws Exception {
         if (closed) throw new InterruptedIOException();
         var entries = list(root);
-        if (!closed) g.net.routes.remember(endpoints, endpoint);
+        if (!closed) routes.remember(endpoints, endpoint);
         return entries;
     }
 
-    private void open(Gallery g, boolean ssh, String user, NetworkLogin login) throws Exception {
+    private void open(Gallery g, File files, boolean ssh, String user, NetworkLogin login) throws Exception {
         if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
         if (login.identity != null && (!ssh || endpoint.base() != null))
             throw new IOException("私钥仅用于 SFTP");
@@ -168,11 +184,11 @@ final class Server implements AutoCloseable {
             dav = new WebDav(endpoint.base(), user, password);
         } else if (ssh) {
             JSch client = new JSch();
-            File hosts = new File(g.getFilesDir(), "known_hosts");
+            File hosts = new File(files, "known_hosts");
             hosts.createNewFile();
             client.setKnownHosts(hosts.getPath());
             session = sshSession(client, user);
-            session.setConfig("StrictHostKeyChecking", "ask");
+            session.setConfig("StrictHostKeyChecking", g == null ? "yes" : "ask");
             if (login.identity == null) {
                 session.setConfig("PreferredAuthentications", "password");
                 session.setPassword(password);
@@ -200,6 +216,7 @@ final class Server implements AutoCloseable {
                         public void showMessage(String s) {}
 
                         public boolean promptYesNo(String s) {
+                            if (g == null) return false;
                             CompletableFuture<Boolean> reply = new CompletableFuture<>();
                             g.runOnUiThread(
                                     () -> {
@@ -290,7 +307,7 @@ final class Server implements AutoCloseable {
     }
 
     private List<Entry> readEntries(String path) throws Exception {
-        if (dav != null) return dav.list(path, openingAlbum);
+        if (dav != null) return dav.list(path, openingAlbum, backup);
         ArrayList<Entry> result = new ArrayList<>();
         if (channel != null) {
             for (ChannelSftp.LsEntry item : channel.ls(SftpFiles.literal(path))) {
@@ -301,7 +318,8 @@ final class Server implements AutoCloseable {
                                 item.getFilename(),
                                 attr.isDir(),
                                 Integer.toUnsignedLong(attr.getMTime()) * 1000L,
-                                attr.getSize()));
+                                backup && !attr.isDir() && (attr.getFlags() & com.jcraft.jsch.SftpATTRS.SSH_FILEXFER_ATTR_SIZE) == 0
+                                        ? -1 : attr.getSize()));
             }
         } else if ("/".equals(path)) {
             return SmbShares.list(endpoint, smb);
@@ -349,7 +367,7 @@ final class Server implements AutoCloseable {
         checkDirectory(directory, root);
     }
 
-    private void checkDirectory(String directory, String root) throws Exception {
+    void checkDirectory(String directory, String root) throws Exception {
         if (!root.startsWith("/") || !root.endsWith("/") || !directory.startsWith(root)
                 || !directory.endsWith("/") || directory.contains("/../") || directory.contains("/./")
                 || directory.contains("\\") || directory.contains("//")) throw new RemoteActions.Changed();

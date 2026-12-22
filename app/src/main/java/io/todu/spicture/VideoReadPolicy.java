@@ -16,7 +16,7 @@ final class VideoReadPolicy {
     }
 
     int smbLimit() {
-        return fixed() ? fixed : NetworkConcurrency.SMB_AUTO;
+        return fixed() ? fixed : NetworkConcurrency.smbLanes(0, 1);
     }
 
     void update(long bufferedUs, long rate, int budget, int highMs, float speed) {
@@ -47,7 +47,7 @@ final class VideoReadPolicy {
         if (idle()) return 1;
         if (fixed()) return constrained ? Math.min(2, fixed) : fixed;
         if (constrained) return 2;
-        return urgent ? 8 : demand >= (3L << 20) ? 4 : 2;
+        return urgent ? NetworkConcurrency.SMB_MAX : demand >= (3L << 20) ? 4 : 2;
     }
 
     int requests(int normal) {

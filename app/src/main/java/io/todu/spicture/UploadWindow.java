@@ -139,14 +139,20 @@ final class UploadWindow implements Closeable {
             bytes.uploadProgress(confirmed);
             nextReport = now + 150_000_000L;
         }
-        if (!bytes.fixedUpload() && length - confirmed >= 8L * block && ++samples >= 8) adjust(now);
+        // 按完整轮次采样，避免把六路的八个分块算成两轮满载。尾部数据不足时停止扩容。
+        if (!bytes.fixedUpload() && (width < limit || previousRate > 0)
+                && ++samples >= Math.max(8, width * 2)
+                && (previousRate > 0 || length - confirmed >= 8L * block)) adjust(now, length - confirmed);
     }
 
     // 比较相邻窗口的实际确认速率。增加并发没有收益时退回上一档，避免持续抢占共享。
-    private void adjust(long now) throws IOException {
+    private void adjust(long now, long bytesRemaining) throws IOException {
         double rate = (double) (confirmed - sampleBytes) / Math.max(1, now - sampleStart);
         if (previousRate > 0 && rate < previousRate * 1.05) {
             width = previousWidth;
+            limit = width;
+            previousRate = 0;
+        } else if (width == limit || bytesRemaining < (long) Math.max(8, (width + 2) * 2) * block) {
             limit = width;
             previousRate = 0;
         } else {

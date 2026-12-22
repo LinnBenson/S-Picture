@@ -66,10 +66,14 @@ final class NetworkLogin {
     }
 
     static NetworkLogin read(Gallery g, String key, String data) {
-        String sealed = g.prefs.getString(AlbumPasswords.slot(key), null);
+        return read(g.prefs, key, data);
+    }
+
+    static NetworkLogin read(SharedPreferences prefs, String key, String data) {
+        String sealed = prefs.getString(AlbumPasswords.slot(key), null);
         if (sealed == null) return null;
         try {
-            if (!usesKey(g, key)) return new NetworkLogin(AlbumPasswords.open(key, data, sealed));
+            if (!prefs.getString(mode(key), "").startsWith("key")) return new NetworkLogin(AlbumPasswords.open(key, data, sealed));
             int split = sealed.indexOf(':');
             if (split < 0) return null;
             String pass = AlbumPasswords.open("phrase:" + key, data, sealed.substring(split + 1));

@@ -1,0 +1,164 @@
+package io.todu.spicture;
+
+import android.content.Context;
+import java.io.IOException;
+import java.util.*;
+import org.json.JSONArray;
+
+/** 单轮备份独占连接。没有变化时不连接服务器，也不占用相册浏览的通道。 */
+final class BackupTarget implements AutoCloseable {
+    private final Context context;
+    final String key, data, root;
+    private Server server;
+    private Exception connectionFailure;
+    private final Set<String> folders = new HashSet<>();
+
+    BackupTarget(Context context, String key) throws Exception {
+        this.context = context;
+        this.key = key;
+        data = Backup.prefs(context).getString(key, "");
+        root = new JSONArray(data).getString(3);
+    }
+
+    private Server connect() throws Exception {
+        if (server != null) return server;
+        // 同一轮所有相册共用目标。地址全部失败后交给系统退避，避免逐相册重复等待连接超时。
+        if (connectionFailure != null) throw connectionFailure;
+        try {
+            return openConnection();
+        } catch (Exception failure) {
+            connectionFailure = failure;
+            throw failure;
+        }
+    }
+
+    private Server openConnection() throws Exception {
+        var config = new JSONArray(data);
+        var login = NetworkLogin.read(Backup.prefs(context), key, data);
+        if (login == null) throw new IOException("请在网络相册中保存登录信息");
+        var candidate = new Server(AddressList.read(config), config.optBoolean(5, false));
+        try {
+            var entries = candidate.openBackup(context, config.getBoolean(0), config.getString(2), login, root);
+            for (var entry : entries) if (entry.directory()) folders.add(entry.name());
+            server = candidate;
+            return server;
+        } catch (Exception failure) {
+            candidate.close();
+            throw failure;
+        }
+    }
+
+    // 目录改名只作用于已关联的原目录，碰到现有目录时不挪走其他设备的文件。
+    void rename(String old, String name) throws Exception {
+        var connection = connect();
+        if (!connection.validFolderName(name)) throw new IOException();
+        if (folders.contains(old)) {
+            connection.renameFolder(root, root + old + "/", name);
+            folders.remove(old);
+            folders.add(name);
+        } else if (!folders.contains(name)) throw new IOException();
+    }
+
+    Folder open(String name) throws Exception {
+        return open(name, true);
+    }
+
+    Folder open(String name, boolean allowCreate) throws Exception {
+        var connection = connect();
+        if (!connection.validFolderName(name)) throw new IOException();
+        boolean create = !folders.contains(name);
+        if (create && !allowCreate) throw new IOException();
+        if (create) {
+            connection.createFolder(root, name);
+            folders.add(name);
+        }
+        String path = root + name + "/";
+        connection.checkDirectory(path, root);
+        return new Folder(path, create);
+    }
+
+    final class Folder {
+        private final String path;
+        final ServerUpload writer;
+        private final Map<String, Server.Entry> files = new HashMap<>();
+
+        Folder(String path, boolean created) throws Exception {
+            this.path = path;
+            writer = server.uploader(path).forBackup();
+            if (!created) for (var entry : server.list(path)) files.put(entry.name(), entry);
+        }
+
+        boolean sftp() { return server.sftp(); }
+
+        boolean exists(String name) { return files.containsKey(name); }
+
+        boolean hasFile(Media item) {
+            var entry = files.get(item.name);
+            return entry != null && !entry.directory();
+        }
+
+        List<Media> remoteOnly(Set<String> local) {
+            var result = new ArrayList<Media>();
+            for (var entry : files.values()) {
+                if (entry.directory() || local.contains(entry.name()) || !server.validFolderName(entry.name()))
+                    continue;
+                var item = DirectoryScan.media("", path, entry);
+                if (item != null) result.add(item);
+            }
+            return result;
+        }
+
+        android.net.Uri download(Media item, String album, String volume, TransferBytes bytes,
+                TransferRead read) throws Exception {
+            try (var input = read.open(server, item)) {
+                return Actions.copy(context.getContentResolver(), item, album, input, bytes, false, volume);
+            }
+        }
+
+        void upload(Media item, TransferBytes bytes, int slot) throws Exception {
+            var prior = files.get(item.name);
+            if (!server.validFolderName(item.name) || prior != null && (prior.directory() || prior.size() < 0))
+                throw new IOException();
+            try (var input = context.getContentResolver().openInputStream(item.uri)) {
+                writer.forSlot(slot).putBackup(item, input, bytes, prior != null);
+            }
+        }
+
+        Server.Entry entry(String name) {
+            return files.get(name);
+        }
+
+        java.io.InputStream openRead(BackupIndex.Copy copy, TransferRead read) throws Exception {
+            return read.open(server, remote(copy));
+        }
+
+        private Media remote(BackupIndex.Copy copy) throws IOException {
+            var entry = files.get(copy.name());
+            if (entry == null) return null;
+            if (entry.directory() || entry.size() != copy.size()) throw new IOException();
+            var item = DirectoryScan.media("", path, entry);
+            if (item == null) throw new IOException();
+            return item;
+        }
+
+        boolean rename(BackupIndex.Copy old, Media item) throws Exception {
+            if (exists(item.name)) return false;
+            Media remote = remote(old);
+            if (remote == null) return false;
+            server.renameFile(remote, root, item.name);
+            files.remove(old.name());
+            return true;
+        }
+
+        void delete(BackupIndex.Copy copy) throws Exception {
+            Media remote = remote(copy);
+            if (remote == null) return;
+            server.deleteFile(remote, root, true, false);
+            files.remove(copy.name());
+        }
+    }
+
+    @Override public void close() {
+        if (server != null) server.close();
+    }
+}

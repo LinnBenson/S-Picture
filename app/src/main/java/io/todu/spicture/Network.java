@@ -50,7 +50,8 @@ final class Network {
 
     Network(Gallery g) {
         this.g = g;
-        routes = new AddressRoutes(g);
+        routes = AddressRoutes.shared(g);
+        routes.start(g);
         keys = new SftpPicker(g);
         display = new ScanDisplay(g);
         previews = new PreviewQueue(g);
@@ -583,6 +584,11 @@ final class Network {
                                 if (value == null && secret.remember) g.toast("密码未保存，下次需重新输入");
                                 secret.store(edit, key, value);
                                 edit.apply();
+                                if (key.equals(g.prefs.getString(Backup.TARGET, null))) {
+                                    if (changed) g.prefs.edit().putString(Backup.SESSION,
+                                            java.util.UUID.randomUUID().toString()).apply();
+                                    Backup.changed(g);
+                                }
                                 if (original != null && !original.data().equals(data))
                                     routes.forget(original.endpoints());
                                 if (changed) {
@@ -873,6 +879,8 @@ final class Network {
                                                 var edit = g.prefs.edit();
                                                 entered.store(edit, key, updated);
                                                 edit.apply();
+                                                if (key.equals(g.prefs.getString(Backup.TARGET, null)))
+                                                    BackupJob.request(g);
                                             }
                                         }
                                         if (key == null) {
@@ -1242,7 +1250,7 @@ final class Network {
         g.pad(message, 20, 24);
         var body = g.box(true);
         body.addView(message, -1, -2);
-        fileOperation.present(body, false);
+        fileOperation.present(body, true);
         return message;
     }
 

@@ -56,7 +56,7 @@ final class AlbumCovers {
         var progress = new android.widget.ProgressBar(g);
         body.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         body.addView(progress, g.dp(32), g.dp(32));
-        dialog.present(body, false);
+        dialog.present(body, true);
         String relative = item.remote.substring(g.net.path.length());
         File target = chosen(g, item.scope, relative);
         File cached = RemoteActions.localFile(g, item);

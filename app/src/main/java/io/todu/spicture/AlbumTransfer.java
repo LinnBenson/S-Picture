@@ -151,7 +151,7 @@ final class AlbumTransfer {
         addProgress(body);
         dialog.setCancelable(false);
         dialog.getBehavior().setDraggable(false);
-        dialog.present(body, false);
+        dialog.present(body, true);
         g.io.execute(() -> {
             try {
                 var values = new android.content.ContentValues();
@@ -224,7 +224,7 @@ final class AlbumTransfer {
         });
         if (viewer != null) viewer.originals.pauseAhead();
         if (fromNetwork) g.net.previews.pause(this, true);
-        dialog.present(body, false);
+        dialog.present(body, true);
         g.io.execute(() -> run(destination, target));
     }
 

@@ -407,6 +407,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         ThumbnailView image;
         ImageView badge, check;
         AlbumProgress progress;
+        BackupCaption backup;
         TextView count;
         TextView caption, state, duration, videoName;
         LinearLayout placeholder, videoBar;
@@ -819,8 +820,12 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 h.badge.setBackground(blank ? null : g.shape(0xa0162432, 12));
                 g.tint(h.badge, blank ? Screen.BLUE : Color.WHITE);
             }
-            h.count.setText(
-                    VaultStore.TITLE.equals(key) ? "已保护" : remote ? "网络相册" : key.equals("更多") ? hiddenCount + " 个相册" : list.size() + " 项");
+            String summary = VaultStore.TITLE.equals(key) ? "已保护" : remote ? "网络相册"
+                    : key.equals("更多") ? hiddenCount + " 个相册" : list.size() + " 项";
+            boolean backed = !remote && !utility && Backup.albums(g.prefs).contains(key);
+            if (backed && h.backup == null) h.backup = new BackupCaption(g.prefs, h.count);
+            if (h.backup != null) h.backup.bind(backed ? key : null, summary);
+            else h.count.setText(summary);
             g.taps.bind(h.tile, v -> g.openAlbum(key));
             h.tile.setOnLongClickListener(null);
             if (remote || key.contains("/") || !utility && AlbumCovers.hasLocalCover(g, key))

@@ -10,12 +10,14 @@ import com.google.android.material.bottomsheet.*;
 /** 应用内模态面板。背景延伸至窗口底边，安全区只计入一次。 */
 final class AppSheet extends BottomSheetDialog {
     private final Screen screen;
+    private LinearLayout header;
 
     AppSheet(Screen screen) {
         super(screen, com.google.android.material.R.style.Theme_Material3_Light_BottomSheetDialog);
         this.screen = screen;
         setCanceledOnTouchOutside(true);
         getBehavior().setMaxWidth(screen.dp(Screen.PANEL_WIDTH));
+        updateHeight(screen.getWindowManager().getCurrentWindowMetrics().getBounds().height());
         getBehavior().setSkipCollapsed(true);
         getBehavior().setState(BottomSheetBehavior.STATE_EXPANDED);
     }
@@ -36,12 +38,36 @@ final class AppSheet extends BottomSheetDialog {
         super.onStop();
     }
 
+    // 使用当前应用窗口，分屏或折叠时不按整块显示屏计算上限。
+    private void updateHeight(int height) {
+        if (height <= 0) return;
+        int limit = height * 9 / 10;
+        if (getBehavior().getMaxHeight() != limit) {
+            getBehavior().setMaxHeight(limit);
+            if (isShowing()) getWindow().getDecorView().requestLayout();
+        }
+    }
+
+    LinearLayout body(String title) {
+        header = screen.panelHeader(title, "关闭弹层", this::cancel);
+        var body = screen.box(true);
+        body.setPadding(0, 0, 0, screen.dp(8));
+        return body;
+    }
+
     void present(LinearLayout body, boolean scrollable) {
         View content = body;
         if (scrollable) {
             var scroll = new NestedScrollView(screen);
             scroll.addView(body);
             content = scroll;
+        }
+        // 标题始终在滚动容器之外。目录选择器使用自己的列表，避免嵌套两层滚动。
+        if (header != null) {
+            var panelBody = screen.box(true);
+            panelBody.addView(header, -1, screen.dp(52));
+            panelBody.addView(content, -1, -2);
+            content = panelBody;
         }
         setContentView(content);
         FrameLayout panel = findViewById(com.google.android.material.R.id.design_bottom_sheet);
@@ -57,6 +83,9 @@ final class AppSheet extends BottomSheetDialog {
         getWindow().setDecorFitsSystemWindows(false);
         // 在 Material 完成窗口挂载后从最外层分发，避免内部重新安装监听器覆盖键盘高度。
         View parent = findViewById(com.google.android.material.R.id.container);
+        parent.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot) updateHeight(b - t);
+        });
         // 外层处理刘海、侧边导航和键盘，面板自身只为底部导航留出触控间距。
         parent.setOnApplyWindowInsetsListener(
                 (v, insets) -> {
