@@ -58,8 +58,13 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
     private ItemTouchHelper drag;
     private AlbumDrag manualOrder;
 
+    private final Paint tileBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     Tiles(Gallery g) {
         this.g = g;
+        tileBorder.setStyle(Paint.Style.STROKE);
+        tileBorder.setColor(0x1f000000);
+        tileBorder.setStrokeWidth(Math.max(1f, g.getResources().getDisplayMetrics().density * .5f));
         // 配置回调到达时资源已经更新，旧网格的尺寸要在创建时记录。
         windowWidth = g.width();
         windowHeight = g.getResources().getConfiguration().screenHeightDp;
@@ -75,7 +80,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         } else {
             columns = g.wide() ? Math.max(4, (windowWidth - 72) / 135) : 3;
         }
-        level = g.selection.active ? 2 : g.level;
+        level = g.level;
         boolean remoteAlbum = g.album != null && g.album.startsWith("net:");
         if (water && !remoteAlbum) {
             rows = new MediaRows(g.photos.size());
@@ -337,6 +342,15 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         ThumbnailView(Gallery gallery) {
             super(gallery);
             radius = gallery.dp(TILE_RADIUS);
+        }
+
+        @Override
+        public void onDrawForeground(Canvas canvas) {
+            super.onDrawForeground(canvas);
+            // 描边贴着圆角内侧，外层的选中框和焦点框仍可正常覆盖。
+            float inset = tileBorder.getStrokeWidth() * .5f;
+            canvas.drawRoundRect(inset, inset, getWidth() - inset, getHeight() - inset,
+                    radius - inset, radius - inset, tileBorder);
         }
 
         private void drawThumbnail(Canvas canvas) {
@@ -824,6 +838,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                         });
             return;
         }
+        if (header) return;
         int index = item.index;
         g.taps.bind(
                 h.tile,
@@ -832,17 +847,11 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                     if (row == RecyclerView.NO_POSITION) return;
                     int current = rows.get(row).index();
                     if (g.selection.active) {
-                        if (header) return;
                         g.selection.toggle(g.photos.get(current));
                         g.selectionBar.update();
                         mark(h, row);
-                    } else if (!g.tab && !water && g.level < 2) {
-                        g.level++;
-                        g.anchor = current;
-                        g.render();
-                    } else if (!header) g.open(current);
+                    } else g.open(current);
                 });
-        if (header) return;
         Media m = g.photos.get(index);
         h.tile.setContentDescription(m.name);
         g.taps.longClick(

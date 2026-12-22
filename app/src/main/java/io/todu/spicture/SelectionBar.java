@@ -22,8 +22,11 @@ final class SelectionBar {
         this.inline = inline;
         header = g.box(false);
         g.pad(header, 8, 0);
-        header.addView(command("取消", g::finishSelection), g.dp(64), g.dp(48));
+        header.addView(command("取消", g::finishSelection), g.dp(76), g.dp(48));
         count = g.label("", 17, true);
+        // 两侧等宽，连续拖选时数字变化不改变标题中心和文字基线。
+        header.setBaselineAligned(false);
+        count.setFontFeatureSettings("tnum");
         count.setGravity(CENTER);
         count.setSingleLine();
         count.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -45,7 +48,7 @@ final class SelectionBar {
         if (inline) {
             for (int i = 0; i < body.getChildCount() - 1; i++) {
                 View child = body.getChildAt(i);
-                headerHeight += child.getHeight();
+                headerHeight += layoutHeight(child);
                 child.setVisibility(View.GONE);
             }
             if (navigation != null) navigation.setVisibility(g.wide() ? View.INVISIBLE : View.GONE);
@@ -76,13 +79,19 @@ final class SelectionBar {
             addTransferActions(g.batch::share);
             g.iconAction(actions, R.drawable.ic_trash, "删除", g.batch::trash);
         }
-        int actionHeight = navigation != null && !g.wide() ? navigation.getHeight() : g.dp(60);
+        int actionHeight = navigation != null && !g.wide() ? layoutHeight(navigation) : g.dp(60);
         if (actionHeight != g.dp(60)) {
             for (int i = 0; i < actions.getChildCount(); i++)
                 g.sizeActionIcon(actions.getChildAt(i), actionHeight);
         }
         body.addView(actions, -1, actionHeight);
         update();
+    }
+
+    // 重建后的标题、日期栏和导航栏还未测量，沿用各自声明的固定高度。
+    private static int layoutHeight(View view) {
+        int height = view.getLayoutParams().height;
+        return height > 0 ? height : view.getHeight();
     }
 
     boolean restore() {
@@ -121,7 +130,8 @@ final class SelectionBar {
     void update() {
         int n = g.selection.size();
         count.setText(n == 1 ? g.selection.snapshot().get(0).name : g.getString(R.string.selected_count, n));
-        all.setText(n == g.photos.size() ? "取消全选" : "全选");
+        String label = n == g.photos.size() ? "取消全选" : "全选";
+        if (!label.contentEquals(all.getText())) all.setText(label);
         actions.setAlpha(n == 0 ? .4f : 1f);
         for (int i = 0; i < actions.getChildCount(); i++) actions.getChildAt(i).setEnabled(n > 0);
     }

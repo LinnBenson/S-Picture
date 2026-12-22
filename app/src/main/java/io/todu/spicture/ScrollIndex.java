@@ -6,7 +6,7 @@ import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
 
-/** 使用适配器行号定位，时间线标题、折叠的年月分组和子目录都占用真实位置。 */
+/** 使用适配器行号定位，时间线标题和子目录都占用真实位置。 */
 final class ScrollIndex {
     private final Tiles tiles;
     private final List<Media> photos;
@@ -20,7 +20,7 @@ final class ScrollIndex {
     ScrollIndex(Tiles tiles) {
         this.tiles = tiles;
         photos = tiles.g.photos;
-        yearsOnly = tiles.timeline && tiles.g.level == 0 && !tiles.g.selection.active;
+        yearsOnly = tiles.timeline && tiles.level == 0;
         var order = tiles.g.tab ? AlbumOrder.current(tiles.g, tiles.g.album) : AlbumOrder.NEWEST;
         if (tiles.water && photos.isEmpty() && !tiles.rows.isEmpty()) order = AlbumOrder.NAME_ASC;
         reversed = order == AlbumOrder.NAME_DESC;

@@ -96,7 +96,7 @@ record PhotoAnchor(
         }
         if (lo < rows.size() && rows.get(lo).index() == media && !heading)
             return rows.get(lo).text() == null ? lo : lo + 1;
-        // 窄屏省略了原预览照片时回到同组标题。
+        // 分组首项变动时回到对应的日期标题。
         if (lo == rows.size() || rows.get(lo).index() != media) lo--;
         while (lo > 0 && rows.get(lo).text() == null) lo--;
         return lo;

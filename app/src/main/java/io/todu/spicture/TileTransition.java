@@ -51,7 +51,7 @@ final class TileTransition {
                 || old.hiddenOnly != (g.inMore && g.album == null)
                 || old.albums != (g.tab && g.album == null)
                 || old.water != (g.tab ? g.album != null : g.flow)
-                || old.timeline && old.level != (g.selection.active ? 2 : g.level)) return null;
+                || old.timeline && old.level != g.level) return null;
         return new TileTransition(grid, old);
     }
 
@@ -68,7 +68,7 @@ final class TileTransition {
     // 滚动后优先锚定仍存在的照片；在列表顶部则保留展示新增首项的空间。
     boolean prepare(RecyclerView grid, Tiles tiles, ViewGroup body) {
         if (before.isEmpty()) return false;
-        // 年月视图可能只换了代表照片，行数不变时也要比较屏内内容。
+        // 媒体替换后，行数不变时也要比较屏内内容。
         if (size == tiles.rows.size() && before.entrySet().stream().allMatch(entry ->
                 entry.getKey().equals(key(tiles, entry.getValue().position)))) return false;
         if (!tiles.albums && !atTop) {

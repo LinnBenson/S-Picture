@@ -64,6 +64,7 @@ final class ViewModes extends LinearLayout {
                     v -> {
                         if (g.level == level) return;
                         g.level = level;
+                        g.prefs.edit().putInt("timelineLevel", level).apply();
                         g.render();
                     });
             dates.option(text);

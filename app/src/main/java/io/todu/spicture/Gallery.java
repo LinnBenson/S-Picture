@@ -42,7 +42,7 @@ public class Gallery extends Screen {
         }
     }
     private static final int APP_SETTINGS = 70;
-    int level = 2, epoch;
+    int level, epoch;
     int previousView, previousLevel = -1;
     RecyclerView grid;
     final RecentPhotos recent = new RecentPhotos(this);
@@ -92,6 +92,7 @@ public class Gallery extends Screen {
         security = new AlbumSecurity(this);
         net = new Network(this);
         flow = prefs.getBoolean("flow", true);
+        level = prefs.getInt("timelineLevel", 2);
         previousView = flow ? 1 : 0;
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
@@ -1018,16 +1019,10 @@ public class Gallery extends Screen {
         boolean entering = !selection.active;
         selection.toggle(item);
         if (entering) {
-            if (!tab && !flow && level < 2) {
-                // 年、月视图省略了部分照片，进入日视图才能逐张选择。
-                anchor = index;
-                render();
-            } else {
-                grid.stopScroll();
-                navigationSurface();
-                selectionBar = new SelectionBar(this, listBody, listNavigation, true);
-                ((Tiles) grid.getAdapter()).selectionChanged();
-            }
+            grid.stopScroll();
+            navigationSurface();
+            selectionBar = new SelectionBar(this, listBody, listNavigation, true);
+            ((Tiles) grid.getAdapter()).selectionChanged();
         } else {
             selectionBar.update();
             ((Tiles) grid.getAdapter()).refreshMarks(grid);
@@ -1128,7 +1123,7 @@ public class Gallery extends Screen {
             PhotoAnchor position = PhotoAnchor.capture(grid, photos);
             if (position != null) photoPositions.put(currentPhotoLayout, position);
         }
-        currentPhotoLayout = settingsVisible || tab ? -1 : flow ? 3 : selection.active ? 2 : level;
+        currentPhotoLayout = settingsVisible || tab ? -1 : flow ? 3 : level;
         background(BG);
         navigationSurface();
         orderIcon = null;
@@ -1139,7 +1134,9 @@ public class Gallery extends Screen {
         root.addView(shell);
 
         listBody = body;
-        listNavigation = !selection.active && home ? nav() : null;
+        // 多选中切换屏幕尺寸时也保留首页原有布局，退出多选无需再重建网格。
+        boolean keepHome = home && !tab;
+        listNavigation = home && (!selection.active || keepHome) ? nav() : null;
         if (listNavigation != null && wide()) shell.addView(listNavigation, dp(72), -1);
         flex(shell, body);
         if (listNavigation != null && !wide()) shell.addView(listNavigation, -1, dp(64));
@@ -1150,18 +1147,18 @@ public class Gallery extends Screen {
             return;
         }
         grid = new RecyclerView(this);
-        if (!selection.active) addHeader(body, home);
+        if (!selection.active || keepHome) addHeader(body, home);
         photos = visibleMedia();
         pad(grid, GUTTER - Tiles.TILE_INSET, 0);
         View content = grid;
-        if (!selection.active && !vault.open() && (!home || tab || !photos.isEmpty())) {
+        if ((!selection.active || keepHome) && !vault.open() && (!home || tab || !photos.isEmpty())) {
             var pull = new PullRefresh(this, grid);
             flex(body, pull);
             content = pull;
         } else {
             flex(body, grid);
         }
-        selectionBar = selection.active ? new SelectionBar(this, body, null, false) : null;
+        selectionBar = selection.active ? new SelectionBar(this, body, listNavigation, keepHome) : null;
         Tiles tiles = new Tiles(this);
         boolean drillDown = anchor >= 0;
         tiles.attach(grid);

@@ -31,14 +31,9 @@ final class Timeline {
             int count = end - start;
             String summary = (level == 2 ? WEEKDAY.format(day) + "  ·  " : "") + count + " 项";
             sink.heading(start, TITLES[level].format(day), summary);
-            // 年视图只取最新一项，月视图填满一行，标题仍统计整组。
-            int shown = switch (level) {
-                case 0 -> 1;
-                case 1 -> Math.min(count, columns);
-                default -> count;
-            };
-            for (int i = start; i < start + shown; ) {
-                int remaining = start + shown - i;
+            // 年、月、日只改变分组边界，组内按原顺序排完全部媒体。
+            for (int i = start; i < end; ) {
+                int remaining = end - i;
                 // 均分剩余行，四张排成两行两张，避免最后一行只剩一个小格。
                 int rows = (remaining + columns - 1) / columns;
                 int n = (remaining + rows - 1) / rows;
