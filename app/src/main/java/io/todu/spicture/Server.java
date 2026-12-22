@@ -70,7 +70,12 @@ final class Server implements AutoCloseable {
     private ChannelSftp channel;
     private volatile jcifs.CIFSContext smb;
     volatile WebDav dav;
-    private final Endpoint endpoint;
+    private final List<Endpoint> endpoints;
+    private volatile Endpoint endpoint;
+    static final int OPEN_CONNECT_MS = 3000;
+    static final int OPEN_RESPONSE_MS = 5000;
+    private volatile boolean openingAlbum;
+    private volatile boolean closed;
     private final boolean literal;
     private String account;
 
@@ -86,14 +91,13 @@ final class Server implements AutoCloseable {
         return end > 1 && directory.startsWith(item.path.substring(0, end + 1));
     }
 
-    Server(Endpoint endpoint) {
-        this(endpoint, false);
+    Server(List<Endpoint> endpoints, boolean literal) {
+        this.literal = literal;
+        this.endpoints = endpoints;
+        endpoint = endpoints.get(0);
     }
 
-    Server(Endpoint endpoint, boolean literal) {
-        this.literal = literal;
-        this.endpoint = endpoint;
-    }
+    String host() { return endpoint.host(); }
 
     Session sshSession(JSch client, String user) throws JSchException {
         return client.getSession(user, endpoint.host(), endpoint.port());
@@ -104,6 +108,58 @@ final class Server implements AutoCloseable {
     }
 
     void connect(Gallery g, boolean ssh, String user, NetworkLogin login) throws Exception {
+        if (endpoints.size() > 1) endpoint = g.net.routes.preferred(endpoints);
+        open(g, ssh, user, login);
+    }
+
+    // SMB 和 WebDAV 直到首次列目录才真正访问服务器。成功后不再更换本会话的地址。
+    List<Entry> openAlbum(Gallery g, boolean ssh, String user, NetworkLogin login, String root)
+            throws Exception {
+        openingAlbum = endpoints.size() > 1;
+        try {
+            return tryAddresses(g, ssh, user, login, root);
+        } finally {
+            // 只在首次连接和读取根目录时缩短等待，后续浏览与传输沿用正常超时。
+            openingAlbum = false;
+        }
+    }
+
+    private List<Entry> tryAddresses(Gallery g, boolean ssh, String user, NetworkLogin login, String root)
+            throws Exception {
+        try {
+            connect(g, ssh, user, login);
+            return readRoot(g, root);
+        } catch (Exception first) {
+            if (closed || endpoints.size() == 1 || !AddressRoutes.unreachable(first)) throw first;
+            var alternatives = g.net.routes.alternatives(endpoints, endpoint);
+            Exception last = first;
+            for (int i = 0; i < alternatives.size(); i++) {
+                var next = alternatives.candidate(i);
+                if (next == null) continue;
+                if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                disconnect();
+                endpoint = next;
+                try {
+                    open(g, ssh, user, login);
+                    return readRoot(g, root);
+                } catch (Exception failure) {
+                    if (!AddressRoutes.unreachable(failure)) throw failure;
+                    last = failure;
+                }
+            }
+            throw last;
+        }
+    }
+
+    private List<Entry> readRoot(Gallery g, String root) throws Exception {
+        if (closed) throw new InterruptedIOException();
+        var entries = list(root);
+        if (!closed) g.net.routes.remember(endpoints, endpoint);
+        return entries;
+    }
+
+    private void open(Gallery g, boolean ssh, String user, NetworkLogin login) throws Exception {
+        if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
         if (login.identity != null && (!ssh || endpoint.base() != null))
             throw new IOException("私钥仅用于 SFTP");
         account = user;
@@ -176,7 +232,7 @@ final class Server implements AutoCloseable {
                     });
             try {
                 if (login.identity != null) login.identity.install(client, password);
-                session.connect(12000);
+                session.connect(openingAlbum ? OPEN_CONNECT_MS : 12000);
                 // 空闲连接允许保活，网络中断后不让目录请求一直占用共享通道。
                 session.setServerAliveCountMax(2);
                 session.setServerAliveInterval(15000);
@@ -184,7 +240,7 @@ final class Server implements AutoCloseable {
                 if (login.identity != null) client.removeAllIdentity();
             }
             channel = (ChannelSftp) session.openChannel("sftp");
-            channel.connect(12000);
+            channel.connect(openingAlbum ? OPEN_RESPONSE_MS : 12000);
         } else {
             Properties p = new Properties();
             // 直接发送 SMB2 协商，避免只接受 SMB2/3 的共享拒绝旧式多协议报头。
@@ -195,9 +251,18 @@ final class Server implements AutoCloseable {
             p.setProperty("jcifs.smb.client.disablePlainTextPasswords", "true");
             p.setProperty("jcifs.smb.client.connTimeout", "12000");
             p.setProperty("jcifs.smb.client.responseTimeout", "20000");
-            smb =
-                    new BaseContext(new PropertyConfiguration(p))
-                            .withCredentials(SmbLogin.credentials(user, password, literal));
+            // jcifs 按请求读取超时，同一会话完成首屏加载后即可恢复原配置。
+            jcifs.Configuration config = new PropertyConfiguration(p);
+            if (openingAlbum) config = new jcifs.config.DelegatingConfiguration(config) {
+                @Override public int getConnTimeout() {
+                    return openingAlbum ? OPEN_CONNECT_MS : super.getConnTimeout();
+                }
+
+                @Override public int getResponseTimeout() {
+                    return openingAlbum ? OPEN_RESPONSE_MS : super.getResponseTimeout();
+                }
+            };
+            smb = new BaseContext(config).withCredentials(SmbLogin.credentials(user, password, literal));
         }
     }
 
@@ -222,7 +287,7 @@ final class Server implements AutoCloseable {
     }
 
     private List<Entry> readEntries(String path) throws Exception {
-        if (dav != null) return dav.list(path);
+        if (dav != null) return dav.list(path, openingAlbum);
         ArrayList<Entry> result = new ArrayList<>();
         if (channel != null) {
             for (ChannelSftp.LsEntry item : channel.ls(SftpFiles.literal(path))) {
@@ -555,9 +620,14 @@ final class Server implements AutoCloseable {
     }
 
     public void close() {
-        if (dav != null) dav.close();
+        closed = true;
         videoHandle.close();
         releaseBuffers();
+        disconnect();
+    }
+
+    private void disconnect() {
+        if (dav != null) dav.close();
         if (session != null) session.disconnect();
         try {
             if (smb != null) smb.close();

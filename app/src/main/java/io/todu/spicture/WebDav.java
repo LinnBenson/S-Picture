@@ -65,11 +65,20 @@ final class WebDav {
     }
 
     private Response send(Request.Builder builder, ReadCancellation signal) throws IOException {
+        return send(builder, signal, false);
+    }
+
+    private Response send(Request.Builder builder, ReadCancellation signal, boolean openingAlbum) throws IOException {
         if (closed) throw new InterruptedIOException();
         var request = builder.build();
         boolean read = request.method().equals("PROPFIND") || request.method().equals("HEAD")
                 || request.method().equals("GET");
-        var call = (read ? reader : client).newCall(request);
+        // 首次列目录由相册负责切换地址，避免客户端在同一地址重复等待。
+        var transport = openingAlbum ? client.newBuilder()
+                .connectTimeout(Server.OPEN_CONNECT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(Server.OPEN_RESPONSE_MS, TimeUnit.MILLISECONDS)
+                .build() : (read ? reader : client);
+        var call = transport.newCall(request);
         if (signal != null) signal.opened(call);
         return call.execute();
     }
@@ -81,17 +90,18 @@ final class WebDav {
 
     private record Resource(Server.Entry entry, String tag) {}
 
-    List<Server.Entry> list(String path) throws Exception {
+    List<Server.Entry> list(String path, boolean openingAlbum) throws Exception {
         var entries = new ArrayList<Server.Entry>();
-        for (var resource : properties(path, true, null)) entries.add(resource.entry);
+        for (var resource : properties(path, true, null, openingAlbum)) entries.add(resource.entry);
         return entries;
     }
 
-    private List<Resource> properties(String path, boolean children, ReadCancellation signal) throws Exception {
+    private List<Resource> properties(String path, boolean children, ReadCancellation signal,
+            boolean openingAlbum) throws Exception {
         var target = url(path);
         var result = new ArrayList<Resource>();
         try (var response = send(request(path).header("Depth", children ? "1" : "0")
-                .method("PROPFIND", PROPERTIES), signal)) {
+                .method("PROPFIND", PROPERTIES), signal, openingAlbum)) {
             if (response.code() != 207) throw new Failure(response.code());
             var parser = Xml.newPullParser();
             parser.setInput(response.body().byteStream(), null);
@@ -212,7 +222,7 @@ final class WebDav {
     }
 
     private Resource stat(String path, long size, ReadCancellation signal) throws Exception {
-        var entries = properties(path, false, signal);
+        var entries = properties(path, false, signal, false);
         if (entries.size() != 1 || entries.get(0).entry.directory()
                 || entries.get(0).entry.size() != size) throw new RemoteActions.Changed();
         return entries.get(0);
@@ -339,7 +349,7 @@ final class WebDav {
 
     void renameFolder(String parent, String path, String target) throws Exception {
         Server.Entry old = null;
-        for (var entry : list(parent)) {
+        for (var entry : list(parent, false)) {
             if ((parent + entry.name() + "/").equals(target))
                 throw new java.nio.file.FileAlreadyExistsException(target);
             if (entry.directory() && (parent + entry.name() + "/").equals(path)) old = entry;

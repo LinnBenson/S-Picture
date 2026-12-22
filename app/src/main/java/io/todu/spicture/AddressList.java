@@ -1,0 +1,301 @@
+package io.todu.spicture;
+
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.HashMap;
+import org.json.JSONArray;
+
+/** 首地址沿用表单中的协议和根路径，其余地址只替换主机与端口。 */
+final class AddressList {
+    private final Network net;
+    private final Gallery g;
+    private final TextView title;
+    private final ArrayList<Endpoint> others = new ArrayList<>();
+    private final HashMap<Endpoint, Boolean> results = new HashMap<>();
+    boolean updating;
+
+    AddressList(Network net, LinearLayout parent) {
+        this.net = net;
+        g = net.g;
+        title = net.link(parent, "地址管理", R.drawable.ic_chevron, this::show);
+    }
+
+    static List<Endpoint> read(JSONArray config) {
+        boolean ssh = config.optBoolean(0);
+        Endpoint first = Endpoint.saved(config.optString(1), ssh);
+        JSONArray extra = config.optJSONArray(6);
+        if (extra == null) return List.of(first);
+        var result = new ArrayList<Endpoint>();
+        result.add(first);
+        for (int i = 0; i < extra.length(); i++) {
+            var pair = extra.optJSONArray(i);
+            if (pair == null) throw new IllegalArgumentException("无效的服务器地址");
+            result.add(first.base() == null ? Endpoint.parse(pair.optString(0), pair.optString(1), ssh)
+                    : Endpoint.webHost(first, pair.optString(0), pair.optString(1)));
+        }
+        return List.copyOf(result);
+    }
+
+    // 认证仍绑定完整配置。目录、封面和保险箱只区分地址集合，不区分优先级。
+    static String identity(String data) {
+        // 只有多地址配置的最后一项是数组，单地址沿用原始字符串。
+        if (!data.endsWith("]]")) return data;
+        try {
+            var config = new JSONArray(data);
+            var names = new ArrayList<String>();
+            for (var item : read(config)) names.add(item.address(config.getBoolean(0)));
+            java.util.Collections.sort(names);
+            config.put(1, names.remove(0));
+            config.put(6, new JSONArray(names));
+            return config.toString();
+        } catch (org.json.JSONException | IllegalArgumentException invalid) {
+            return data;
+        }
+    }
+
+    private static Endpoint rebase(Endpoint first, Endpoint item) {
+        if (first.base() == null) return item;
+        var base = first.base().newBuilder().host(item.host()).port(item.port()).build();
+        return new Endpoint(base.host(), base.port(), base);
+    }
+
+    void load(List<Endpoint> items) {
+        others.clear();
+        if (!items.isEmpty()) others.addAll(items.subList(1, items.size()));
+        title.setText(others.isEmpty() ? "地址管理" : "地址管理（" + items.size() + "）");
+    }
+
+    JSONArray save(JSONArray config) {
+        if (!others.isEmpty()) {
+            var extra = new JSONArray();
+            for (var item : others) extra.put(new JSONArray().put(item.host()).put(item.port()));
+            config.put(extra);
+        }
+        return config;
+    }
+
+    List<Endpoint> all(Endpoint first) {
+        var result = new ArrayList<Endpoint>();
+        result.add(first);
+        for (var item : others) result.add(rebase(first, item));
+        return List.copyOf(result);
+    }
+
+    private void show() {
+        Endpoint first = net.parseEndpoint();
+        if (first == null) return;
+        var items = new ArrayList<>(all(first));
+        results.clear();
+        var sheet = g.sheet();
+        var body = g.sheetBody(sheet, "地址优先级");
+        var rows = g.box(true);
+        g.pad(rows, 16, 4);
+        body.addView(rows, -1, -2);
+        render(rows, items);
+
+        var footer = g.box(false);
+        g.pad(footer, 16, 8);
+        var test = action("测试全部", Screen.ACTIVE, Screen.BLUE);
+        var add = action("添加地址", Screen.BLUE, android.graphics.Color.WHITE);
+        footer.addView(test, new LinearLayout.LayoutParams(0, -2, 1));
+        var lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.leftMargin = g.dp(12);
+        footer.addView(add, lp);
+        body.addView(footer, -1, -2);
+        g.taps.bind(add, v -> edit(rows, items, -1));
+        g.taps.bind(test, v -> test(sheet, rows, items, test));
+        g.showScrollable(sheet, body);
+    }
+
+    private TextView action(String text, int background, int color) {
+        var button = g.label(text, 16, true);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(g.dp(48));
+        button.setBackground(g.shape(background, 14));
+        button.setTextColor(color);
+        g.feedback(button);
+        return button;
+    }
+
+    private void test(AppSheet sheet, LinearLayout rows, List<Endpoint> items, TextView button) {
+        if (!button.isEnabled()) return;
+        button.setEnabled(false);
+        button.setText("测试中…");
+        var snapshot = List.copyOf(items);
+        results.clear();
+        showResults(rows, items);
+        var task = g.io.submit(() -> {
+            try {
+                var available = net.routes.test(snapshot);
+                g.runOnUiThread(() -> {
+                    if (g.isDestroyed() || !sheet.isShowing()) return;
+                    // 测试期间允许排序、删除和编辑，结果只跟随原地址。
+                    for (int i = 0; i < snapshot.size(); i++)
+                        results.put(snapshot.get(i), available[i]);
+                    showResults(rows, items);
+                    button.setText("重新测试");
+                    button.setEnabled(true);
+                });
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        sheet.setOnDismissListener(dialog -> task.cancel(true));
+    }
+
+    private void showResults(LinearLayout rows, List<Endpoint> items) {
+        for (int i = 0; i < items.size(); i++) {
+            TextView status = (TextView) rows.getChildAt(i).getTag();
+            showResult(status, items.get(i));
+        }
+    }
+
+    private void showResult(TextView status, Endpoint item) {
+        Boolean ok = results.get(item);
+        status.setVisibility(ok == null ? View.GONE : View.VISIBLE);
+        if (ok == null) return;
+        status.setText(ok ? "可达" : "不可达");
+        status.setTextColor(ok ? 0xff176849 : Screen.DANGER);
+        status.setBackground(g.shape(ok ? 0xffdef3e9 : 0xffffe6e7, 8));
+    }
+
+    private void render(LinearLayout rows, ArrayList<Endpoint> items) {
+        rows.removeAllViews();
+        for (int i = 0; i < items.size(); i++) {
+            int index = i;
+            var row = g.box(false);
+            row.setMinimumHeight(g.dp(72));
+            row.setBackground(g.shape(Screen.BG, 16));
+            if (items.size() > 1) addHandle(rows, items, row, index);
+            else g.pad(row, 16, 0);
+            addAddress(row, items.get(i), () -> edit(rows, items, index));
+            if (items.size() > 1) {
+                var remove = g.button(R.drawable.ic_remove, "移除第" + (i + 1) + "个地址", () -> {
+                    items.remove(index);
+                    apply(rows, items);
+                });
+                g.tint(remove, Screen.MUTED);
+                row.addView(remove, g.dp(48), g.dp(48));
+            }
+            var lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = g.dp(8);
+            rows.addView(row, lp);
+        }
+    }
+
+    private void addAddress(LinearLayout row, Endpoint item, Runnable edit) {
+        var content = g.box(true);
+        g.pad(content, 0, 11);
+        var name = g.label(item.host(), 16, true);
+        name.setSingleLine();
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        content.addView(name, -1, -2);
+        var detail = g.label("端口 " + item.port(), 14, false);
+        detail.setPadding(0, g.dp(4), 0, 0);
+        detail.setTextColor(Screen.MUTED);
+        content.addView(detail, -1, -2);
+        g.taps.bind(content, v -> edit.run());
+        row.addView(content, new LinearLayout.LayoutParams(0, -2, 1));
+
+        // 状态独占一列，与两侧图标共用卡片中线，按当前字号预留三个字的宽度。
+        var status = g.label("", 13, true);
+        status.setGravity(Gravity.CENTER);
+        status.setSingleLine();
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        g.pad(status, 8, 3);
+        int width = (int) Math.ceil(status.getPaint().measureText("不可达"))
+                + status.getPaddingLeft() + status.getPaddingRight();
+        var lp = new LinearLayout.LayoutParams(width, -2);
+        lp.leftMargin = g.dp(8);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        row.addView(status, lp);
+        row.setTag(status);
+        showResult(status, item);
+    }
+
+    private void addHandle(LinearLayout rows, ArrayList<Endpoint> items, LinearLayout row, int index) {
+        var handle = g.button(R.drawable.ic_drag, "调整优先级", () -> {
+            // 长列表可直接点选目标位置，无需跨屏拖动。
+            String[] positions = new String[items.size()];
+            for (int i = 0; i < items.size(); i++) positions[i] = "第 " + (i + 1) + " 位";
+            g.choose("移到", positions, i -> g.menuDrawable(R.drawable.ic_drag),
+                    target -> move(rows, items, index, target));
+        });
+        var drag = new AddressDrag(rows, row, target -> move(rows, items, index, target));
+        handle.setOnTouchListener(drag);
+        g.taps.longClick(handle, drag);
+        g.tint(handle, Screen.MUTED);
+        row.addView(handle, g.dp(48), g.dp(48));
+    }
+
+    private void move(LinearLayout rows, ArrayList<Endpoint> items, int from, int to) {
+        if (from == to || from < 0 || from >= items.size() || to < 0 || to >= items.size()) return;
+        items.add(to, items.remove(from));
+        apply(rows, items);
+    }
+
+    private void edit(LinearLayout rows, ArrayList<Endpoint> items, int index) {
+        var box = g.box(true);
+        var host = net.field(box, "主机");
+        host.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        var port = net.field(box, "端口");
+        port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        var first = items.get(0);
+        String fallback = String.valueOf(index < 0 ? first.port() : items.get(index).port());
+        port.setHint(fallback);
+        if (index >= 0) {
+            host.setText(items.get(index).host());
+            port.setText(String.valueOf(items.get(index).port()));
+        }
+        String confirm = net.password.length() > 0 || net.auth.hasIdentity() ? "共用登录信息" : "确定";
+        g.prompt(index < 0 ? "添加地址" : "编辑地址", box, confirm, () -> {
+            try {
+                host.setError(null);
+                port.setError(null);
+                String input = net.value(port);
+                if (input.isEmpty() && (net.dav || !net.value(host).contains(":"))) input = fallback;
+                var next = net.dav ? Endpoint.webHost(first, net.value(host), input)
+                        : Endpoint.parse(net.value(host), input, net.ssh);
+                if (index >= 0 && next.equals(items.get(index))) return true;
+                for (var item : items)
+                    if (same(item, next)) throw new IllegalArgumentException("地址已存在");
+                if (index < 0) items.add(next);
+                else items.set(index, next);
+                apply(rows, items);
+                return true;
+            } catch (IllegalArgumentException invalid) {
+                var target = invalid.getMessage().contains("端口") ? port : host;
+                target.requestFocus();
+                target.setError(invalid.getMessage());
+                return false;
+            }
+        }, null);
+    }
+
+    private static boolean same(Endpoint a, Endpoint b) {
+        return a.host().equalsIgnoreCase(b.host()) && a.port() == b.port();
+    }
+
+    boolean duplicate(Endpoint first) {
+        for (var item : others) if (same(first, item)) return true;
+        return false;
+    }
+
+    private void apply(LinearLayout rows, ArrayList<Endpoint> items) {
+        if (net.server != null) net.close();
+        updating = true;
+        try {
+            // 仅调整备用地址时保留用户填写的 SMB 共享路径和端口文本。
+            if (!items.get(0).equals(net.parseEndpoint())) net.fillAddress(items.get(0));
+            load(items);
+        } finally {
+            updating = false;
+        }
+        render(rows, items);
+    }
+}

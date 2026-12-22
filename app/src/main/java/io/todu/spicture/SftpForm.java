@@ -98,6 +98,8 @@ final class SftpForm {
         net.password.setVisibility(input);
     }
 
+    boolean hasIdentity() { return identity != null; }
+
     NetworkLogin login() {
         if (useKey && identity == null) {
             g.toast("请选择私钥文件");

@@ -12,7 +12,8 @@ import androidx.appcompat.widget.SwitchCompat;
 final class SettingsOptions {
     private final Gallery g;
     private int cacheRequest;
-    private long lastBytes = -1;
+    private long[] cacheSizes;
+    private TextView pendingCacheDialog;
 
     SettingsOptions(Gallery gallery) {
         g = gallery;
@@ -108,7 +109,7 @@ final class SettingsOptions {
         var labels = ThumbnailStore.limitLabels();
         String title = "缩略图缓存上限";
         var limit = option(card, title, labels[g.thumbnails.limitIndex()]);
-        var cache = option(card(block), "清除缓存", lastBytes < 0 ? "…" : cacheLabel());
+        var cache = option(card(block), "清除缓存", cacheSizes == null ? "…" : cacheLabel());
         g.taps.bind((View) limit.getParent(), v ->
                 g.sortSheet(title, labels, i -> R.drawable.ic_photos, g.thumbnails.limitIndex(), index -> {
                     int previous = g.thumbnails.limitIndex();
@@ -118,7 +119,10 @@ final class SettingsOptions {
                     if (index < previous) refreshCache(cache);
                 }));
         refreshCache(cache);
-        g.taps.bind((View) cache.getParent(), v -> CacheCleanup.confirm(g, () -> refreshCache(cache)));
+        g.taps.bind((View) cache.getParent(), v -> {
+            if (cacheSizes == null) pendingCacheDialog = cache;
+            else CacheCleanup.confirm(g, cacheSizes, () -> refreshCache(cache));
+        });
     }
 
     private void swipeOption(LinearLayout video) {
@@ -153,18 +157,23 @@ final class SettingsOptions {
     }
 
     String cacheLabel() {
-        if (lastBytes < 0) return "";
-        return lastBytes == 0 ? "0 B" : android.text.format.Formatter.formatShortFileSize(g, lastBytes);
+        return cacheSizes == null ? "" : CacheCleanup.format(g, java.util.Arrays.stream(cacheSizes).sum());
     }
 
     private void refreshCache(TextView value) {
         int request = ++cacheRequest;
+        cacheSizes = null;
+        pendingCacheDialog = null;
         g.io.execute(() -> {
             g.thumbnails.enforceLimit();
-            long bytes = CacheCleanup.size(g);
+            long[] sizes = CacheCleanup.measure(g);
             g.runOnUiThread(() -> {
                 if (request != cacheRequest || g.isDestroyed()) return;
-                lastBytes = bytes;
+                cacheSizes = sizes;
+                boolean show = pendingCacheDialog == value;
+                pendingCacheDialog = null;
+                if (show && value.isAttachedToWindow() && g.foreground())
+                    CacheCleanup.confirm(g, sizes, () -> refreshCache(value));
                 if (value.isAttachedToWindow()) value.setText(cacheLabel());
                 TextView summary = g.root.findViewWithTag(CacheCleanup.class);
                 if (summary != null) summary.setText(cacheLabel());

@@ -439,6 +439,7 @@ public class Gallery extends Screen {
             }
         }).start();
         if (vault.open()) vault.leave();
+        net.routes.close();
         net.previews.shutdown();
         super.onDestroy();
     }

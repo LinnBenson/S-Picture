@@ -7,7 +7,7 @@ import java.util.List;
 import org.json.JSONArray;
 
 /** 从现有相册提取连接，凭据仅在选中后按原相册的绑定信息读取。 */
-record SavedConnection(String key, String data, boolean ssh, Endpoint endpoint,
+record SavedConnection(String key, String data, boolean ssh, List<Endpoint> endpoints,
         String user, boolean literal) {
     // 连接选择器只保存相册引用，不复制凭据。移除引用不会破坏已有相册。
     static final String PREFIX = "connection:";
@@ -76,8 +76,8 @@ record SavedConnection(String key, String data, boolean ssh, Endpoint endpoint,
             try {
                 var config = new JSONArray(data);
                 boolean ssh = config.getBoolean(0);
-                var endpoint = Endpoint.saved(config.getString(1), ssh);
-                result.add(new SavedConnection(entry.getKey(), data, ssh, endpoint,
+                var endpoints = AddressList.read(config);
+                result.add(new SavedConnection(entry.getKey(), data, ssh, endpoints,
                         config.getString(2), config.optBoolean(5, false)));
             } catch (org.json.JSONException | IllegalArgumentException ignored) {
                 // 单个相册配置损坏时，其他连接仍可选择。
@@ -89,8 +89,10 @@ record SavedConnection(String key, String data, boolean ssh, Endpoint endpoint,
         return result;
     }
 
+    Endpoint endpoint() { return endpoints.get(0); }
+
     private String protocol() {
-        return endpoint.base() != null ? "WebDAV" : ssh ? "SFTP" : "SMB";
+        return endpoint().base() != null ? "WebDAV" : ssh ? "SFTP" : "SMB";
     }
 
     String label(Gallery g) {

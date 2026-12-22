@@ -319,38 +319,49 @@ abstract class Screen extends Activity {
     // 表单、指纹确认和诊断共用相同退出语义。校验不通过时保留输入。
     void prompt(
             String title,
-            TextView content,
+            View content,
             String positive,
             java.util.function.BooleanSupplier confirm,
             Runnable cancel) {
+        prompt(title, content, positive, confirm, cancel, null, null);
+    }
+
+    void prompt(String title, View content, String positive,
+            java.util.function.BooleanSupplier confirm, Runnable cancel,
+            String extra, java.util.function.BooleanSupplier extraAction) {
         var dialog = sheet();
         var body = sheetBody(dialog, title);
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(dp(16), dp(4), dp(16), dp(8));
-        content.setTextColor(INK);
-        content.setTextSize(16);
-        content.setMinHeight(dp(48));
+        if (content instanceof TextView textContent) {
+            textContent.setTextColor(INK);
+            textContent.setTextSize(16);
+            textContent.setMinHeight(dp(48));
+        }
         pad(content, 12, 10);
         content.setBackground(shape(BG, 14));
         body.addView(content, lp);
         var buttons = box(false);
         pad(buttons, 12, 0);
-        for (boolean accept : new boolean[] {false, true}) {
-            var text = label(accept ? positive : "取消", 16, true);
-            text.setTextColor(accept && positive.equals("彻底删除") ? DANGER : BLUE);
-            text.setGravity(CENTER);
-            feedback(text);
-            taps.bind(
-                    text,
-                    v -> {
-                        if (!accept) dialog.cancel();
-                        else if (confirm.getAsBoolean()) dialog.dismiss();
-                    });
-            flex(buttons, text);
-        }
+        promptButton(buttons, "取消", dialog::cancel);
+        promptButton(buttons, positive, () -> {
+            if (confirm.getAsBoolean()) dialog.dismiss();
+        });
+        if (extra != null) promptButton(buttons, extra, () -> {
+            if (extraAction.getAsBoolean()) dialog.dismiss();
+        });
         body.addView(buttons, -1, dp(52));
         if (cancel != null) dialog.setOnCancelListener(d -> cancel.run());
         showScrollable(dialog, body);
+    }
+
+    private void promptButton(LinearLayout buttons, String title, Runnable action) {
+        var text = label(title, 16, true);
+        text.setTextColor(title.equals("彻底删除") ? DANGER : BLUE);
+        text.setGravity(CENTER);
+        feedback(text);
+        taps.bind(text, v -> action.run());
+        flex(buttons, text);
     }
 
     void sortSheet(

@@ -104,17 +104,41 @@ final class CacheCleanup {
         }
     }
 
-    // 与清理范围共用文件筛选规则，统计只在工作线程运行。
-    static long size(Gallery g) {
-        File glide = new File(g.getCacheDir(),
-                com.bumptech.glide.load.engine.cache.DiskCache.Factory.DEFAULT_DISK_CACHE_DIR);
-        return g.thumbnails.cacheSize()
-                + size(RemoteDownloads.directory(g), DOWNLOAD)
-                + size(g.getCacheDir(), TEMP)
-                + size(glide, name -> !name.startsWith("journal"));
+    enum Kind {
+        THUMB("缩略图"), INDEX("目录索引"), PREVIEW("预览图"), COVER("封面缓存"),
+        DOWNLOADS("临时下载"), MOTION("实况临时文件"), OTHER("其他图片缓存");
+
+        final String label;
+
+        Kind(String label) {
+            this.label = label;
+        }
     }
 
-    static long size(File directory, Predicate<String> matches) {
+    // 总数和弹窗共用同一次磁盘扫描，避免文件增删时两处数字不一致。
+    static long[] measure(Gallery g) {
+        long[] sizes = new long[Kind.values().length];
+        g.thumbnails.measure((preview, bytes) ->
+                sizes[(preview ? Kind.PREVIEW : Kind.THUMB).ordinal()] += bytes);
+        var files = g.getCacheDir().listFiles();
+        if (files != null) for (var file : files) {
+            String name = file.getName();
+            if (!TEMP.test(name) || !file.isFile()) continue;
+            Kind kind;
+            if (name.startsWith("dir-index-")) kind = Kind.INDEX;
+            else if (name.startsWith("motion-")) kind = Kind.MOTION;
+            else if (DOWNLOAD.test(name)) kind = Kind.DOWNLOADS;
+            else kind = Kind.COVER;
+            sizes[kind.ordinal()] += file.length();
+        }
+        sizes[Kind.DOWNLOADS.ordinal()] += size(RemoteDownloads.directory(g), DOWNLOAD);
+        File glide = new File(g.getCacheDir(),
+                com.bumptech.glide.load.engine.cache.DiskCache.Factory.DEFAULT_DISK_CACHE_DIR);
+        sizes[Kind.OTHER.ordinal()] = size(glide, name -> !name.startsWith("journal"));
+        return sizes;
+    }
+
+    private static long size(File directory, Predicate<String> matches) {
         long total = 0;
         File[] files = directory.listFiles();
         if (files != null) {
@@ -124,41 +148,67 @@ final class CacheCleanup {
         return total;
     }
 
-    static void confirm(Gallery g, Runnable refresh) {
-        g.prompt("清除缓存？", g.label("将清除目录索引、缩略图、预览图、封面缓存和临时下载。\n原文件和封面设置不变。使用中或已分享的文件暂不清除。", 16, false),
-                "清除", () -> {
-                    if (!begin()) return true;
-                    g.generating.stopAll();
-                    g.recent.clear();
-                    g.coverRatios.clear();
-                    Glide glide = Glide.get(g);
-                    glide.clearMemory();
-                    new Thread(() -> {
-                        boolean ok;
-                        boolean protectedFiles = false;
-                        try {
-                            FolderPreview.clear(g, null);
-                            ok = g.thumbnails.clearCache();
-                            var downloads = DownloadCache.clear(g);
-                            ok &= downloads.success();
-                            protectedFiles = downloads.retained();
-                            ok &= remove(g.getCacheDir(), TEMP);
-                            glide.clearDiskCache();
-                        } catch (RuntimeException failure) {
-                            ok = false;
-                        } finally {
-                            finish();
-                        }
-                        String result = !ok ? "部分缓存未清除"
-                                : protectedFiles ? "已清理，使用中的文件已保留" : "缓存已清除";
-                        g.runOnUiThread(() -> {
-                            if (g.isDestroyed()) return;
-                            refresh.run();
-                            g.toast(result);
-                        });
-                    }, "CacheCleanup").start();
-                    return true;
-                }, null);
+    static String format(Gallery g, long bytes) {
+        return bytes == 0 ? "0 B" : android.text.format.Formatter.formatShortFileSize(g, bytes);
+    }
+
+    static void confirm(Gallery g, long[] sizes, Runnable refresh) {
+        var list = g.box(true);
+        for (var kind : Kind.values()) {
+            long bytes = sizes[kind.ordinal()];
+            if (bytes == 0 && (kind == Kind.MOTION || kind == Kind.OTHER)) continue;
+            var row = g.box(false);
+            g.pad(row, 0, 6);
+            row.addView(g.label(kind.label, 16, false),
+                    new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+            var value = g.label(format(g, bytes), 15, false);
+            value.setTextColor(Screen.MUTED);
+            row.addView(value, -2, -2);
+            list.addView(row, -1, -2);
+        }
+        g.prompt("清除缓存？", list, "清除", () -> clear(g, refresh, false), null,
+                "清除下载", () -> clear(g, refresh, true));
+    }
+
+    private static boolean clear(Gallery g, Runnable refresh, boolean downloadsOnly) {
+        // 单独清理下载时保留其他缓存的写入任务及其版本号。
+        if (!downloadsOnly) {
+            if (!begin()) return true;
+            g.generating.stopAll();
+            g.recent.clear();
+            g.coverRatios.clear();
+            Glide.get(g).clearMemory();
+        }
+        new Thread(() -> {
+            String result = clearFiles(g, downloadsOnly);
+            g.runOnUiThread(() -> {
+                if (g.isDestroyed()) return;
+                refresh.run();
+                g.toast(result);
+            });
+        }, "CacheCleanup").start();
+        return true;
+    }
+
+    private static String clearFiles(Gallery g, boolean downloadsOnly) {
+        try {
+            boolean ok = true;
+            if (!downloadsOnly) {
+                FolderPreview.clear(g, null);
+                ok = g.thumbnails.clearCache();
+            }
+            var downloads = DownloadCache.clear(g);
+            // 缓存根目录也可能有临时下载，与弹窗的统计范围保持一致。
+            ok &= remove(g.getCacheDir(), downloadsOnly ? DOWNLOAD : TEMP);
+            if (!downloadsOnly) Glide.get(g).clearDiskCache();
+            if (!ok || !downloads.success()) return "部分缓存未清除";
+            if (downloads.retained()) return "已清理，使用中的文件已保留";
+            return downloadsOnly ? "临时下载已清除" : "缓存已清除";
+        } catch (RuntimeException failure) {
+            return "部分缓存未清除";
+        } finally {
+            if (!downloadsOnly) finish();
+        }
     }
 
     static boolean remove(File directory, Predicate<String> matches) {

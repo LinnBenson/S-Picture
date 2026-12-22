@@ -22,7 +22,7 @@ final class AlbumPreviewRun {
         this.g = g;
         this.album = album;
         scope = g.net.cacheScope(album.key());
-        server = new Server(album.endpoint(), album.literal());
+        server = new Server(album.endpoints(), album.literal());
         width = g.grid != null && g.grid.getAdapter() instanceof Tiles tiles
                 ? Math.max(1, (g.grid.getWidth() - g.grid.getPaddingLeft() - g.grid.getPaddingRight())
                         / tiles.columns - g.dp(6)) : 512;

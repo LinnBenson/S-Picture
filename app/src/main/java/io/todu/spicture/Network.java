@@ -16,6 +16,8 @@ import java.util.*;
 
 final class Network {
     final Gallery g;
+    final AddressRoutes routes;
+    private AddressList addresses;
     Server server;
     volatile Server uploadServer;
     final PreviewQueue previews;
@@ -32,6 +34,7 @@ final class Network {
     private CheckBox domainLogin;
     private TextView smbTab, sftpTab, davTab, httpWarning;
     private boolean reusedPassword;
+    private boolean hadPassword;
     boolean protectedForm;
     private String protectedKey;
     final SftpPicker keys;
@@ -47,6 +50,7 @@ final class Network {
 
     Network(Gallery g) {
         this.g = g;
+        routes = new AddressRoutes(g);
         keys = new SftpPicker(g);
         display = new ScanDisplay(g);
         previews = new PreviewQueue(g);
@@ -144,6 +148,7 @@ final class Network {
     private void changeProtocol(boolean sftp, boolean web) {
         close();
         clearReusedPassword();
+        addresses.load(List.of());
         ssh = sftp;
         auth.protocol();
         dav = web;
@@ -221,19 +226,26 @@ final class Network {
 
     private void fillConnection(SavedConnection item, NetworkLogin secret) {
         changeProtocol(item.ssh(), item.endpoint().base() != null);
-        host.setText(dav ? item.endpoint().address(false) : item.endpoint().host());
-        port.setText(dav || item.endpoint().port() == Endpoint.defaultPort(ssh)
-                ? "" : String.valueOf(item.endpoint().port()));
+        fillAddress(item.endpoint());
+        addresses.load(item.endpoints());
         user.setText(item.user());
         domainLogin.setChecked(!dav && !ssh && item.user().contains("@") && !item.literal());
         auth.fill(item.key(), secret);
         reusedPassword = secret != null;
+        hadPassword = secret == null ? g.prefs.contains(AlbumPasswords.slot(item.key()))
+                : secret.identity != null || !secret.password.isEmpty();
         // 旧配置的内容已全部替换，切回普通连接时恢复截图。
         protectedForm = g.security.locked(item.key());
         protectedKey = protectedForm ? item.key() : null;
         if (!protectedForm && !g.security.locked(g.album))
             g.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         form.clearFocus();
+    }
+
+    void fillAddress(Endpoint endpoint) {
+        host.setText(dav ? endpoint.address(false) : endpoint.host());
+        port.setText(dav || endpoint.port() == Endpoint.defaultPort(ssh)
+                ? "" : String.valueOf(endpoint.port()));
     }
 
     private void styleProtocol(TextView tab, boolean selected) {
@@ -260,6 +272,7 @@ final class Network {
         String editing = original == null ? null : original.key();
         close();
         active = true;
+        hadPassword = false;
         reusedPassword = false;
         dav = ssh = false;
         browseRoot = "/";
@@ -331,6 +344,7 @@ final class Network {
 
                     @Override
                     public void afterTextChanged(android.text.Editable s) {
+                        if (addresses.updating) return;
                         clearReusedPassword();
                         if (server != null) close();
                         path = "/";
@@ -345,6 +359,7 @@ final class Network {
         port.addTextChangedListener(clearError);
         port.setHint(String.valueOf(Endpoint.defaultPort(false)));
         host.setHint("nas.local");
+        addresses = new AddressList(this, connection);
         user = field(connection, "用户名");
         domainLogin = new CheckBox(g);
         domainLogin.setText("将 @ 后的部分作为域名");
@@ -414,21 +429,29 @@ final class Network {
                         return;
                     }
                     String data =
-                            new org.json.JSONArray(
+                            addresses.save(new org.json.JSONArray(
                                             Arrays.asList(
                                                     ssh,
                                                     endpoint.address(ssh),
                                                     value(user),
                                                     path,
                                                     coverUri,
-                                                    literalLogin()))
+                                                    literalLogin())))
                                     .toString();
                     // 旧名称可再次使用，原相册的凭据和缓存仍绑定在旧标识上。
                     String key = "net:" + label;
                     if (editing != null) key = editing;
                     else if (g.prefs.contains(key)) key = "net:" + java.util.UUID.randomUUID();
                     NetworkLogin login = auth.login();
-                    if (login != null) saveAlbum(key, label, data, login, range.depth, original);
+                    if (login == null) return;
+                    String albumKey = key;
+                    if (original != null && hadPassword && login.identity == null && login.password.isEmpty()) {
+                        g.prompt("清除已保存的登录信息？", g.label("保存后将使用空密码连接。", 16, false),
+                                "使用空密码", () -> {
+                                    saveAlbum(albumKey, label, data, login, range.depth, original);
+                                    return true;
+                                }, null);
+                    } else saveAlbum(key, label, data, login, range.depth, original);
                 });
         display(form);
         if (original != null) {
@@ -450,6 +473,15 @@ final class Network {
     }
 
     private Endpoint inputEndpoint() {
+        Endpoint first = parseEndpoint();
+        if (first != null && addresses.duplicate(first)) {
+            host.setError("地址已存在");
+            return null;
+        }
+        return first;
+    }
+
+    Endpoint parseEndpoint() {
         try {
             if (dav) {
                 browseRoot = "/";
@@ -538,10 +570,10 @@ final class Network {
                                     g.toast("保存失败，原配置已保留");
                                     return;
                                 }
-                                boolean changed = original != null && !original.data().equals(data);
-                                String oldScope = changed ? cacheScope(key) : null;
                                 var edit = g.prefs.edit().putString(key, data)
                                         .putInt(DirectoryScan.preference(key), depth);
+                                boolean changed = original != null && AlbumSource.update(g, edit, original, data);
+                                String oldScope = changed ? cacheScope(key) : null;
                                 if (original == null || changed) edit.putLong("latest:" + key, latestEntry);
                                 if (original != null) {
                                     edit.putString("albumName:" + key, label);
@@ -551,6 +583,8 @@ final class Network {
                                 if (value == null && secret.remember) g.toast("密码未保存，下次需重新输入");
                                 secret.store(edit, key, value);
                                 edit.apply();
+                                if (original != null && !original.data().equals(data))
+                                    routes.forget(original.endpoints());
                                 if (changed) {
                                     g.albums.remove(key);
                                     g.discardNetworkCache(oldScope);
@@ -629,28 +663,30 @@ final class Network {
 
     private void connect(String key, NetworkLogin entered) {
         try {
-            Endpoint endpoint;
+            List<Endpoint> endpoints;
             String login;
             boolean literal;
             if (key == null) {
-                endpoint = inputEndpoint();
+                Endpoint endpoint = inputEndpoint();
                 if (endpoint == null) return;
+                endpoints = addresses.all(endpoint);
                 login = value(user);
                 literal = literalLogin();
             } else {
                 var config = config(key);
                 ssh = config.getBoolean(0);
-                endpoint = Endpoint.saved(config.getString(1), ssh);
-                dav = endpoint.base() != null;
+                endpoints = AddressList.read(config);
+                dav = endpoints.get(0).base() != null;
                 login = config.getString(2);
                 literal = config.optBoolean(5, false);
                 path = config.getString(3);
             }
             String data = key == null ? null : g.prefs.getString(key, null);
+            String root = path;
             boolean protocol = ssh;
             close();
             int token = generation;
-            Server next = server = new Server(endpoint, literal);
+            Server next = server = new Server(endpoints, literal);
             if (key == null) {
                 var insets = form.getWindowInsetsController();
                 if (insets != null) insets.hide(WindowInsets.Type.ime());
@@ -675,17 +711,21 @@ final class Network {
                                     });
                                     return;
                                 }
+                                List<Server.Entry> initial;
                                 try {
-                                    next.connect(g, protocol, login, secret);
+                                    if (key == null) {
+                                        next.connect(g, protocol, login, secret);
+                                        initial = null;
+                                    } else initial = next.openAlbum(g, protocol, login, secret, root);
                                 } catch (Exception e) {
                                     next.close();
-                                    report(token, e, null);
+                                    report(token, e, key == null ? null : root);
                                     return;
                                 }
                                 g.runOnUiThread(
                                         () -> {
                                             if (token == generation && !g.isDestroyed())
-                                                list(key, path, entered, data);
+                                                list(key, root, entered, data, initial);
                                             else new Thread(next::close).start();
                                         });
                             });
@@ -781,10 +821,14 @@ final class Network {
     }
 
     String cacheScope(String key) {
-        return "net" + ThumbnailStore.hash(key + "\n" + g.prefs.getString(key, ""));
+        return AlbumSource.scope(g, key);
     }
 
     private void list(String key, String dir, NetworkLogin entered, String data) {
+        list(key, dir, entered, data, null);
+    }
+
+    private void list(String key, String dir, NetworkLogin entered, String data, List<Server.Entry> initial) {
         int token = ++generation;
         Server current = server;
         String message = !dav && !ssh && "/".equals(dir) ? "正在列出共享" : "正在读取目录";
@@ -796,7 +840,7 @@ final class Network {
                         () -> {
                             List<Server.Entry> entries;
                             try {
-                                entries = current.list(dir);
+                                entries = initial == null ? current.list(dir) : initial;
                                 if (key != null) g.thumbnails.open();
                             } catch (Exception e) {
                                 report(token, e, dir);

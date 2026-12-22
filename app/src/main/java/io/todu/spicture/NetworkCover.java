@@ -135,7 +135,7 @@ final class NetworkCover {
                 Server.Entry candidate = selectedEntry;
                 if (source == null) {
                     boolean ssh = config.getBoolean(0);
-                    source = new Server(Endpoint.saved(config.getString(1), ssh),
+                    source = new Server(AddressList.read(config),
                             config.optBoolean(5, false));
                     source.connect(g, ssh, config.getString(2), secret);
                     candidate = null;

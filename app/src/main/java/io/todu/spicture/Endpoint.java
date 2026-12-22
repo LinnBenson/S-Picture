@@ -20,6 +20,16 @@ record Endpoint(String host, int port, okhttp3.HttpUrl base) {
         return new Endpoint(base.host(), base.port(), base);
     }
 
+    static Endpoint webHost(Endpoint first, String host, String port) {
+        int number = number(port);
+        try {
+            var base = first.base().newBuilder().host(host).port(number).build();
+            return new Endpoint(base.host(), number, base);
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("请检查服务器地址");
+        }
+    }
+
     static int defaultPort(boolean ssh) {
         return ssh ? 22 : 445;
     }

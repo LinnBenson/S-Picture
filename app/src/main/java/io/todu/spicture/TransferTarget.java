@@ -41,7 +41,7 @@ final class TransferTarget {
             g.toast("相册目录无效");
             return;
         }
-        server = new Server(album.endpoint(), album.literal());
+        server = new Server(album.endpoints(), album.literal());
         g.net.uploadServer = server;
         g.security.prompt(album.key(), () -> picker = new DirectoryPicker(g,
                 album.ssh() || album.endpoint().base() != null, root, this::load, path -> {

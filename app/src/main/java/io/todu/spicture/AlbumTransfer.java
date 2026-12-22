@@ -103,7 +103,7 @@ final class AlbumTransfer {
                 g.toast("请选择其他目录");
                 return;
             }
-            if (browseServer) targetLabel = "「" + album.endpoint().host() + path + "」";
+            if (browseServer) targetLabel = "「" + server.host() + path + "」";
             targetScope = g.net.cacheScope(album.key());
             direct = same && (!move || items.stream().allMatch(m -> server.sameVolume(m, path)));
             if (!move || !direct) {
@@ -111,7 +111,7 @@ final class AlbumTransfer {
                 return;
             }
             // 此时尚未产生副本，取消确认只需关闭目标连接。
-            String text = "将 " + items.size() + " 项移到「" + album.endpoint().host() + path + "」？";
+            String text = "将 " + items.size() + " 项移到「" + server.host() + path + "」？";
             g.prompt("移动", g.label(text, 16, false), "移动", () -> {
                 start(path, server);
                 return true;

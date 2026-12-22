@@ -216,9 +216,15 @@ final class ThumbnailStore {
         return name.endsWith(".thumb") || name.endsWith(".part");
     }
 
-    long cacheSize() {
+    // 按实际文件统计，包含尚未写完的临时文件。
+    void measure(java.util.function.ObjLongConsumer<Boolean> add) {
         open();
-        return CacheCleanup.size(directory, ThumbnailStore::cacheFile);
+        File[] cached = directory.listFiles();
+        if (cached == null) return;
+        for (var file : cached) {
+            String name = file.getName();
+            if (cacheFile(name) && file.isFile()) add.accept(display(name), file.length());
+        }
     }
 
     // 长时间不重启也回收过期条目，按访问顺序优先清掉冷数据。

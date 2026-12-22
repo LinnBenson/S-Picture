@@ -21,19 +21,12 @@ final class VaultRestore implements AutoCloseable {
         for (var album : SavedConnection.destinations(g)) albums.put(album.key(), album);
     }
 
-    // 封面和显示名称不影响原连接的身份。登录密码不写进加密相册。
-    static String identity(String data) throws Exception {
-        var config = new org.json.JSONArray(data);
-        config.put(4, "");
-        return ThumbnailStore.hash(config.toString());
-    }
-
     SavedConnection match(Media item) {
         var source = item.vault;
         var album = albums.get(source.album());
         if (album == null) return null;
         try {
-            if (!identity(album.data()).equals(source.source())) return null;
+            if (!AlbumSource.vault(g, album.key(), album.data()).equals(source.source())) return null;
             String root = new org.json.JSONArray(album.data()).getString(3);
             return source.path().startsWith(root) ? album : null;
         } catch (Exception invalid) {
@@ -53,7 +46,7 @@ final class VaultRestore implements AutoCloseable {
         NetworkLogin secret = logins.get(album.key());
         if (secret == null) secret = album.login(g);
         if (secret == null) throw new IOException();
-        server = new Server(album.endpoint(), album.literal());
+        server = new Server(album.endpoints(), album.literal());
         g.net.uploadServer = server;
         try {
             server.connect(g, album.ssh(), album.user(), secret);

@@ -127,6 +127,7 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
                         .remove(DirectoryScan.preference(key))
                         .remove(SavedConnection.PREFIX + key).remove(AlbumCovers.slot(key));
         NetworkLogin.forget(edit, key);
+        AlbumSource.forget(edit, key);
         if (g.prefs.contains(ORDER)) {
             var saved = savedKeys(g);
             saved.remove(key);

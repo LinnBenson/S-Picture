@@ -84,7 +84,7 @@ final class VaultTransfer {
     private void run() {
         boolean success = false;
         try (var target = destination) {
-            String identity = album.isEmpty() ? "" : VaultRestore.identity(data);
+            String identity = album.isEmpty() ? "" : AlbumSource.vault(g, album, data);
             for (Media item : items) {
                 if (stopped()) break;
                 if (restore) {
