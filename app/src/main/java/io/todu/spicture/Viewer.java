@@ -49,6 +49,7 @@ final class Viewer {
     final MediaDetails details = new MediaDetails();
     final ViewerTransition transition = new ViewerTransition(this);
     final PhotoGestures gestures;
+    final ZoomPhoto zoomPhoto = new ZoomPhoto(this);
     final OriginalWindow originals;
     PhotoEditor editor;
     private PhotoAnimation animation;
@@ -119,6 +120,7 @@ final class Viewer {
     }
 
     private void clearPage(boolean turning) {
+        zoomPhoto.clear();
         boolean retain = turning && !resized && animation == null && originals.remember(m, image);
         MediaLoad.cancelNeighbor(previous);
         MediaLoad.cancelNeighbor(next);
@@ -251,6 +253,7 @@ final class Viewer {
         g.updatePreviewVisibility();
         g.navigationSurface();
         g.resumeLibrary();
+        if (m.vault != null) g.vault.refreshPending();
         alignAlbum();
         if (resized) {
             if (waterfall) restoreWaterfall();
@@ -635,6 +638,7 @@ final class Viewer {
         shortcuts = g.box(false);
         if (m.vault != null) {
             shortcut(R.drawable.ic_restore, "解除加密并还原", 9);
+            g.tint(shortcut(R.drawable.ic_trash, "彻底删除", 7), Screen.DANGER);
             g.iconAction(shortcuts, R.drawable.ic_info, "信息", this::showInfo);
             controls.addView(shortcuts, -1, g.dp(60));
             return;
@@ -676,10 +680,14 @@ final class Viewer {
         counter.setStateDescription(m.favorite ? "已收藏" : null);
     }
 
+    boolean animatedPhoto() {
+        return animation != null && animation.animated();
+    }
+
     private void editPhoto() {
         if (editor != null || transition.busy() || g.viewer != this) return;
         if (animation != null && animation.waitForProbe(this::editPhoto)) return;
-        if (MediaFormats.previewOnly(m) || (animation != null && animation.animated())
+        if (MediaFormats.previewOnly(m) || animatedPhoto()
                 || (image.getDrawable() instanceof android.graphics.drawable.Animatable
                     && ("image/png".equals(m.mime) || "image/avif".equals(m.mime)))) {
             g.toast("此格式内容无法编辑");
@@ -760,6 +768,7 @@ final class Viewer {
     }
 
     void pauseNeighbors() {
+        zoomPhoto.clear();
         if (animation != null) animation.pause();
         if (image != null && image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation)
             animation.stop();
@@ -787,6 +796,7 @@ final class Viewer {
         if (image.getDrawable() instanceof android.graphics.drawable.AnimatedImageDrawable animation
                 && !animation.isRunning()) animation.start();
         if (animation != null) animation.resume();
+        gestures.photoLoaded();
         originals.ready();
         if (previous != null) loadNeighbor(previous, g.photos.get(index - 1));
         if (next != null) loadNeighbor(next, g.photos.get(index + 1));

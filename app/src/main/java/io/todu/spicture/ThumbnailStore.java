@@ -52,6 +52,12 @@ final class ThumbnailStore {
     }
 
     private long bytes, displayBytes;
+    private long measuredAt;
+    private boolean needsMeasure;
+
+    private void deleteCached(File file) {
+        if (!file.delete() && file.exists()) needsMeasure = true;
+    }
     private static final long DISPLAY_LIMIT = 32L << 20;
 
     static String displayKey(Media m, int w, int h) {
@@ -131,12 +137,16 @@ final class ThumbnailStore {
         directory = new File(context.getCacheDir(), "sp-thumbnails-v1");
         directory.mkdirs();
         File[] existing = directory.listFiles();
-        if (existing == null) return;
+        if (existing == null) {
+            needsMeasure = true;
+            return;
+        }
+        measuredAt = android.os.SystemClock.elapsedRealtime();
         long now = System.currentTimeMillis();
 
         for (File file : existing) {
             if (file.getName().endsWith(".part")) {
-                CacheParts.remove(file, false);
+                if (!CacheParts.remove(file, false) || file.exists()) needsMeasure = true;
                 continue;
             }
             if (!file.getName().endsWith(".thumb")) continue;
@@ -145,7 +155,7 @@ final class ThumbnailStore {
                 var stat = android.system.Os.stat(file.getPath());
                 long created = stat.st_mtime * 1000L;
                 if (!file.getName().endsWith(".sealed.thumb") || created < now - age(file.getName()) || stat.st_size == 0) {
-                    file.delete();
+                    deleteCached(file);
                     continue;
                 }
                 register(file, stat.st_size, created);
@@ -180,14 +190,14 @@ final class ThumbnailStore {
                     duration = Long.parseLong(name.substring(0, split));
                 } else duration = Long.parseLong(name.substring(0, marker));
             } catch (NumberFormatException invalid) {
-                file.delete();
+                deleteCached(file);
                 return;
             }
             name = name.substring(marker + 1);
         }
         var entry = new Entry(file, length, created, duration, ratio, folder);
         var old = files.put(name, entry);
-        if (old != null && !old.file.equals(file)) old.file.delete();
+        if (old != null && !old.file.equals(file)) deleteCached(old.file);
         if (old != null) subtract(old);
         lookup.put(name, entry);
         bytes += entry.length;
@@ -208,7 +218,7 @@ final class ThumbnailStore {
             if (onlyDisplay && !display(victim.file.getName())) continue;
             it.remove();
             subtract(victim);
-            victim.file.delete();
+            deleteCached(victim.file);
         }
     }
 
@@ -216,20 +226,60 @@ final class ThumbnailStore {
         return name.endsWith(".thumb") || name.endsWith(".part");
     }
 
-    // 按实际文件统计，包含尚未写完的临时文件。
+    // 日常直接使用索引。系统可能自行回收文件，长时间运行或删除失败后再核对磁盘。
     void measure(java.util.function.ObjLongConsumer<Boolean> add) {
-        open();
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (this) {
+            open();
+            if (!needsMeasure && now - measuredAt < CacheCleanup.PERIOD
+                    && bytes >= displayBytes && displayBytes >= 0) {
+                add.accept(false, bytes - displayBytes);
+                add.accept(true, displayBytes);
+                return;
+            }
+        }
+        // 磁盘校准不持有索引锁，避免阻塞缩略图写入。
         File[] cached = directory.listFiles();
         if (cached == null) return;
+        long total = 0, previews = 0;
         for (var file : cached) {
             String name = file.getName();
-            if (cacheFile(name) && file.isFile()) add.accept(display(name), file.length());
+            if (!cacheFile(name) || !file.isFile()) continue;
+            long size = file.length();
+            total += size;
+            if (display(name)) previews += size;
         }
+        // 系统回收后按刚才的目录快照移除失效索引，避免以后每次进设置都重新扫描。
+        boolean missing;
+        synchronized (this) {
+            missing = total < bytes;
+        }
+        if (missing) {
+            var present = new HashSet<>(Arrays.asList(cached));
+            for (var entry : lookup.values()) {
+                if (present.contains(entry.file) || entry.file.exists()) continue;
+                synchronized (this) {
+                    String name = entry.file.getName();
+                    String key = name.substring(name.indexOf('~') + 1);
+                    if (lookup.get(key) == entry && files.remove(key, entry)) subtract(entry);
+                }
+            }
+        }
+        synchronized (this) {
+            needsMeasure = total != bytes || previews != displayBytes;
+            measuredAt = now;
+        }
+        add.accept(false, total - previews);
+        add.accept(true, previews);
     }
 
     // 长时间不重启也回收过期条目，按访问顺序优先清掉冷数据。
     synchronized void expire() {
-        open();
+        // 首次建索引时已经检查了过期文件和临时文件。
+        if (directory == null) {
+            open();
+            return;
+        }
         flushHits();
         long now = System.currentTimeMillis();
         File[] parts = directory.listFiles((dir, name) -> name.endsWith(".part"));
@@ -240,7 +290,7 @@ final class ThumbnailStore {
             if (entry.created >= now - age(entry.file.getName())) continue;
             subtract(entry);
             entries.remove();
-            entry.file.delete();
+            deleteCached(entry.file);
         }
     }
 
@@ -255,7 +305,9 @@ final class ThumbnailStore {
         lookup.clear();
         synchronized (hits) { hits.clear(); }
         bytes = displayBytes = 0;
-        return CacheCleanup.remove(directory, ThumbnailStore::cacheFile);
+        needsMeasure = !CacheCleanup.remove(directory, ThumbnailStore::cacheFile);
+        measuredAt = android.os.SystemClock.elapsedRealtime();
+        return !needsMeasure;
     }
 
     private static final int[] REMOTE_EDGES = {512, 256, 1024};
@@ -349,7 +401,7 @@ final class ThumbnailStore {
         var entry = files.remove(name);
         if (entry != null) {
             subtract(entry);
-            entry.file.delete();
+            deleteCached(entry.file);
         }
     }
 
@@ -369,7 +421,7 @@ final class ThumbnailStore {
             var entry = pair.getValue();
             it.remove();
             subtract(entry);
-            entry.file.delete();
+            deleteCached(entry.file);
         }
     }
 
@@ -478,7 +530,7 @@ final class ThumbnailStore {
                     } else if (!current.isEmpty() && name.startsWith(current + ".")) continue;
                 }
                 subtract(pair.getValue());
-                pair.getValue().file.delete();
+                deleteCached(pair.getValue().file);
                 it.remove();
             }
         }

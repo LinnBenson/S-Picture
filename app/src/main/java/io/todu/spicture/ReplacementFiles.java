@@ -16,7 +16,8 @@ import java.util.function.BooleanSupplier;
 /** 本机照片和实况共用备份、校验与回滚流程。临时文件不进入系统媒体库。 */
 final class ReplacementFiles {
     private final File directory;
-    final File original, video, outputVideo;
+    File original;
+    final File video, outputVideo;
     private final File photo;
     final File result;
     int width, height;
@@ -38,8 +39,7 @@ final class ReplacementFiles {
         outputMime = convert ? "image/png" : item.mime;
         resolver = g.getContentResolver();
         this.item = item;
-        directory = java.nio.file.Files.createTempDirectory(g.getNoBackupFilesDir().toPath(),
-                "photo-edit-").toFile();
+        directory = WorkDirectories.create(g, WorkDirectories.EDIT);
         String suffix = switch (item.mime) {
             case "image/heic", "image/heif" -> ".heic";
             case "image/png" -> ".png";
@@ -48,7 +48,7 @@ final class ReplacementFiles {
         };
         // 原始扩展名仅用于选择解码器，不允许文件名参与临时路径拼接。
         String extension = dot >= 0 ? item.name.substring(dot) : "";
-        original = new File(directory, "original" + (convert
+        original = new File(directory, "input" + (convert
                 ? (extension.matches("[.][A-Za-z0-9]{1,12}") ? extension : ".img") : suffix));
         video = new File(directory, "clip.mp4");
         outputVideo = transformVideo ? new File(directory, "edited.mp4") : video;
@@ -291,6 +291,10 @@ final class ReplacementFiles {
         if (directory.getUsableSpace() < result.length() + (4L << 20)) throw new IOException();
         long modified = PhotoTimes.modified(resolver, item);
         boolean renamed = false, writing = false;
+        // 写回前把临时输入改为受保护的恢复副本，异常退出也不能当作缓存回收。
+        File recovery = new File(directory, "original" + original.getName().substring("input".length()));
+        if (!original.renameTo(recovery)) throw new IOException();
+        original = recovery;
         keepOriginal = true;
         try {
             if (convert) {
@@ -373,5 +377,6 @@ final class ReplacementFiles {
         if (outputVideo != video) outputVideo.delete();
         result.delete();
         directory.delete();
+        WorkDirectories.finish(directory);
     }
 }

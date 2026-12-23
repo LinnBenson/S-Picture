@@ -332,6 +332,7 @@ final class PhotoGestures extends GestureDetector.SimpleOnGestureListener
         float maxY = Math.max(0, (height * zoom - layer.getHeight()) / 2);
         layer.setTranslationX(Math.max(-maxX, Math.min(maxX, x)));
         layer.setTranslationY(Math.max(-maxY, Math.min(maxY, y)));
+        viewer.zoomPhoto.update(zoom);
     }
 
     private boolean fillVideo;
@@ -371,6 +372,11 @@ final class PhotoGestures extends GestureDetector.SimpleOnGestureListener
         viewer.mediaLayer.setScaleX(zoom);
         viewer.mediaLayer.setScaleY(zoom);
         clampPan();
+    }
+
+    // 双指操作可能早于首张适屏图解码完成。
+    void photoLoaded() {
+        viewer.zoomPhoto.update(zoom);
     }
 
     void reset() {

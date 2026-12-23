@@ -289,6 +289,7 @@ final class Server implements AutoCloseable {
     boolean sftp() { return channel != null; }
 
     boolean canDescend(String name) {
+        if (!backup && VaultBackup.FOLDER.equalsIgnoreCase(name)) return false;
         if (name.isEmpty() || name.contains("\\") || name.contains("/") || name.startsWith("."))
             return false;
         return dav != null || sftp() || (!name.contains("#") && !name.contains("%") && !name.contains("?"));

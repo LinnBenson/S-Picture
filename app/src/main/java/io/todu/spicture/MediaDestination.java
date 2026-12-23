@@ -5,6 +5,7 @@ import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.storage.StorageManager;
+import android.provider.MediaStore;
 
 import java.io.*;
 import java.nio.file.*;
@@ -66,9 +67,56 @@ final class MediaDestination {
             Files.deleteIfExists(file);
             throw new IOException("写入大小不符");
         }
+        return scan(context, file, item.mime);
+    }
+
+    // 只在原件所在目录发布。网络中断、空间不足或系统拒绝原子替换时，不能截断原件。
+    static Uri replace(Context context, Media remote, Media local, String album, InputStream input,
+            TransferBytes bytes) throws Exception {
+        String volume = MediaStore.getVolumeName(local.uri);
+        Path dir = directory(context, volume, album);
+        Path file = dir.resolve(local.name);
+        if (!dir.equals(file.getParent()) || !local.name.equals(remote.name)
+                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+        var before = android.system.Os.stat(file.toString());
+        if (before.st_size != local.size || local.fileModified > 0 && before.st_mtime != local.fileModified)
+            throw new IOException("本机文件已变化");
+        Path temp = Files.createTempFile(dir, ".spicture-", ".tmp");
+        try {
+            try (var out = new FileOutputStream(temp.toFile())) {
+                bytes.copy(input, out);
+                out.getFD().sync();
+            }
+            if (Files.size(temp) != remote.size) throw new IOException("写入大小不符");
+            // 即使文件名没变，下载期间原件也可能已被编辑或换成另一份文件。
+            checkOriginal(context, local, album);
+            var now = android.system.Os.stat(file.toString());
+            if (before.st_ino != now.st_ino || before.st_size != now.st_size
+                    || !before.st_mtim.equals(now.st_mtim) || !before.st_ctim.equals(now.st_ctim))
+                throw new IOException("本机文件已变化");
+            bytes.check();
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+        return scan(context, file, remote.mime);
+    }
+
+    // 同名新文件可能恰好与旧文件等大且在同一秒内写入，发布前再核对媒体库身份。
+    private static void checkOriginal(Context context, Media local, String album) throws IOException {
+        try (var row = context.getContentResolver().query(local.uri,
+                new String[]{"_display_name", "relative_path", "generation_modified", "is_pending", "is_trashed"},
+                null, null, null)) {
+            if (row == null || !row.moveToFirst() || !local.name.equals(row.getString(0))
+                    || !album.equals(row.getString(1)) || local.modified != row.getLong(2)
+                    || row.getInt(3) != 0 || row.getInt(4) != 0) throw new IOException("本机文件已变化");
+        }
+    }
+
+    private static Uri scan(Context context, Path file, String mime) throws Exception {
         // 文件已完整写入，扫描超时也保留成品，后续媒体通知可继续登记。
         var indexed = new CompletableFuture<Uri>();
-        MediaScannerConnection.scanFile(context, new String[]{file.toString()}, new String[]{item.mime},
+        MediaScannerConnection.scanFile(context, new String[]{file.toString()}, new String[]{mime},
                 (path, uri) -> indexed.complete(uri));
         Uri result = indexed.get(10, TimeUnit.SECONDS);
         if (result == null) throw new IOException("媒体库未收录");

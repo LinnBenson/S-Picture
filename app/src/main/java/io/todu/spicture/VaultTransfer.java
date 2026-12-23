@@ -105,7 +105,7 @@ final class VaultTransfer {
 
     private void restoreItem(Media item, int slot, int width, TransferRead read, TransferBytes bytes) throws Exception {
         boolean local = destination.write(item, slot, width, read, bytes);
-        item.vault.remove();
+        VaultBackup.remove(g, item.vault);
         if (local) {
             synchronized (this) { fallback++; }
         }
@@ -154,6 +154,7 @@ final class VaultTransfer {
         } catch (Exception failure) {
             // 失败或取消时不再请求删除源文件，已完成的加密副本仍可查看。
         }
+        if (completed > 0) VaultBackup.changed(g);
         boolean done = success;
         g.runOnUiThread(() -> finish(done));
     }

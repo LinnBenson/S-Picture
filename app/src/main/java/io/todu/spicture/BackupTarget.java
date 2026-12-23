@@ -29,7 +29,7 @@ final class BackupTarget implements AutoCloseable {
         times.clear();
         for (var entry : entries) {
             String name = entry.name();
-            if (entry.directory() && server.validFolderName(name)
+            if (entry.directory() && !VaultBackup.FOLDER.equalsIgnoreCase(name) && server.validFolderName(name)
                     && !INVALID.matcher(name).find() && !name.endsWith(".") && name.equals(name.trim()))
                 times.put(name, entry.time());
         }
@@ -90,6 +90,8 @@ final class BackupTarget implements AutoCloseable {
 
     // 目录改名只作用于已关联的原目录，碰到现有目录时不挪走其他设备的文件。
     void rename(String old, String name) throws Exception {
+        if (VaultBackup.FOLDER.equalsIgnoreCase(old) || VaultBackup.FOLDER.equalsIgnoreCase(name))
+            throw new IOException();
         var connection = connect();
         if (!connection.validFolderName(name)) throw new IOException();
         if (folders.contains(old)) {
@@ -108,7 +110,24 @@ final class BackupTarget implements AutoCloseable {
         return open(name, true);
     }
 
+    byte[] vaultConfig(TransferRead read) throws Exception {
+        var connection = connect();
+        if (!folders.contains(VaultBackup.FOLDER)) return null;
+        return VaultRemote.inspect(connection, root, read);
+    }
+
+    VaultRemote vault() throws Exception {
+        var connection = connect();
+        String name = VaultBackup.FOLDER;
+        if (!folders.contains(name)) {
+            connection.createFolder(root, name);
+            folders.add(name);
+        }
+        return new VaultRemote(connection, root);
+    }
+
     Folder open(String name, boolean allowCreate) throws Exception {
+        if (VaultBackup.FOLDER.equalsIgnoreCase(name)) throw new IOException();
         var connection = connect();
         if (!connection.validFolderName(name)) throw new IOException();
         boolean create = !folders.contains(name);
@@ -157,9 +176,20 @@ final class BackupTarget implements AutoCloseable {
         }
 
         private void addMedia(List<Media> result, Server.Entry entry) {
-            if (entry == null || entry.directory() || !server.validFolderName(entry.name())) return;
-            var item = DirectoryScan.media("", path, entry);
+            var item = media(entry);
             if (item != null) result.add(item);
+        }
+
+        Media media(Server.Entry entry) {
+            if (entry == null || entry.directory() || !server.validFolderName(entry.name())) return null;
+            return DirectoryScan.media("", path, entry);
+        }
+
+        android.net.Uri replace(Media remote, Media local, String album, TransferBytes bytes,
+                TransferRead read) throws Exception {
+            try (var input = read.open(server, remote)) {
+                return MediaDestination.replace(context, remote, local, album, input, bytes);
+            }
         }
 
         android.net.Uri download(Media item, String album, String volume, TransferBytes bytes,
@@ -169,12 +199,12 @@ final class BackupTarget implements AutoCloseable {
             }
         }
 
-        void upload(Media item, TransferBytes bytes, int slot) throws Exception {
+        Server.Entry upload(Media item, TransferBytes bytes, int slot) throws Exception {
             var prior = files.get(item.name);
             if (!server.validFolderName(item.name) || prior != null && (prior.directory() || prior.size() < 0))
                 throw new IOException();
             try (var input = context.getContentResolver().openInputStream(item.uri)) {
-                writer.forSlot(slot).putBackup(item, input, bytes, prior != null);
+                return writer.forSlot(slot).putBackup(item, input, bytes, prior != null);
             }
         }
 
@@ -195,13 +225,13 @@ final class BackupTarget implements AutoCloseable {
             return item;
         }
 
-        boolean rename(BackupIndex.Copy old, Media item) throws Exception {
-            if (exists(item.name)) return false;
+        Server.Entry rename(BackupIndex.Copy old, Media item) throws Exception {
+            if (exists(item.name)) return null;
             Media remote = remote(old);
-            if (remote == null) return false;
-            server.renameFile(remote, root, item.name);
+            if (remote == null) return null;
+            var entry = server.renameFile(remote, root, item.name);
             files.remove(old.name());
-            return true;
+            return entry;
         }
 
         void delete(BackupIndex.Copy copy) throws Exception {

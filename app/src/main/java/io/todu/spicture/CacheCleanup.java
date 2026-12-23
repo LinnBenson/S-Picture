@@ -43,8 +43,35 @@ final class CacheCleanup {
         clearing = false;
     }
 
+    private static final String LAST_SWEEP = "lastCacheSweep";
+    static final long PERIOD = TimeUnit.HOURS.toMillis(4);
+    private static final long RETRY = TimeUnit.MINUTES.toMillis(30);
+    private static final java.util.concurrent.atomic.AtomicBoolean sweeping =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    // 只在前台检查。跨界面重建和进程重启复用上次完成时间，系统时间回拨时重新计时。
+    static long sweep(Gallery g, Network network) {
+        if (!sweeping.compareAndSet(false, true)) return RETRY;
+        try {
+            long elapsed = System.currentTimeMillis() - g.prefs.getLong(LAST_SWEEP, 0);
+            if (elapsed >= 0 && elapsed < PERIOD) {
+                long free = g.getCacheDir().getUsableSpace();
+                if (free <= 0 || free >= (512L << 20)) return PERIOD - elapsed;
+                if (elapsed < RETRY) return RETRY - elapsed;
+            }
+            long ticket = revision;
+            if (!current(ticket)) return RETRY;
+            prune(g, network);
+            if (!current(ticket)) return RETRY;
+            g.prefs.edit().putLong(LAST_SWEEP, System.currentTimeMillis()).apply();
+            return PERIOD;
+        } finally {
+            sweeping.set(false);
+        }
+    }
+
     // 分享接收方可能在应用重启后才打开文件，保留一天。有效的封面由相册配置管理。
-    static void prune(Gallery g, Network network) {
+    private static void prune(Gallery g, Network network) {
         long ticket = revision;
         if (!current(ticket)) return;
         g.thumbnails.expire();
@@ -65,6 +92,7 @@ final class CacheCleanup {
             if (!current(ticket)) return;
             migrateCover(g, ticket, target);
         }
+        WorkDirectories.prune(g, cutoff, true);
         DownloadCache.prune(g, cutoff);
         var files = g.getCacheDir().listFiles();
         if (files == null) return;
@@ -107,7 +135,7 @@ final class CacheCleanup {
 
     enum Kind {
         THUMB("缩略图"), INDEX("目录索引"), PREVIEW("预览图"), COVER("封面缓存"),
-        DOWNLOADS("临时下载"), MOTION("实况临时文件"), OTHER("其他图片缓存");
+        DOWNLOADS("临时下载"), INCOMING("分享接收临时文件"), MOTION("实况临时文件"), OTHER("其他图片缓存");
 
         final String label;
 
@@ -128,6 +156,7 @@ final class CacheCleanup {
             Kind kind;
             if (name.startsWith("dir-index-")) kind = Kind.INDEX;
             else if (name.startsWith("motion-")) kind = Kind.MOTION;
+            else if (name.startsWith("incoming-")) kind = Kind.INCOMING;
             else if (DOWNLOAD.test(name)) kind = Kind.DOWNLOADS;
             else kind = Kind.COVER;
             sizes[kind.ordinal()] += file.length();
@@ -157,7 +186,7 @@ final class CacheCleanup {
         var list = g.box(true);
         for (var kind : Kind.values()) {
             long bytes = sizes[kind.ordinal()];
-            if (bytes == 0 && (kind == Kind.MOTION || kind == Kind.OTHER)) continue;
+            if (bytes == 0 && (kind == Kind.MOTION || kind == Kind.OTHER || kind == Kind.INCOMING)) continue;
             var row = g.box(false);
             g.pad(row, 0, 6);
             row.addView(g.label(kind.label, 16, false),
@@ -175,10 +204,6 @@ final class CacheCleanup {
         // 单独清理下载时保留其他缓存的写入任务及其版本号。
         if (!downloadsOnly) {
             if (!begin()) return true;
-            if (g.prefs.getInt(Backup.MODE, Backup.AUTO) == Backup.RESTORE) {
-                g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH).apply();
-                BackupJob.configure(g);
-            }
             g.generating.stopAll();
             g.recent.clear();
             g.coverRatios.clear();
@@ -199,10 +224,7 @@ final class CacheCleanup {
         try {
             boolean ok = true;
             if (!downloadsOnly) {
-                Backup.clearMessages(g.prefs);
-                try (var db = new BackupIndex(g)) {
-                    db.clearReleased(null);
-                }
+                WorkDirectories.prune(g, System.currentTimeMillis() - GRACE, true);
                 FolderPreview.clear(g, null);
                 ok = g.thumbnails.clearCache();
             }

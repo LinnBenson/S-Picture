@@ -49,6 +49,12 @@ final class TransferBytes {
         return moving;
     }
 
+    // 已读完加密文件头，剩余字节直接走现有的双缓冲管线。
+    void networkPayload(long remaining, Runnable abort) {
+        if (digest != null || remaining <= 0 || remaining > size) throw new IllegalArgumentException();
+        pipe = new TransferPipe(this, remaining, false, abort);
+    }
+
     private final long size;
     private final MessageDigest digest;
     private byte[] original;

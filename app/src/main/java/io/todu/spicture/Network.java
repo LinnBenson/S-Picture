@@ -586,7 +586,7 @@ final class Network {
                                 secret.store(edit, key, value);
                                 edit.apply();
                                 if (key.equals(g.prefs.getString(Backup.TARGET, null))) {
-                                    if (changed) g.prefs.edit().putString(Backup.SESSION,
+                                    if (changed) VaultBackup.clear(g.prefs.edit()).putString(Backup.SESSION,
                                             java.util.UUID.randomUUID().toString()).apply();
                                     Backup.changed(g);
                                 }

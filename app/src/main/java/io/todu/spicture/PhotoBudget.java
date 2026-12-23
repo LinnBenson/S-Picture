@@ -17,6 +17,11 @@ final class PhotoBudget {
         return Math.min(24 * MIB, Math.min(Runtime.getRuntime().maxMemory() / 12, free() / 8));
     }
 
+    // 只给当前放大的照片分配额外空间，预留解码临时缓冲和邻页所需内存。
+    static long zoomPixels() {
+        return Math.min(64 * MIB, free() / 3) / 4;
+    }
+
     static boolean fits(int w, int h, int sourceWidth, int sourceHeight, long budget) {
         if (w <= 0 || h <= 0) return false;
         if (sourceWidth > 0 && sourceHeight > 0) {

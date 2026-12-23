@@ -18,11 +18,11 @@ final class BackupSync {
     private final ConnectivityManager network;
     private BackupTarget target;
     private BackupIndex index;
-    private long started, transferred, lastReport;
-    private final NetworkConcurrency.Transfer limits;
+    private final BackupTransfers transfers;
     private volatile long nextCheck;
     private volatile boolean blocked;
     private final int mode;
+    private final boolean serverFirst;
     private int saved, replaced, skipped, unknown, renamed, deleted, downloaded, failed;
     private final Set<String> errors = new LinkedHashSet<>();
 
@@ -30,7 +30,9 @@ final class BackupSync {
         this.context = context;
         this.cancelled = cancelled;
         prefs = Backup.prefs(context);
-        limits = new NetworkConcurrency.Transfer(prefs);
+        var limits = new NetworkConcurrency.Transfer(prefs);
+        transfers = new BackupTransfers(limits, cancelled, this::interrupted);
+        serverFirst = prefs.getBoolean(Backup.SERVER_FIRST, false);
         mode = prefs.getInt(Backup.MODE, Backup.AUTO);
         network = context.getSystemService(ConnectivityManager.class);
     }
@@ -74,6 +76,10 @@ final class BackupSync {
     // 目录时间只在成功后推进，失败或暂停的目录留给下一轮重试。
     private void finishScan() throws Exception {
         if (stopped() || (!scan && completed.isEmpty())) return;
+        if (completed.isEmpty()) {
+            if (failed == 0) prefs.edit().putLong(LAST_SCAN, System.currentTimeMillis()).apply();
+            return;
+        }
         target.refreshTimes();
         var times = target.directories();
         if (stopped()) return;
@@ -94,27 +100,54 @@ final class BackupSync {
         var albums = Backup.albums(prefs);
         String session = prefs.getString(Backup.SESSION, "");
         String key = prefs.getString(Backup.TARGET, "");
-        if (!prefs.contains(key) || !prefs.contains(AlbumPasswords.slot(key)) || !hasAccess()) {
+        boolean mediaAccess = hasAccess();
+        boolean vault = VaultBackup.enabled(prefs);
+        if (vault && !VaultBackup.allowed(context)) {
+            VaultBackup.clear(prefs.edit()).apply();
+            Backup.message(prefs, "请设置系统锁屏密码和相册锁后重新开启加密备份", true);
+            vault = false;
+            if (!Backup.enabled(prefs)) return false;
+        }
+        if (!prefs.contains(key) || !prefs.contains(AlbumPasswords.slot(key))
+                || !mediaAccess && (!vault || mode == Backup.RESTORE)) {
             var edit = prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH);
+            if (vault && mode != Backup.RESTORE) edit.putInt(VaultBackup.STATUS, Backup.ERROR);
             if (mode == Backup.RESTORE) albums = Set.of(prefs.getString(BackupRestore.PATH, ""));
             for (String path : albums) edit.putInt(Backup.STATUS + path, Backup.ERROR);
             edit.apply();
-            Backup.message(prefs, !hasAccess() ? "请允许访问照片和视频" : "请检查目标相册并保存登录信息", true);
+            Backup.message(prefs, !mediaAccess ? "请允许访问照片和视频" : "请检查目标相册并保存登录信息", true);
             return false;
         }
-        for (String volume : MediaStore.getExternalVolumeNames(context))
-            versions.put(volume, MediaStore.getVersion(context, volume));
-        started = SystemClock.elapsedRealtime();
-        try (var db = new BackupIndex(context, session); var remote = new BackupTarget(context, key, cancelled)) {
+        scan = mode != Backup.AUTO || due(prefs);
+        boolean discover = mediaAccess && (mode == Backup.MERGE || mode == Backup.AUTO && scan && Backup.discover(prefs));
+        // 仅备份加密相册时不访问公共媒体库，也不打开普通备份索引。
+        boolean ordinary = mediaAccess && (discover || !albums.isEmpty() || mode == Backup.RESTORE);
+        if (ordinary) {
+            for (String volume : MediaStore.getExternalVolumeNames(context))
+                versions.put(volume, MediaStore.getVersion(context, volume));
+        }
+        try (var db = ordinary ? new BackupIndex(context, session) : null;
+             var remote = new BackupTarget(context, key, cancelled)) {
             index = db;
             target = remote;
             if (mode == Backup.RESTORE) return restoreReleased();
-            scan = mode != Backup.AUTO || due(prefs);
             if (stopped()) return false;
+            if (vault && (scan || prefs.contains(VaultBackup.DIRTY)
+                    || prefs.getInt(VaultBackup.STATUS, Backup.WAIT) != Backup.DONE)) {
+                syncVault();
+                if (stopped()) return false;
+            }
+            if (!mediaAccess) {
+                if (!albums.isEmpty() || mode == Backup.MERGE) {
+                    for (String path : albums) prefs.edit().putInt(Backup.STATUS + path, Backup.ERROR).apply();
+                    Backup.message(prefs, "普通相册需要照片和视频访问权限", true);
+                }
+                albums = Set.of();
+            }
             try {
-                if (mode == Backup.MERGE || mode == Backup.AUTO && scan && Backup.discover(prefs))
+                if (discover)
                     albums = BackupAlbums.discover(context, target, cancelled);
-                else if (scan) target.directories();
+                else if (scan && !albums.isEmpty()) target.directories();
             } catch (Exception unavailable) {
                 if (stopped()) return false;
                 var edit = prefs.edit();
@@ -124,7 +157,7 @@ final class BackupSync {
                 return true;
             }
             if (probe && !scan) return false;
-            BackupMedia local = probe || !fullAccess() ? null : new BackupMedia(context, albums, versions, cancelled);
+            BackupMedia local = albums.isEmpty() || probe || !fullAccess() ? null : new BackupMedia(context, albums, versions, cancelled);
             boolean reserved = false;
             for (String path : albums) {
                 if (path.equals(BackupJob.releasing)) {
@@ -138,18 +171,21 @@ final class BackupSync {
                     String source = Backup.source(prefs, path);
                     boolean importing = prefs.getBoolean("backupImport:" + source, false);
                     String name = BackupAlbums.name(prefs, path);
-                    // 本机和服务器任一侧有变化才展开该相册。定时探测不查本机媒体库。
+                    boolean versionsOnly = false;
+                    // 原地编辑不一定更新目录时间。定时核对版本，命中变化后才查询本机媒体。
                     if (!importing && mode == Backup.AUTO && (probe || local != null && !local.changed(path))) {
                         if (!scan) continue;
                         Long time = target.directories().get(name);
                         long previous = prefs.getLong("backupTime:" + source, 0);
-                        if (time != null && (previous == 0 || time <= previous)) {
+                        versionsOnly = time != null && (previous == 0 || time <= previous);
+                    }
+                    int writes = saved + renamed + deleted;
+                    if (versionsOnly) {
+                        if (!checkRemoteEdits(path, source, name)) {
                             completed.put(source, name);
                             continue;
                         }
-                    }
-                    int writes = saved + renamed + deleted;
-                    sync(path, source, name, importing);
+                    } else sync(path, source, name, importing);
                     if (importing && mode != Backup.CHECK && before == failed + unknown && !stopped())
                         prefs.edit().remove("backupImport:" + source).apply();
                     if (writes != saved + renamed + deleted) target.markWritten(name);
@@ -170,10 +206,10 @@ final class BackupSync {
         if (saved + skipped + unknown + renamed + deleted + downloaded + failed > 0 || mode != Backup.AUTO) {
             StringJoiner summary = new StringJoiner(" · ");
             if (mode == Backup.MERGE) summary.add(failed + unknown == 0 ? "相册同步完成" : "相册同步未完成");
-            if (mode == Backup.CHECK && saved == 0 && failed + unknown == 0) summary.add("检查完成，无需补传");
+            if (mode == Backup.CHECK && saved + downloaded + deleted == 0 && failed + unknown == 0) summary.add("检查完成，无需补传");
             if (downloaded > 0) summary.add("已下载 " + downloaded + " 项");
             if (saved > 0) summary.add("已上传 " + saved + " 项");
-            if (replaced > 0) summary.add("同名覆盖 " + replaced + " 项");
+            if (replaced > 0) summary.add((serverFirst ? "覆盖本机 " : "覆盖服务器 ") + replaced + " 项");
             if (unknown > 0) summary.add("无法获取大小，已跳过 " + unknown + " 项");
             if (skipped > 0) summary.add("跳过同名 " + skipped + " 项");
             if (renamed > 0) summary.add("已改名 " + renamed + " 项");
@@ -183,10 +219,38 @@ final class BackupSync {
         }
         if (mode != Backup.AUTO && failed == 0 && !cancelled.getAsBoolean()) {
             var edit = prefs.edit().remove(Backup.MODE);
-            if (mode == Backup.MERGE) edit.putString("backupDiscovery", session);
+            if (mode == Backup.MERGE && mediaAccess) edit.putString("backupDiscovery", session);
             edit.apply();
         }
         return failed > 0;
+    }
+
+    // 加密相册单独记录状态。失败时普通相册仍能继续，不清除传输期间产生的新变化。
+    private void syncVault() {
+        String change = prefs.getString(VaultBackup.DIRTY, null);
+        prefs.edit().putInt(VaultBackup.STATUS, Backup.BUSY).apply();
+        int before = failed;
+        try {
+            var vault = new VaultSync(context, target, transfers);
+            try {
+                vault.run(mode != Backup.CHECK);
+            } finally {
+                if (vault.localChanged) prefs.edit().putLong(VaultBackup.REVISION,
+                        prefs.getLong(VaultBackup.REVISION, 0) + 1).apply();
+            }
+            saved += vault.uploaded;
+            downloaded += vault.downloaded;
+            deleted += vault.deleted;
+            if (vault.failed > 0) {
+                errors.add("加密文件传输失败或大小不符");
+                failed += vault.failed;
+            }
+        } catch (Exception error) {
+            if (stopped()) return;
+            failed++;
+            errors.add("加密相册备份失败，请检查连接和加密备份目录");
+        }
+        if (!stopped()) VaultBackup.finish(prefs, change, before == failed);
     }
 
     // 恢复只读目标相册，不做上传、改名、删除，也不推进服务器扫描时间。
@@ -217,7 +281,7 @@ final class BackupSync {
                 var incoming = folder.released(names);
                 unavailable += names.size() - incoming.size();
                 stage = "无法写入原存储位置";
-                download(incoming, folder, items, path, source, 0);
+                download(incoming, folder, items, path, source, 0, Map.of());
             }
         } catch (Exception failure) {
             if (stopped()) return false;
@@ -242,6 +306,9 @@ final class BackupSync {
     // 消息仅显示可操作的原因，不把服务器地址、文件名或底层异常写入消息箱。
     private static String downloadError(Exception error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof android.system.ErrnoException e
+                    && (e.errno == android.system.OsConstants.EACCES || e.errno == android.system.OsConstants.EPERM))
+                return "没有写入权限，请检查所有文件管理权限";
             if (cause instanceof java.nio.file.FileAlreadyExistsException) return "本机已有同名文件";
             if (cause instanceof java.util.concurrent.TimeoutException) return "媒体库扫描超时，请刷新相册";
             if (cause instanceof java.net.SocketTimeoutException) return "服务器响应超时";
@@ -251,12 +318,30 @@ final class BackupSync {
                 return "本机存储空间不足";
             if (cause instanceof RemoteActions.Changed) return "服务器文件已变更";
             if (cause instanceof SecurityException || cause instanceof java.nio.file.AccessDeniedException)
-                return "没有目录访问权限";
+                return "没有目录访问权限，请检查所有文件管理权限";
         }
         return null;
     }
 
     private boolean touched;
+
+    // 仅检查已关联且仍同名的原件。增删与改名继续沿用原来的同步流程。
+    private boolean checkRemoteEdits(String path, String source, String name) throws Exception {
+        if (!index.hasCopies(source) || stopped()) return false;
+        if (!permitted()) throw new InterruptedIOException();
+        var folder = target.open(name, false);
+        var copies = index.read(source, folder);
+        if (copies.isEmpty() || stopped()) return false;
+        var items = Media.read(context.getContentResolver(), "external", null, path, cancelled);
+        items.removeIf(item -> {
+            var copy = copies.get(item.uri.toString());
+            return copy == null || !copy.name().equals(item.name);
+        });
+        if (items.isEmpty()) return false;
+        prefs.edit().putInt(Backup.STATUS + path, Backup.BUSY).apply();
+        transfer(folder, BackupChanges.plan(items, copies, this::version, folder), items, path, source, false);
+        return true;
+    }
 
     private void sync(String path, String source, String name, boolean importing) throws Exception {
         touched = false;
@@ -264,7 +349,7 @@ final class BackupSync {
         String resume = prefs.getString(Backup.RESUME + path, null);
         var copies = index.read(source);
         if (resume != null) {
-            var baseline = BackupChanges.plan(items, new HashMap<>(copies), this::version);
+            var baseline = BackupChanges.plan(items, new HashMap<>(copies), this::version, null);
             var obsolete = new ArrayList<>(baseline.missing());
             for (var item : baseline.uploads()) {
                 var old = baseline.originals().get(item.uri.toString());
@@ -293,7 +378,8 @@ final class BackupSync {
             reconcile(folder, items, path, source, copies, mode != Backup.CHECK);
             return;
         }
-        var plan = BackupChanges.plan(items, copies, this::version);
+        // 定时检查还需用同一批记录比对服务器，避免再次扫描数据库。
+        var plan = BackupChanges.plan(items, scan ? new HashMap<>(copies) : copies, this::version, null);
         var changes = plan.uploads();
         var removed = new ArrayList<BackupIndex.Copy>();
         for (var old : plan.missing()) {
@@ -306,7 +392,7 @@ final class BackupSync {
         if (stopped()) throw new InterruptedIOException();
         var times = target.directories();
         boolean newer = baseline > 0 && times.getOrDefault(name, 0L) > baseline;
-        if (!newer && times.containsKey(name) && changes.isEmpty() && removed.isEmpty()) return;
+        if (!scan && !newer && times.containsKey(name) && changes.isEmpty() && removed.isEmpty()) return;
         touched = true;
         if (stopped() || !permitted()) throw new InterruptedIOException();
         prefs.edit().putInt(Backup.STATUS + path, Backup.BUSY).apply();
@@ -325,15 +411,17 @@ final class BackupSync {
         }
         // 先应用本机删除，避免目录变化时又把刚删除的照片下载回来。
         if (newer || !times.containsKey(name)) {
-            reconcile(folder, items, path, source, index.read(source), newer);
+            reconcile(folder, items, path, source, scan ? copies : index.read(source), newer);
             return;
         }
-        skipExisting(folder, plan, source);
-        upload(folder, plan, source, changes.size());
+        // 目录时间未变化时只扩展同名冲突检查，不能触发缺失文件的补传或下载。
+        if (scan) plan = BackupChanges.plan(items, copies, this::version, folder);
+        transfer(folder, plan, items, path, source, false);
     }
 
     // 先按远端清单过滤，再分配传输通道，不打开同名文件的本机输入流。
-    private void skipExisting(BackupTarget.Folder folder, BackupChanges plan, String source) {
+    private Map<Media, Media> conflicts(BackupTarget.Folder folder, BackupChanges plan, String source) {
+        Map<Media, Media> replacements = serverFirst ? new LinkedHashMap<>() : Map.of();
         var existing = new ArrayList<Media>();
         plan.uploads().removeIf(item -> {
             var entry = folder.entry(item.name);
@@ -343,18 +431,29 @@ final class BackupSync {
                 return true;
             }
             var old = plan.originals().get(item.uri.toString());
-            if (entry.size() != item.size || old != null && old.edited(item, version(item))) return false;
+            if (entry.size() != item.size || old != null
+                    && (old.edited(item, version(item)) || old.remoteEdited(entry))) {
+                if (!serverFirst) return false;
+                // 先从上传队列移除冲突项。即使服务器原件不可读，也不能反向覆盖。
+                Media remote = folder.media(entry);
+                if (remote == null || remote.size <= 0) {
+                    errors.add("服务器文件不可用");
+                    failed++;
+                } else replacements.put(remote, item);
+                return true;
+            }
             existing.add(item);
             return true;
         });
-        index.remember(source, existing, this::version);
+        index.remember(source, existing, this::version, folder);
         skipped += existing.size();
+        return replacements;
     }
 
     private void upload(BackupTarget.Folder folder, BackupChanges plan, String source, int total)
             throws Exception {
         try {
-            batches(folder, plan.uploads(), plan, source, null, null, 0, total);
+            batches(folder, plan.uploads(), plan, source, null, null, 0, total, Map.of());
         } finally {
             folder.writer.closeExtras();
         }
@@ -362,7 +461,7 @@ final class BackupSync {
 
     // 仅独立文件并行。改名会修改远端目录清单，必须等前一组的读写全部结束。
     private int width(BackupTarget.Folder folder, List<Media> items, int first, BackupChanges plan) {
-        int count = Math.min(TransferBatch.width(items, first), limits.files(plan != null && folder.sftp()));
+        int count = Math.min(TransferBatch.width(items, first), transfers.limits.files(plan != null && folder.sftp()));
         if (plan == null) return count;
         for (int i = 0; i < count; i++) {
             var item = items.get(first + i);
@@ -377,7 +476,8 @@ final class BackupSync {
 
     // 每个槽只写自己的结果。发布后立即记账，避免系统中断整组时漏记已完成项。
     private void batches(BackupTarget.Folder folder, List<Media> items, BackupChanges plan,
-            String source, String path, String volume, int offset, int total) throws Exception {
+            String source, String path, String volume, int offset, int total,
+            Map<Media, Media> replacements) throws Exception {
         boolean upload = plan != null;
         for (int start = 0; start < items.size();) {
             if (interrupted()) throw new InterruptedIOException();
@@ -385,26 +485,24 @@ final class BackupSync {
             int count = width(folder, items, first, plan);
             var failures = new String[count];
             var moved = new boolean[count];
-            var batch = new TransferBatch(count, limits, this::interrupted, false,
-                    (sum, slot, percent) -> report(offset + first, total, sum, slot, count, items, first));
-            cancelled.batch = batch;
-            batch.run(items, first, (i, read, bytes) -> {
+            transfers.run(items, first, count, offset, total, upload ? folder.writer : null, (i, read, bytes) -> {
                 int slot = i - first;
                 Media item = items.get(i);
-                boolean smb = upload && folder.writer.smbTarget();
-                bytes.network(smb, false, read::abort);
-                if (smb) bytes.localSmb(count, limits.smbUpload());
+                if (!upload) bytes.network(false, false, read::abort);
                 String stage = "下载或写入失败";
                 try {
                     if (item.size <= 0) throw new IOException();
                     if (upload) {
                         var old = plan.originals().get(item.uri.toString());
-                        moved[slot] = publish(folder, item, old, plan.live(), bytes, slot);
-                        index.save(source, item, version(item));
+                        moved[slot] = publish(folder, item, old, plan.live(), bytes, slot, source);
                     } else {
-                        Uri uri = folder.download(item, path, volume, bytes, read);
+                        Media local = replacements.get(item);
+                        String disk = local == null ? volume : MediaStore.getVolumeName(local.uri);
+                        if (local != null) stage = "覆盖本机失败";
+                        Uri uri = local == null ? folder.download(item, path, disk, bytes, read)
+                                : folder.replace(item, local, path, bytes, read);
                         stage = "媒体库登记失败，请刷新相册";
-                        rememberDownload(uri, item, source, path, volume);
+                        rememberDownload(uri, item, source, path, disk, local == null, folder.entry(item.name));
                     }
                 } catch (Exception failure) {
                     if (!upload && failure instanceof IllegalArgumentException) stage = "系统不支持此目录或文件格式";
@@ -412,7 +510,6 @@ final class BackupSync {
                             : folder.hasFile(item) ? "覆盖失败" : "上传或改名失败";
                 }
             });
-            cancelled.batch = null;
             for (int slot = 0; slot < count; slot++) {
                 Media item = items.get(first + slot);
                 if (failures[slot] != null) {
@@ -429,8 +526,9 @@ final class BackupSync {
                     if (folder.hasFile(item)) replaced++;
                 } else {
                     downloaded++;
+                    if (replacements.containsKey(item)) replaced++;
                 }
-                transferred += item.size;
+                transfers.transferred += item.size;
             }
             start += count;
         }
@@ -440,32 +538,30 @@ final class BackupSync {
     private void reconcile(BackupTarget.Folder folder, List<Media> items, String path, String source,
             Map<String, BackupIndex.Copy> copies, boolean merge) throws Exception {
         if (stopped()) throw new InterruptedIOException();
-        // 主动检查以远端目录为准，服务器缺失或字节数不符时，本地成功记录不能阻止补传。
-        if (!copies.isEmpty()) {
-            for (var item : items) {
-                if (item.trash) continue;
-                var entry = folder.entry(item.name);
-                if (entry == null || entry.directory() || entry.size() != item.size)
-                    copies.remove(item.uri.toString());
-            }
-        }
-        var plan = BackupChanges.plan(items, copies, this::version);
-        skipExisting(folder, plan, source);
+        var plan = BackupChanges.plan(items, copies, this::version, folder, true);
+        transfer(folder, plan, items, path, source, merge);
+    }
+
+    // 增量备份只下载冲突项，双向同步还会下载本机缺少的文件。
+    private void transfer(BackupTarget.Folder folder, BackupChanges plan, List<Media> items,
+            String path, String source, boolean merge) throws Exception {
+        var replacements = conflicts(folder, plan, source);
         Set<String> excluded = plan.live();
         if (merge) index.collectReleased(source, folder, excluded);
-        List<Media> incoming = merge ? folder.remoteOnly(excluded) : List.of();
+        List<Media> incoming = merge ? folder.remoteOnly(excluded) : new ArrayList<>();
         if (merge) {
             int count = incoming.size();
             incoming.removeIf(item -> item.size < 0);
             unknown += count - incoming.size();
         }
+        incoming.addAll(replacements.keySet());
         int total = plan.uploads().size() + incoming.size();
         upload(folder, plan, source, total);
-        download(incoming, folder, items, path, source, plan.uploads().size());
+        download(incoming, folder, items, path, source, plan.uploads().size(), replacements);
     }
 
     private void download(List<Media> incoming, BackupTarget.Folder folder, List<Media> items,
-            String path, String source, int offset) throws Exception {
+            String path, String source, int offset, Map<Media, Media> replacements) throws Exception {
         if (incoming.isEmpty()) return;
         String volume = prefs.getString("backupVolume:" + path, items.isEmpty()
                 ? MediaStore.VOLUME_EXTERNAL_PRIMARY : MediaStore.getVolumeName(items.get(0).uri));
@@ -479,11 +575,12 @@ final class BackupSync {
             failed += incoming.size();
             return;
         }
-        batches(folder, incoming, null, source, path, volume, offset, offset + incoming.size());
+        batches(folder, incoming, null, source, path, volume, offset, offset + incoming.size(), replacements);
     }
 
     // 记住系统实际发布的媒体地址和代次，写回引起的媒体事件不应再次上传同一份文件。
-    private void rememberDownload(Uri uri, Media remote, String source, String path, String volume) throws IOException {
+    private void rememberDownload(Uri uri, Media remote, String source, String path,
+            String volume, boolean inserted, Server.Entry entry) throws IOException {
         long id = ContentUris.parseId(uri);
         Uri file = ContentUris.withAppendedId(MediaStore.Files.getContentUri(volume), id);
         try (var row = context.getContentResolver().query(file,
@@ -494,14 +591,14 @@ final class BackupSync {
             if (!path.equals(row.getString(4))) throw new IOException("保存目录已变化");
             if (!remote.name.equals(row.getString(0))) {
                 // 只有媒体库插入时才会生成重名副本，扫描返回的地址不能用来删除文件。
-                if (MediaDestination.mediaFolder(path, false, false) || MediaDestination.downloads(path))
+                if (inserted && (MediaDestination.mediaFolder(path, false, false) || MediaDestination.downloads(path)))
                     context.getContentResolver().delete(uri, null, null);
                 throw new java.nio.file.FileAlreadyExistsException(remote.name);
             }
             remote.uri = ContentUris.withAppendedId(Media.collection(volume, row.getInt(3)), id);
             remote.modified = row.getLong(1);
             remote.fileModified = row.getLong(2);
-            index.save(source, remote, version(remote));
+            index.save(source, remote, version(remote), entry);
             BackupMedia.published(remote.uri, path, remote.modified);
         }
     }
@@ -529,13 +626,17 @@ final class BackupSync {
     }
 
     private boolean publish(BackupTarget.Folder folder, Media item, BackupIndex.Copy old,
-            Set<String> live, TransferBytes bytes, int slot) throws Exception {
+            Set<String> live, TransferBytes bytes, int slot, String source) throws Exception {
         boolean moved = mode == Backup.AUTO && old != null && !old.name().equals(item.name) && !live.contains(old.name())
                 && old.volumeVersion().equals(version(item));
-        if (moved && !old.edited(item, version(item)) && folder.rename(old, item)) return true;
-        folder.upload(item, bytes, slot);
-        if (moved && !old.name().equalsIgnoreCase(item.name) && !stopped()) folder.delete(old);
-        return false;
+        var entry = moved && !old.edited(item, version(item)) ? folder.rename(old, item) : null;
+        boolean renamedOnly = entry != null;
+        if (!renamedOnly) {
+            entry = folder.upload(item, bytes, slot);
+            if (moved && !old.name().equalsIgnoreCase(item.name) && !stopped()) folder.delete(old);
+        }
+        index.save(source, item, version(item), entry);
+        return renamedOnly;
     }
 
     // 所有槽共享一次网络状态读取，避免每个数据块跨进程查询。
@@ -547,17 +648,5 @@ final class BackupSync {
             blocked = stopped() || !permitted();
         }
         return blocked;
-    }
-
-    private void report(int base, int total, int sum, int slot, int count, List<Media> items, int first) {
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastReport < 500 || cancelled.getAsBoolean()) return;
-        lastReport = now;
-        long size = 0;
-        for (int i = 0; i < count; i++) size += items.get(first + i).size;
-        double bytes = transferred + size * (sum / (100d * count));
-        double rate = bytes * 1000d / Math.max(1, now - started) / 1048576;
-        Backup.progress = new Backup.Progress((int) ((100L * base + sum) / total),
-                String.format(Locale.CHINA, "%d / %d  ·  %.1f MB/s", base + slot + 1, total, rate));
     }
 }

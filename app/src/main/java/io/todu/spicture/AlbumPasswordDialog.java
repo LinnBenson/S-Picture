@@ -16,6 +16,11 @@ final class AlbumPasswordDialog extends Dialog {
     private final ScrollView scroll;
 
     AlbumPasswordDialog(Gallery gallery, boolean setup, boolean changing) {
+        this(gallery, setup, !setup ? "输入相册密码" : changing ? "设置新密码" : "设置相册密码",
+                setup ? "4–20 位密码" : "相册密码", null);
+    }
+
+    AlbumPasswordDialog(Gallery gallery, boolean setup, String title, String hint, String note) {
         super(gallery, android.R.style.Theme_Material_Light_NoActionBar);
         g = gallery;
         var window = getWindow();
@@ -39,12 +44,16 @@ final class AlbumPasswordDialog extends Dialog {
         var body = g.box(true);
         g.pad(body, 20, 20);
         scroll.addView(body);
-        String title = !setup ? "输入相册密码" : changing ? "设置新密码" : "设置相册密码";
         var heading = g.label(title, 20, true);
         heading.setAccessibilityHeading(true);
         heading.setPadding(0, 0, 0, g.dp(16));
         body.addView(heading, -1, -2);
-        first = field(setup ? "4–20 位密码" : "相册密码");
+        if (note != null) {
+            var message = g.label(note, 14, false);
+            message.setPadding(0, 0, 0, g.dp(12));
+            body.addView(message, -1, -2);
+        }
+        first = field(hint);
         body.addView(first, -1, -2);
         repeat = setup ? field("再次输入密码") : null;
         if (setup) {

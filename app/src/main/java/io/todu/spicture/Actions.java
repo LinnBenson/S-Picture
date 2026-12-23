@@ -62,6 +62,7 @@ final class Actions {
         var body = g.sheetBody(dialog, m.name);
         if (m.vault != null) {
             menuRow(dialog, SheetMenu.group(g, body), 9, "解密并还原", R.drawable.ic_restore);
+            menuRow(dialog, SheetMenu.group(g, body), 7, "彻底删除", R.drawable.ic_trash);
         } else if (m.trash && m.remote == null) {
             menuRow(dialog, SheetMenu.group(g, body), 6, "恢复", R.drawable.ic_restore);
             menuRow(dialog, SheetMenu.group(g, body), 7, "彻底删除", R.drawable.ic_trash);
@@ -113,7 +114,10 @@ final class Actions {
             g.vault.transfer(List.of(m));
             return;
         }
-        if (m.vault != null) return;
+        if (m.vault != null) {
+            if (action == 7) g.vault.delete(List.of(m));
+            return;
+        }
         if (action == 8) {
             AlbumCovers.set(g, m);
             return;

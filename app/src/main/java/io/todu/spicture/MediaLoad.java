@@ -236,6 +236,11 @@ final class MediaLoad {
     }
 
     private static Drawable decode(Gallery g, Media item, android.net.Uri uri, int width, int height) {
+        return decode(g, item, uri, width, height, 0);
+    }
+
+    // 放大时按源图比例限制总像素，避免全景图或高像素照片撑满内存。
+    static Drawable decode(Gallery g, Media item, android.net.Uri uri, int width, int height, long pixels) {
         Drawable result;
         try {
             var source = "file".equals(uri.getScheme())
@@ -244,8 +249,15 @@ final class MediaLoad {
             result = ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                 int w = info.getSize().getWidth(), h = info.getSize().getHeight();
-                item.sourceEdge = Math.max(w, h);
+                if (uri.equals(item.uri)) item.sourceEdge = Math.max(w, h);
                 float scale = Math.min((float) width / w, (float) height / h);
+                if (pixels > 0) {
+                    if (info.isAnimated()) throw new IllegalArgumentException();
+                    // 广色域解码可能使用每像素八字节的浮点位图。
+                    boolean wide = info.getColorSpace() != null && info.getColorSpace().isWideGamut();
+                    double limit = Math.sqrt((double) pixels / (wide ? 2 : 1) / w / h);
+                    scale = Math.min(scale, (float) limit);
+                }
                 if (scale > 0 && scale < 1)
                     decoder.setTargetSize(Math.max(1, Math.round(w * scale)),
                             Math.max(1, Math.round(h * scale)));

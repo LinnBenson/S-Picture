@@ -61,6 +61,8 @@ final class SelectionBar {
         if (g.vault.open()) {
             g.iconAction(actions, R.drawable.ic_restore, "解除加密并还原",
                     () -> g.vault.transfer(g.selection.snapshot()));
+            g.tint(g.iconAction(actions, R.drawable.ic_trash, "彻底删除",
+                    () -> g.vault.delete(g.selection.snapshot())), Screen.DANGER);
         } else if (g.album != null && g.album.startsWith("net:")) {
             addTransferActions(() -> new RemoteBatch(g).start());
             var erase = g.iconAction(actions, R.drawable.ic_trash, "删除服务器文件",

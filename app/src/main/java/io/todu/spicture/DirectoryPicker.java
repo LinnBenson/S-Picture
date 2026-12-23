@@ -96,7 +96,9 @@ final class DirectoryPicker {
                     g.dp(48), g.dp(48));
         content.addView(row, -1, g.dp(48));
         String[] names = entries.stream().filter(Server.Entry::directory)
-                .map(Server.Entry::name).sorted().toArray(String[]::new);
+                .map(Server.Entry::name)
+                .filter(name -> shares || !VaultBackup.FOLDER.equalsIgnoreCase(name))
+                .sorted().toArray(String[]::new);
         if (names.length == 0) {
             var empty = g.label(shares ? "未列出共享，请在地址后加 /共享名" : "没有子目录", 15, false);
             empty.setGravity(CENTER);

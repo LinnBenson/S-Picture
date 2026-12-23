@@ -73,6 +73,7 @@ final class AlbumSecurity {
         }
         dialog = g.prompt("关闭安全保护？", g.label("打开上锁的相册和“已删除”时不再验证身份。", 16, false),
                 "关闭保护", () -> {
+                    VaultBackup.disable(g);
                     prefs.edit().clear().apply();
                     keys = Set.of();
                     g.refreshProtectedAlbums();
@@ -222,6 +223,13 @@ final class AlbumSecurity {
         } finally {
             Arrays.fill(password, (byte) 0);
         }
+    }
+
+    void backupDialog(AlbumPasswordDialog panel) {
+        dialog = panel;
+        panel.setOnDismissListener(d -> {
+            if (dialog == panel) dialog = null;
+        });
     }
 
     void stop() {

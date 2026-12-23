@@ -97,22 +97,39 @@ final class ServerUpload {
     }
 
     void put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, long modified) throws Exception {
-        put(item, input, verifyTarget, bytes, modified, false);
+        put(item, input, verifyTarget, bytes, modified, false, false);
     }
 
-    void putBackup(Media item, InputStream input, TransferBytes bytes, boolean replace) throws Exception {
-        put(item, input, false, bytes, 0, replace);
+    // 加密文件使用不可变名称，不覆盖其他设备刚发布的同名文件。
+    void putEncrypted(Media item, InputStream input, TransferBytes bytes) throws Exception {
+        if (!fixedName) throw new IllegalStateException();
+        put(item, input, false, bytes, 0, false, false);
     }
 
-    private void put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
-            long modified, boolean replace) throws Exception {
+    Server.Entry putBackup(Media item, InputStream input, TransferBytes bytes, boolean replace) throws Exception {
+        return put(item, input, false, bytes, 0, replace, true);
+    }
+
+    private Server.Entry put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
+            long modified, boolean replace, boolean recordVersion) throws Exception {
         String name = item.name;
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || unsafe(name))
             throw new IOException("文件名无效");
         String temp = directory + ".spicture-" + UUID.randomUUID() + ".part";
-        if (server.dav != null) server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified, this, replace);
-        else if (channel != null) sftp(item, input, verifyTarget, bytes, temp, modified, replace);
-        else smb(item, input, verifyTarget, bytes, temp, modified, replace);
+        if (server.dav != null) {
+            server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified, this, replace);
+            if (!recordVersion) return null;
+            // WebDAV 的 MOVE 可能重建 ETag。发布成功后若无法读回，下次列目录再补记版本。
+            try {
+                return server.dav.fileEntry(directory + name, item.size);
+            } catch (Exception unavailable) {
+                return new Server.Entry(name, false, 0, item.size);
+            }
+        }
+        // SMB 和 SFTP 同目录改名保留修改时间，复用校验大小时已取得的属性。
+        long time = channel != null ? sftp(item, input, verifyTarget, bytes, temp, modified, replace)
+                : smb(item, input, verifyTarget, bytes, temp, modified, replace);
+        return recordVersion ? new Server.Entry(name, false, time, item.size) : null;
     }
 
     static String candidate(String name, int index) {
@@ -147,7 +164,7 @@ final class ServerUpload {
         throw new IOException("同名文件过多");
     }
 
-    private void smb(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
+    private long smb(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
             boolean replace) throws Exception {
         try (var file = server.smbFile(temp)) {
             file.createNewFile();
@@ -159,9 +176,11 @@ final class ServerUpload {
                         bytes.copy(input, out);
                     }
                 }
+                long time;
                 // 重新打开以避开创建时的文件属性缓存。
                 try (var written = server.smbFile(temp)) {
                     if (written.length() != item.size) throw new IOException();
+                    time = fixedName ? written.lastModified() : 0;
                     if (verifyTarget) {
                         try (var in = written.openInputStream()) {
                             bytes.verify(in);
@@ -182,6 +201,7 @@ final class ServerUpload {
                         bytes.check();
                         file.renameTo(target, replace);
                         published = true;
+                        return time;
                     }
                 }
             } finally {
@@ -190,14 +210,15 @@ final class ServerUpload {
         }
     }
 
-    private void sftp(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
+    private long sftp(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
             boolean replace) throws Exception {
         boolean published = false;
         try {
             try (var out = channel.put(SftpFiles.literal(temp))) {
                 bytes.copy(input, out);
             }
-            if (channel.lstat(SftpFiles.literal(temp)).getSize() != item.size) throw new IOException();
+            var stored = channel.lstat(SftpFiles.literal(temp));
+            if (stored.getSize() != item.size) throw new IOException();
             if (verifyTarget) {
                 try (var in = channel.get(SftpFiles.literal(temp))) {
                     bytes.verify(in);
@@ -219,6 +240,7 @@ final class ServerUpload {
                 if (replace) SftpFiles.replace(channel, temp, target);
                 else SftpFiles.rename(channel, temp, target);
                 published = true;
+                return Integer.toUnsignedLong(stored.getMTime()) * 1000L;
             }
         } finally {
             if (!published) {

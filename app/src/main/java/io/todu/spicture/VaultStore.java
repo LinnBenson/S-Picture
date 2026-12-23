@@ -55,7 +55,7 @@ final class VaultStore {
         return file;
     }
 
-    private static File root(Gallery g) {
+    static File root(android.content.Context g) {
         return new File(g.getNoBackupFilesDir(), "vault");
     }
 
@@ -68,21 +68,36 @@ final class VaultStore {
         return false;
     }
 
-    private static void writeInfo(File dir, String name, JSONObject json) throws Exception {
+    static void writeInfo(File dir, String name, JSONObject json) throws Exception {
+        writeInfo(dir, name, dir.getName(), json);
+    }
+
+    static void writeInfo(File dir, String name, String id, JSONObject json) throws Exception {
         try (var file = new FileOutputStream(new File(dir, name));
              var out = new DataOutputStream(file)) {
-            out.writeUTF(AlbumPasswords.sealWith(ALIAS, FORMAT, dir.getName(), json.toString()));
+            out.writeUTF(AlbumPasswords.sealWith(ALIAS, FORMAT, id, json.toString()));
             out.flush();
             file.getFD().sync();
         }
     }
 
-    private static Media read(File dir, Gallery gallery) throws Exception {
-        String id = dir.getName();
-        JSONObject json;
-        try (var in = new DataInputStream(new FileInputStream(new File(dir, "info")))) {
-            json = new JSONObject(AlbumPasswords.openWith(ALIAS, FORMAT, id, in.readUTF()));
+    static boolean validId(String id) {
+        if (id.length() != 36) return false;
+        try {
+            return UUID.fromString(id).toString().equals(id);
+        } catch (IllegalArgumentException invalid) {
+            return false;
         }
+    }
+
+    static String metadata(File dir, String id) throws Exception {
+        try (var in = new DataInputStream(new FileInputStream(new File(dir, "info")))) {
+            return AlbumPasswords.openWith(ALIAS, FORMAT, id, in.readUTF());
+        }
+    }
+
+    private static Media read(File dir, Gallery gallery) throws Exception {
+        var json = new JSONObject(metadata(dir, dir.getName()));
         byte[] key = Base64.decode(json.getString("key"), Base64.NO_WRAP);
         var cipher = new AesGcmHkdfStreaming(key, "HmacSha256", 32, 65536, 0);
         Arrays.fill(key, (byte) 0);
@@ -138,7 +153,10 @@ final class VaultStore {
         File[] dirs = root.listFiles();
         if (dirs == null) throw new IOException();
         for (File dir : dirs) {
-            if (!new File(dir, "content").isFile()) continue;
+            if (!new File(dir, "content").isFile()) {
+                WorkDirectories.abandonedImport(dir, System.currentTimeMillis() - CacheCleanup.GRACE);
+                continue;
+            }
             try {
                 items.add(read(dir, g));
             } catch (Exception failure) {
@@ -164,7 +182,7 @@ final class VaultStore {
     static void add(Gallery g, Media item, InputStream in, String album, String source,
                     long modified, TransferBytes bytes) throws Exception {
         File dir = new File(root(g), UUID.randomUUID().toString());
-        if (!dir.mkdirs()) throw new IOException();
+        WorkDirectories.beginImport(dir);
         File part = new File(dir, "pending");
         boolean published = false;
         try {
@@ -208,6 +226,7 @@ final class VaultStore {
                 new File(dir, "info").delete();
                 dir.delete();
             }
+            WorkDirectories.finish(dir);
         }
     }
 }

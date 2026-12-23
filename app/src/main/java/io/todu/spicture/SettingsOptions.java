@@ -195,7 +195,11 @@ final class SettingsOptions {
     }
 
     TextView option(LinearLayout card, String name, String value, int icon) {
-        var row = line(card, icon);
+        return option(card, name, value, icon, true);
+    }
+
+    TextView option(LinearLayout card, String name, String value, int icon, boolean divider) {
+        var row = line(card, icon, divider);
         var title = g.label(name, Screen.BODY, false);
         if (icon != 0) g.menuIcon(title, g.menuDrawable(icon), false);
         title.setPadding(g.dp(14), g.dp(8), 0, g.dp(8));
@@ -273,8 +277,8 @@ final class SettingsOptions {
         return card;
     }
 
-    private LinearLayout line(LinearLayout card, int icon) {
-        if (card.getChildCount() > 0) g.divider(card, icon == 0 ? 14 : 50);
+    private LinearLayout line(LinearLayout card, int icon, boolean divider) {
+        if (divider && card.getChildCount() > 0) g.divider(card, icon == 0 ? 14 : 50);
         var row = g.box(false);
         row.setMinimumHeight(g.dp(icon == 0 ? 52 : 56));
         g.feedback(row);
@@ -288,21 +292,31 @@ final class SettingsOptions {
 
     void toggle(LinearLayout card, String title, String key, boolean defaultValue,
             Runnable changed, int icon) {
-        var row = line(card, icon);
-        SwitchCompat control = g.toggleControl(title);
-        if (icon != 0) g.menuIcon(control, g.menuDrawable(icon), false);
+        toggle(card, title, key, defaultValue, changed, icon, true);
+    }
+
+    void toggle(LinearLayout card, String title, String key, boolean defaultValue,
+            Runnable changed, int icon, boolean divider) {
+        var control = switchRow(card, title, icon, divider);
         control.setChecked(g.prefs.getBoolean(key, defaultValue));
-        control.setSoundEffectsEnabled(false);
-        control.setHapticFeedbackEnabled(false);
-        control.setClickable(true);
         control.setOnCheckedChangeListener((v, enabled) -> {
             g.taps.change(key, enabled, v);
             if (changed != null) changed.run();
         });
+    }
+
+    SwitchCompat switchRow(LinearLayout card, String title, int icon, boolean divider) {
+        var row = line(card, icon, divider);
+        SwitchCompat control = g.toggleControl(title);
+        if (icon != 0) g.menuIcon(control, g.menuDrawable(icon), false);
+        control.setSoundEffectsEnabled(false);
+        control.setHapticFeedbackEnabled(false);
+        control.setClickable(true);
         row.addView(control, new LinearLayout.LayoutParams(0, -2, 1));
         // 整行可切换，读屏只保留原生开关一个焦点。
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.setSoundEffectsEnabled(false);
         row.setOnClickListener(v -> control.performClick());
+        return control;
     }
 }

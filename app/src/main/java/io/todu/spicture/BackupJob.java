@@ -80,6 +80,10 @@ public final class BackupJob extends JobService {
     // 被强行停止后系统可能丢弃监听，仅在缺失时补登。
     static void ensure(Context context) {
         var prefs = Backup.prefs(context);
+        if (VaultBackup.enabled(prefs) && !VaultBackup.allowed(context)) {
+            VaultBackup.disable(context);
+            return;
+        }
         if (!Backup.enabled(prefs)) return;
         var scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler.getPendingJob(POLL) == null || !Backup.albums(prefs).isEmpty()
@@ -89,6 +93,7 @@ public final class BackupJob extends JobService {
     private static void waiting(Context context) {
         var prefs = Backup.prefs(context);
         var edit = prefs.edit();
+        if (prefs.getInt(VaultBackup.STATUS, Backup.WAIT) == Backup.BUSY) edit.remove(VaultBackup.STATUS);
         for (String path : Backup.albums(prefs)) {
             if (prefs.getInt(Backup.STATUS + path, Backup.WAIT) == Backup.BUSY)
                 edit.remove(Backup.STATUS + path);

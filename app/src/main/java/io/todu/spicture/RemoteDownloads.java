@@ -238,7 +238,7 @@ final class RemoteDownloads {
                 String name = file.getName();
                 File complete = new File(dir, name.substring(0, name.length() - ".part".length()));
                 DownloadCache.hold(complete);
-                if (stopped() || !CacheCleanup.publish(ticket, file, complete)) {
+                if (stopped() || !DownloadCache.publish(ticket, file, complete)) {
                     DownloadCache.release(gallery, complete);
                     throw new IOException();
                 }

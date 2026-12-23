@@ -16,6 +16,7 @@ final class Backup {
     private static final int MESSAGE_LIMIT = 100;
     static final String MESSAGES = "backupMessages", UNREAD_ERROR = "backupUnreadError";
     static final int AUTO = 0, CHECK = 1, MERGE = 2, RESTORE = 3;
+    static final String SERVER_FIRST = "backupServerFirst";
     static final String MODE = "backupMode";
     static final String RESUME = "backupResume:";
     static final String STATUS = "backupStatus:";
@@ -43,7 +44,7 @@ final class Backup {
 
     static boolean enabled(SharedPreferences prefs) {
         return prefs.contains(TARGET) && !prefs.getBoolean(PAUSE, false) &&
-                (discover(prefs) || !albums(prefs).isEmpty() || prefs.getInt(MODE, AUTO) == MERGE);
+                (VaultBackup.enabled(prefs) || discover(prefs) || !albums(prefs).isEmpty() || prefs.getInt(MODE, AUTO) == MERGE);
     }
 
     static void target(Context context, String key) {
@@ -51,6 +52,7 @@ final class Backup {
         var edit = prefs.edit().putString(TARGET, key).remove(PAUSE).remove(MODE).remove(BackupRestore.PATH);
         if (!java.util.Objects.equals(key, prefs.getString(TARGET, null))) {
             if (prefs.contains(TARGET)) BackupJob.clearReleased(context, null);
+            VaultBackup.clear(edit);
             edit.putString(SESSION, UUID.randomUUID().toString()).remove("backupDiscovery");
         }
         if (key == null) edit.remove(ALBUMS);
@@ -60,6 +62,10 @@ final class Backup {
 
     static void toggle(Gallery g, String path) {
         var selected = new HashSet<>(albums(g.prefs));
+        if (!selected.contains(path) && VaultBackup.FOLDER.equalsIgnoreCase(BackupAlbums.name(g.prefs, path))) {
+            g.toast("该目录已保留给加密相册，请先修改相册名称");
+            return;
+        }
         if (!selected.add(path)) {
             disable(g, path);
             g.render();
@@ -121,7 +127,10 @@ final class Backup {
             SheetMenu.detail(g, details, R.drawable.ic_cloud, "与「" + g.title(target) + "」双向同步，跳过已释放的文件。");
             SheetMenu.detail(g, details, R.drawable.ic_folder,
                     "新相册存入 DCIM/S Picture 并自动备份。已关闭备份的相册会跳过。");
-            SheetMenu.detail(g, details, R.drawable.ic_edit, "同名文件大小不同或在本机编辑过，以本机为准。");
+            SheetMenu.detail(g, details, R.drawable.ic_edit,
+                    g.prefs.getBoolean(SERVER_FIRST, false)
+                            ? "同名文件大小不同或任一端有编辑时，服务器文件会覆盖本机原件。"
+                            : "同名文件大小不同或任一端有编辑时，以本机为准。");
             SheetMenu.detail(g, details, R.drawable.ic_trash, "本机删除文件时，服务器副本也可能被删除。");
             g.prompt("同步相册？", details, "开始同步", () -> {
                 if (!target.equals(g.prefs.getString(TARGET, null)) || !selected.equals(albums(g.prefs))
@@ -168,10 +177,6 @@ final class Backup {
         else if (position >= MESSAGE_LIMIT) edit.remove(UNREAD_ERROR);
         else if (position > 0) edit.putInt(UNREAD_ERROR, position + 1);
         edit.apply();
-    }
-
-    static synchronized void clearMessages(SharedPreferences prefs) {
-        prefs.edit().remove(MESSAGES).remove(UNREAD_ERROR).apply();
     }
 
     static synchronized String messages(SharedPreferences prefs) {

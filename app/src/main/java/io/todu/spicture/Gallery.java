@@ -352,7 +352,6 @@ public class Gallery extends Screen {
     }
 
     // 仅在前台定时清理，切后台后不唤醒进程。
-    private long nextCacheSweep;
     private final Runnable downloadTrim = () -> {
         if (!io.isShutdown()) io.execute(() -> DownloadCache.trim(this, 0));
     };
@@ -367,12 +366,15 @@ public class Gallery extends Screen {
     }
     private final Runnable cacheSweep = new Runnable() {
         @Override public void run() {
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (now >= nextCacheSweep) {
-                nextCacheSweep = now + java.util.concurrent.TimeUnit.HOURS.toMillis(4);
-                io.execute(() -> CacheCleanup.prune(Gallery.this, net));
-            }
-            root.postDelayed(this, nextCacheSweep - now);
+            if (!started || io.isShutdown()) return;
+            io.execute(() -> {
+                long delay = CacheCleanup.sweep(Gallery.this, net);
+                runOnUiThread(() -> {
+                    if (!started || isDestroyed()) return;
+                    root.removeCallbacks(this);
+                    root.postDelayed(this, delay);
+                });
+            });
         }
     };
 
@@ -1109,6 +1111,7 @@ public class Gallery extends Screen {
     void finishSelection() {
         dragSelection.stop();
         selection.clear();
+        if (vault.open()) vault.refreshPending();
         if (selectionBar == null || !selectionBar.restore()) {
             render();
             return;

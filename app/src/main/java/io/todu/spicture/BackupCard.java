@@ -8,6 +8,7 @@ import android.widget.*;
 /** 备份提示只更新卡片和消息箱，不替换设置页或打断前台操作。 */
 final class BackupCard extends LinearLayout implements SharedPreferences.OnSharedPreferenceChangeListener {
     private final Gallery g;
+    private final SettingsOptions options;
     private final TextView destination, detail;
     private final LinearLayout controls, summary;
     private LinearLayout actions;
@@ -20,6 +21,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
     BackupCard(Gallery gallery, SettingsOptions options) {
         super(gallery);
         g = gallery;
+        this.options = options;
         setOrientation(VERTICAL);
         setBackground(g.shape(0xffdeedfb, Screen.CARD_RADIUS));
         var header = g.box(false);
@@ -43,7 +45,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         g.tint(arrow, Screen.BLUE);
         header.addView(arrow, g.dp(18), g.dp(18));
         g.feedback(header);
-        g.taps.bind(header, view -> menu(options));
+        g.taps.bind(header, view -> menu());
         addView(header, -1, -2);
         controls = g.box(true);
         controls.setPadding(0, 0, 0, g.dp(12));
@@ -108,16 +110,24 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
     @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
         if (key != null && (key.startsWith(Backup.STATUS) || Backup.TARGET.equals(key)
                 || Backup.MODE.equals(key) || Backup.PAUSE.equals(key) || Backup.ALBUMS.equals(key)
-                || Backup.UNREAD_ERROR.equals(key))) refresh();
+                || VaultBackup.KEY.equals(key) || Backup.UNREAD_ERROR.equals(key))) refresh();
     }
 
     private void refresh() {
         String key = g.prefs.getString(Backup.TARGET, null);
         var albums = Backup.albums(g.prefs);
+        boolean vault = VaultBackup.enabled(g.prefs);
+        int count = albums.size() + (vault ? 1 : 0);
         int done = 0;
         boolean busy = false, error = false;
         for (String path : albums) {
             int state = g.prefs.getInt(Backup.STATUS + path, Backup.WAIT);
+            if (state == Backup.DONE) done++;
+            if (state == Backup.BUSY) busy = true;
+            if (state == Backup.ERROR) error = true;
+        }
+        if (vault) {
+            int state = g.prefs.getInt(VaultBackup.STATUS, Backup.WAIT);
             if (state == Backup.DONE) done++;
             if (state == Backup.BUSY) busy = true;
             if (state == Backup.ERROR) error = true;
@@ -128,26 +138,26 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         String title = key == null ? "选择网络相册" : g.title(key);
         if (!title.contentEquals(destination.getText())) destination.setText(title);
         boolean ready = key != null && !busy && mode != Backup.RESTORE
-                && (mode == Backup.AUTO || error || albums.isEmpty());
-        summary.setEnabled(!albums.isEmpty());
+                && (mode == Backup.AUTO || error || count == 0);
+        summary.setEnabled(count > 0);
         canSync = ready;
-        canBackup = ready && !albums.isEmpty();
+        canBackup = ready && count > 0;
         updateActions();
-        String status = paused ? "已暂停" : albums.isEmpty()
+        String status = paused ? "已暂停" : count == 0
                 ? mode == Backup.MERGE ? "等待同步"
                 : Backup.discover(g.prefs) ? "自动发现新相册" : "长按相册开启备份"
                 : mode == Backup.RESTORE ? busy ? "正在恢复" : "等待恢复"
                 : busy ? mode == Backup.MERGE ? "正在同步" : "正在备份"
                 : error ? "备份未完成" : mode == Backup.MERGE ? "等待同步"
-                : done == albums.size() ? "备份完成" : "等待备份";
+                : done == count ? "备份完成" : "等待备份";
         controls.setVisibility(key == null ? GONE : VISIBLE);
-        boolean complete = !paused && !busy && !error && !albums.isEmpty()
-                && mode == Backup.AUTO && done == albums.size();
+        boolean complete = !paused && !busy && !error && count > 0
+                && mode == Backup.AUTO && done == count;
         g.icon(statusIcon, busy ? R.drawable.ic_backup_busy : error ? R.drawable.ic_backup_error
                 : complete ? R.drawable.ic_backup_done : R.drawable.ic_backup_wait);
         g.tint(statusIcon, error && !busy ? Screen.DANGER : complete ? 0xff23765e : Screen.BLUE);
         detail.setTextColor(error && !busy ? Screen.DANGER : Screen.MUTED);
-        detail.setText(albums.isEmpty() ? status : status + "  ·  " + albums.size() + " 个相册");
+        detail.setText(count == 0 ? status : status + "  ·  " + count + " 个相册");
         progress.setVisibility(busy ? VISIBLE : GONE);
         if (busy) updateProgress();
         dot.setVisibility(g.prefs.contains(Backup.UNREAD_ERROR) ? VISIBLE : GONE);
@@ -168,7 +178,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         postDelayed(tick, 500);
     }
 
-    private void menu(SettingsOptions options) {
+    private void menu() {
         if (!g.prefs.contains(Backup.TARGET)) {
             choose(g, () -> {});
             return;
@@ -203,10 +213,48 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                     Backup.changed(g);
                 });
         options.toggle(group, "使用移动数据备份", Backup.MOBILE, false,
-                () -> Backup.changed(g), R.drawable.ic_mobile_data);
+                () -> Backup.changed(g), R.drawable.ic_mobile_data, false);
+        priority(group);
+        var encrypted = options.switchRow(group, "备份加密相册", R.drawable.ic_lock, false);
+        encrypted.setChecked(VaultBackup.enabled(g.prefs));
+        encrypted.setOnCheckedChangeListener((v, checked) -> {
+            if (checked == VaultBackup.enabled(g.prefs)) return;
+            if (!checked) VaultBackup.disable(g);
+            else {
+                // 只有远端配置验证成功后才真正启用，滑动开关也要经过身份验证。
+                encrypted.setChecked(false);
+                dialog.dismiss();
+                new VaultSetup(g).start();
+            }
+        });
         addOption(dialog, SheetMenu.group(g, body), "关闭备份", R.drawable.ic_close, true,
                 () -> Backup.target(g, null));
         g.showScrollable(dialog, body);
+    }
+
+    private void priority(LinearLayout group) {
+        String title = "覆盖优先级";
+        String[] labels = {"本机", "服务器"};
+        var value = options.option(group, title, labels[g.prefs.getBoolean(Backup.SERVER_FIRST, false) ? 1 : 0],
+                R.drawable.ic_edit, false);
+        g.taps.bind((View) value.getParent(), v -> {
+            int current = g.prefs.getBoolean(Backup.SERVER_FIRST, false) ? 1 : 0;
+            g.sortSheet(title, labels, i -> i == 0 ? R.drawable.ic_folder : R.drawable.ic_cloud, current, i -> {
+                if (i == current) return;
+                Runnable save = () -> {
+                    g.prefs.edit().putBoolean(Backup.SERVER_FIRST, i == 1).apply();
+                    value.setText(labels[i]);
+                    Backup.changed(g);
+                };
+                if (i == 0) save.run();
+                else g.prompt("优先使用服务器文件？", g.label(
+                        "同名文件大小不同，或检测到任一端有编辑时，备份和同步都会用服务器文件覆盖本机原件。", 16, false),
+                        "使用服务器", () -> {
+                            save.run();
+                            return true;
+                        }, null);
+            });
+        });
     }
 
     private void addOption(AppSheet dialog, LinearLayout group, String title, int icon,
@@ -249,12 +297,21 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
 
     private void showAlbums(java.util.Map<String, BackupRestore.Summary> records) {
         var paths = new java.util.ArrayList<>(Backup.albums(g.prefs));
-        if (paths.isEmpty()) return;
+        boolean vault = VaultBackup.enabled(g.prefs);
+        if (paths.isEmpty() && !vault) return;
         paths.sort(String.CASE_INSENSITIVE_ORDER);
         var dialog = g.sheet();
         var panel = g.sheetBody(dialog, "备份相册");
         var body = g.box(true);
         panel.addView(body, -1, -2);
+        if (vault) {
+            var row = SheetMenu.row(g, VaultStore.TITLE, g.menuDrawable(R.drawable.ic_lock), false);
+            g.taps.bind(row, v -> {
+                dialog.dismiss();
+                menu();
+            });
+            SheetMenu.group(g, body).addView(row, -1, -2);
+        }
         for (String path : paths) {
             var card = SheetMenu.group(g, body);
             var row = g.box(false);

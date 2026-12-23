@@ -16,6 +16,16 @@ final class DownloadCache {
     private static final LinkedHashMap<String, File> recent = new LinkedHashMap<>();
     private static final Object sweepLock = new Object();
     private static final long MAX_BYTES = 1L << 30;
+    // 只统计已发布的原件。扫描期间有增删时保留增量，避免旧快照覆盖新值。
+    private static long estimated = -1, changes;
+
+    static synchronized boolean publish(long ticket, File temp, File target) {
+        if (!CacheCleanup.publish(ticket, temp, target)) return false;
+        changes++;
+        if (estimated >= 0) estimated += target.length();
+        return true;
+    }
+
     private record Candidate(File file, long size, long used) {}
     record Result(boolean success, boolean retained) {}
 
@@ -117,7 +127,10 @@ final class DownloadCache {
             return false;
         }
         if (protectedFile(g, file)) return false;
+        long size = estimated >= 0 ? file.length() : 0;
         if (!file.delete() && file.exists()) return false;
+        changes++;
+        if (estimated >= 0) estimated = Math.max(0, estimated - size);
         invalidate(file);
         return true;
     }
@@ -179,6 +192,14 @@ final class DownloadCache {
 
     private static void trimFiles(Gallery g, long cutoff) {
         File dir = RemoteDownloads.directory(g);
+        long available = dir.getUsableSpace();
+        long limit = available > 0 ? Math.min(MAX_BYTES, available / 20) : MAX_BYTES;
+        long version;
+        synchronized (DownloadCache.class) {
+            // 翻页后只检查剩余空间和计数，首次、超限及定时清理才枚举目录。
+            if (cutoff == 0 && estimated >= 0 && estimated <= limit) return;
+            version = changes;
+        }
         File[] files = dir.listFiles();
         if (files == null) return;
         long total = 0;
@@ -193,8 +214,9 @@ final class DownloadCache {
             total += size;
             candidates.add(new Candidate(file, size, file.lastModified()));
         }
-        long available = dir.getUsableSpace();
-        long limit = available > 0 ? Math.min(MAX_BYTES, available / 20) : MAX_BYTES;
+        synchronized (DownloadCache.class) {
+            if (version == changes) estimated = total;
+        }
         if (total <= limit && cutoff == 0) return;
         candidates.sort(Comparator.comparingLong(Candidate::used));
         for (var candidate : candidates) {
