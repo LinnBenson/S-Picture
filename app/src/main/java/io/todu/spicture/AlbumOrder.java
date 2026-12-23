@@ -11,6 +11,7 @@ enum AlbumOrder {
     NAME_DESC("以文件名排序", false, R.drawable.ic_name_down),
     MANUAL("手动排序", false, R.drawable.ic_drag);
 
+    private static final int MANUAL_VALUE = 3;
     final String title;
     final boolean ascending;
     final int icon;
@@ -26,11 +27,11 @@ enum AlbumOrder {
     }
 
     static AlbumOrder current(Gallery g, String album) {
-        int value = g.prefs.getInt(key(album), 0);
+        int value = g.prefs.getInt(key(album), album == null ? MANUAL_VALUE : 0);
         if (album == null) {
             return switch (value) {
                 case 1 -> NAME_ASC;
-                case 3 -> MANUAL;
+                case MANUAL_VALUE -> MANUAL;
                 case 4 -> OLDEST;
                 case 5 -> NAME_DESC;
                 default -> NEWEST;
@@ -52,7 +53,7 @@ enum AlbumOrder {
             case OLDEST -> album == null ? 4 : 1;
             case NAME_ASC -> album == null ? 1 : 2;
             case NAME_DESC -> album == null ? 5 : 3;
-            case MANUAL -> 3;
+            case MANUAL -> MANUAL_VALUE;
         };
         g.prefs.edit().putInt(key(album), value).apply();
         g.render();

@@ -155,7 +155,7 @@ final class PhotoGestures extends GestureDetector.SimpleOnGestureListener
         if (!paging && Math.abs(x) > slop && Math.abs(x) > Math.abs(y) * 1.15f) {
             paging = true;
             seeking = downSide != 0 && viewer.playback != null
-                    && viewer.g.prefs.getBoolean(Playback.SWIPE_SEEK, false);
+                    && viewer.g.prefs.getBoolean(Playback.SWIPE_SEEK, Playback.DEFAULT_SWIPE_SEEK);
             if (seeking) {
                 swipePlayer = viewer.playback;
                 if (swipePlayer != null) swipePlayer.beginSwipe();

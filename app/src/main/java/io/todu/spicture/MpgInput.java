@@ -79,7 +79,7 @@ final class MpgInput extends ProxyFileDescriptorCallback {
             return file;
         }
         if (server == null) throw new IOException("网络相册已关闭");
-        int seconds = g.prefs.getInt(Media3Video.BUFFER_KEY, 0);
+        int seconds = g.prefs.getInt(Media3Video.BUFFER_KEY, Media3Video.DEFAULT_BUFFER_SECONDS);
         if (seconds < Media3Video.MIN_BUFFER || seconds > Media3Video.MAX_BUFFER)
             seconds = Math.max(10, g.prefs.getInt(Playback.SKIP_KEY, Playback.DEFAULT_SKIP)) + 10;
         var input = new MpgInput(server, item, ranges, cancelled, seconds, bufferChanged);

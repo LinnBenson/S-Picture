@@ -398,7 +398,7 @@ final class Viewer {
         // 视频不需要接管邻图下载，在初始化播放器之前释放网络带宽。
         if (m.video()) originals.pauseAhead();
         startup = m.video() ? VideoStartup.begin(m) : null;
-        autoStart = m.video() && g.prefs.getBoolean(Playback.AUTO_PLAY, true);
+        autoStart = m.video() && g.prefs.getBoolean(Playback.AUTO_PLAY, Playback.DEFAULT_AUTO_PLAY);
         videoServer = m.video() && m.remote != null ? g.net.server : null;
         // 图片浏览不影响小窗。打开视频时转交播放权，同一视频沿用进度。
         Viewer small = g.floatingViewer;
@@ -415,7 +415,7 @@ final class Viewer {
         }
         if (m.remote != null) heldDownload = DownloadCache.acquire(g, m);
         // 每段视频独立读取初始音量，手动切换静音只影响当前视频。
-        muted = m.video() && g.taps.enabled(Playback.OPEN_MUTED);
+        muted = m.video() && g.prefs.getBoolean(Playback.OPEN_MUTED, Playback.DEFAULT_OPEN_MUTED);
         boolean reuse = incoming != null && MediaLoad.ready(g, m, incoming);
         preview = reuse ? null : incoming;
         if (!reuse && preview == null && (m.video() || m.remote != null || !g.recent.source(m))) {

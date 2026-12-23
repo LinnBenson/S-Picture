@@ -326,7 +326,7 @@ final class PreviewQueue {
     }
 
     int threadSetting() {
-        int value = g.prefs.getInt(THREADS, 0);
+        int value = g.prefs.getInt(THREADS, MAX_THREADS);
         return value >= 0 && value <= MAX_THREADS ? value : 0;
     }
 

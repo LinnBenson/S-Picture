@@ -14,6 +14,10 @@ final class Playback implements SeekController.Output {
     static final String AUTO_LOOP = "videoAutoLoop";
     static final String SWIPE_SEEK = "videoSwipeSeek";
     static final String SKIP_KEY = "videoSkipSeconds";
+    static final boolean DEFAULT_AUTO_PLAY = true;
+    static final boolean DEFAULT_AUTO_LOOP = true;
+    static final boolean DEFAULT_OPEN_MUTED = false;
+    static final boolean DEFAULT_SWIPE_SEEK = true;
     static final int DEFAULT_SKIP = 15;
     private final Viewer viewer;
     private View video;
@@ -497,7 +501,7 @@ final class Playback implements SeekController.Output {
         if (position.busy()) return;
         viewer.videoLoading(false);
         // 沿用异步定位流程，回到片头期间若用户暂停，定位完成后不会继续播放。
-        if (position.playing() && g.prefs.getBoolean(AUTO_LOOP, false)) {
+        if (position.playing() && g.prefs.getBoolean(AUTO_LOOP, DEFAULT_AUTO_LOOP)) {
             position.seek(0);
             return;
         }

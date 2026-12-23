@@ -64,15 +64,15 @@ final class SettingsOptions {
 
     void playback(LinearLayout block) {
         var card = card(block);
-        toggle(card, "自动播放", Playback.AUTO_PLAY, true);
-        toggle(card, "自动循环", Playback.AUTO_LOOP, false);
-        toggle(card, "默认静音", Playback.OPEN_MUTED, true);
+        toggle(card, "自动播放", Playback.AUTO_PLAY, Playback.DEFAULT_AUTO_PLAY);
+        toggle(card, "自动循环", Playback.AUTO_LOOP, Playback.DEFAULT_AUTO_LOOP);
+        toggle(card, "默认静音", Playback.OPEN_MUTED, Playback.DEFAULT_OPEN_MUTED);
         card = card(block);
         swipeOption(card);
         timeOption(card, "双击跳转", Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
                 "关闭", new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
         timeOption(card(block), "网络视频预缓冲", Media3Video.BUFFER_KEY,
-                0, "自动", new int[] {0, 5, 10, 15, 30, 60, 120},
+                Media3Video.DEFAULT_BUFFER_SECONDS, "自动", new int[] {0, 5, 10, 15, 30, 60, 120},
                 Media3Video.MIN_BUFFER, Media3Video.MAX_BUFFER);
     }
 
@@ -137,10 +137,10 @@ final class SettingsOptions {
     private void swipeOption(LinearLayout video) {
         String[] choices = {"左右翻页", "快进快退"};
         var value = option(video, "左右滑动",
-                choices[g.prefs.getBoolean(Playback.SWIPE_SEEK, false) ? 1 : 0]);
+                choices[g.prefs.getBoolean(Playback.SWIPE_SEEK, Playback.DEFAULT_SWIPE_SEEK) ? 1 : 0]);
         g.taps.bind((View) value.getParent(), v ->
                 g.sortSheet("左右滑动", choices, index -> index == 0 ? R.drawable.ic_albums : R.drawable.ic_seek,
-                        g.prefs.getBoolean(Playback.SWIPE_SEEK, false) ? 1 : 0, i -> {
+                        g.prefs.getBoolean(Playback.SWIPE_SEEK, Playback.DEFAULT_SWIPE_SEEK) ? 1 : 0, i -> {
                             g.prefs.edit().putBoolean(Playback.SWIPE_SEEK, i == 1).apply();
                             value.setText(choices[i]);
                         }));
@@ -283,14 +283,10 @@ final class SettingsOptions {
     }
 
     private void toggle(LinearLayout card, String title, String key, boolean defaultValue) {
-        toggle(card, title, key, defaultValue, null);
+        toggle(card, title, key, defaultValue, null, 0);
     }
 
-    void toggle(LinearLayout card, String title, String key, boolean defaultValue, Runnable changed) {
-        toggle(card, title, key, defaultValue, changed, 0);
-    }
-
-    private void toggle(LinearLayout card, String title, String key, boolean defaultValue,
+    void toggle(LinearLayout card, String title, String key, boolean defaultValue,
             Runnable changed, int icon) {
         var row = line(card, icon);
         SwitchCompat control = g.toggleControl(title);

@@ -32,7 +32,7 @@ final class OriginalWindow {
     private final Runnable start = this::startAhead;
 
     static int distance(Gallery g) {
-        return Math.max(1, Math.min(MAX_DISTANCE, g.prefs.getInt(PREFERENCE, 1)));
+        return Math.max(1, Math.min(MAX_DISTANCE, g.prefs.getInt(PREFERENCE, 2)));
     }
 
     OriginalWindow(Viewer viewer, Gallery gallery) {

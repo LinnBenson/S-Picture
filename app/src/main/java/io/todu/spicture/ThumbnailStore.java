@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class ThumbnailStore {
     private static final String LIMIT_KEY = "thumbnailLimitMiB";
     private static final int[] LIMITS = {100, 300, 500, 1024, 2048, 5120};
-    private static final int DEFAULT_MB = 1024;
+    private static final int DEFAULT_MB = 2048;
     private static final long DAY = 86400000L;
     private static final long MAX_AGE = 30 * DAY;
 

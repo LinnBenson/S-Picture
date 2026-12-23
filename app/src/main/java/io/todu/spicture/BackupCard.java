@@ -9,7 +9,9 @@ import android.widget.*;
 final class BackupCard extends LinearLayout implements SharedPreferences.OnSharedPreferenceChangeListener {
     private final Gallery g;
     private final TextView destination, detail;
-    private final LinearLayout controls, actions, summary;
+    private final LinearLayout controls, summary;
+    private LinearLayout actions;
+    private boolean canBackup, canSync;
     private final ImageView statusIcon;
     private final View dot;
     private final ProgressBar progress;
@@ -41,9 +43,10 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         g.tint(arrow, Screen.BLUE);
         header.addView(arrow, g.dp(18), g.dp(18));
         g.feedback(header);
-        g.taps.bind(header, view -> menu());
+        g.taps.bind(header, view -> menu(options));
         addView(header, -1, -2);
         controls = g.box(true);
+        controls.setPadding(0, 0, 0, g.dp(12));
         addView(controls, -1, -2);
         var row = g.box(false);
         row.setBackground(g.shape(0xaaffffff, 12));
@@ -75,33 +78,19 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         progress = new ProgressBar(g, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Screen.BLUE));
         var bar = new LayoutParams(-1, g.dp(6));
-        bar.setMargins(g.dp(12), 0, g.dp(12), g.dp(6));
+        bar.setMargins(g.dp(12), 0, g.dp(12), 0);
         controls.addView(progress, bar);
-        // 开关独立成行，避免进度条隐藏时留下多余分隔线。
-        var mobile = g.box(true);
-        g.pad(mobile, 4, 0);
-        options.toggle(mobile, "使用移动数据备份", Backup.MOBILE, false, () -> Backup.changed(g));
-        controls.addView(mobile, -1, -2);
-        actions = g.box(false);
-        actions.setPadding(g.dp(12), 0, g.dp(12), g.dp(12));
-        action("立即备份", Backup.CHECK);
-        action("同步相册", Backup.MERGE);
-        controls.addView(actions, -1, -2);
     }
 
-    private void action(String text, int mode) {
-        var button = g.label(text, 15, true);
-        button.setGravity(Gravity.CENTER);
-        boolean primary = mode == Backup.CHECK;
-        button.setTextColor(primary ? android.graphics.Color.WHITE : Screen.BLUE);
-        button.setBackground(g.shape(primary ? Screen.BLUE : 0xddffffff, 12));
-        button.setMinHeight(g.dp(48));
-        g.pad(button, 4, 8);
-        g.feedback(button);
-        g.taps.bind(button, v -> Backup.manual(g, mode));
-        var params = new LayoutParams(0, -2, 1);
-        if (!primary) params.setMarginStart(g.dp(10));
-        actions.addView(button, params);
+    // 弹窗打开期间，任务状态变化也要同步到两个按钮。
+    private void updateActions() {
+        if (actions == null) return;
+        for (int i = 0; i < actions.getChildCount(); i++) {
+            boolean enabled = i == 0 ? canBackup : canSync;
+            View button = actions.getChildAt(i);
+            button.setEnabled(enabled);
+            button.setAlpha(enabled ? 1f : .45f);
+        }
     }
 
     @Override protected void onAttachedToWindow() {
@@ -141,12 +130,9 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         boolean ready = key != null && !busy && mode != Backup.RESTORE
                 && (mode == Backup.AUTO || error || albums.isEmpty());
         summary.setEnabled(!albums.isEmpty());
-        for (int i = 0; i < actions.getChildCount(); i++) {
-            boolean enabled = ready && (i != 0 || !albums.isEmpty());
-            View button = actions.getChildAt(i);
-            button.setEnabled(enabled);
-            button.setAlpha(enabled ? 1f : .45f);
-        }
+        canSync = ready;
+        canBackup = ready && !albums.isEmpty();
+        updateActions();
         String status = paused ? "已暂停" : albums.isEmpty()
                 ? mode == Backup.MERGE ? "等待同步"
                 : Backup.discover(g.prefs) ? "自动发现新相册" : "长按相册开启备份"
@@ -182,23 +168,55 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         postDelayed(tick, 500);
     }
 
-    private void menu() {
+    private void menu(SettingsOptions options) {
         if (!g.prefs.contains(Backup.TARGET)) {
             choose(g, () -> {});
             return;
         }
         boolean paused = g.prefs.getBoolean(Backup.PAUSE, false);
-        g.choose("相册备份", new String[]{"更换备份位置", paused ? "继续备份" : "暂停备份", "关闭备份"},
-                g.menuIcons(R.drawable.ic_backup_busy, paused ? R.drawable.ic_play
-                        : R.drawable.ic_stop, R.drawable.ic_close), null, 0, 2, i -> {
-                    if (i == 0) choose(g, () -> {});
-                    else if (i == 2) Backup.target(g, null);
-                    else {
-                        g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH)
-                                .putBoolean(Backup.PAUSE, !paused).apply();
-                        Backup.changed(g);
-                    }
+        var dialog = g.sheet();
+        var body = g.sheetBody(dialog, "相册备份");
+        var buttons = g.box(false);
+        g.pad(buttons, 16, 8);
+        SheetMenu.addButton(g, buttons, "立即备份", true, () -> {
+            dialog.dismiss();
+            Backup.manual(g, Backup.CHECK);
+        });
+        SheetMenu.addButton(g, buttons, "同步相册", false, () -> {
+            dialog.dismiss();
+            Backup.manual(g, Backup.MERGE);
+        });
+        body.addView(buttons, -1, -2);
+        actions = buttons;
+        updateActions();
+        dialog.setOnDismissListener(d -> {
+            if (actions == buttons) actions = null;
+        });
+
+        var group = SheetMenu.group(g, body);
+        addOption(dialog, group, "更换备份位置", R.drawable.ic_backup_busy, false,
+                () -> choose(g, () -> {}));
+        addOption(dialog, group, paused ? "继续备份" : "暂停备份",
+                paused ? R.drawable.ic_play : R.drawable.ic_stop, false, () -> {
+                    g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH)
+                            .putBoolean(Backup.PAUSE, !paused).apply();
+                    Backup.changed(g);
                 });
+        options.toggle(group, "使用移动数据备份", Backup.MOBILE, false,
+                () -> Backup.changed(g), R.drawable.ic_mobile_data);
+        addOption(dialog, SheetMenu.group(g, body), "关闭备份", R.drawable.ic_close, true,
+                () -> Backup.target(g, null));
+        g.showScrollable(dialog, body);
+    }
+
+    private void addOption(AppSheet dialog, LinearLayout group, String title, int icon,
+            boolean danger, Runnable action) {
+        var row = SheetMenu.row(g, title, g.menuDrawable(icon), danger);
+        g.taps.bind(row, v -> {
+            dialog.dismiss();
+            action.run();
+        });
+        group.addView(row, -1, -2);
     }
 
     static void choose(Gallery g, Runnable selected) {

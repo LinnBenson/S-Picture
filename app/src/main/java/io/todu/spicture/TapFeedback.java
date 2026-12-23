@@ -15,10 +15,6 @@ final class TapFeedback {
         audio = screen.getSystemService(AudioManager.class);
     }
 
-    boolean enabled(String key) {
-        return prefs.getBoolean(key, true);
-    }
-
     void change(String key, boolean enabled, View control) {
         prefs.edit().putBoolean(key, enabled).apply();
         tap(control);
@@ -49,7 +45,7 @@ final class TapFeedback {
     }
 
     private void haptic(View view, int effect) {
-        if (!enabled(HAPTIC)) return;
+        if (!prefs.getBoolean(HAPTIC, true)) return;
         boolean original = view.isHapticFeedbackEnabled();
         if (!original) view.setHapticFeedbackEnabled(true);
         view.performHapticFeedback(effect);

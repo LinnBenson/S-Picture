@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.source.MediaSourceEventListener;
 
 /** 视频由独立加载线程预读，播放器根据剩余缓冲决定何时继续读取。 */
 final class Media3Video extends TextureView implements VideoControl, Player.Listener {
+    static final int DEFAULT_BUFFER_SECONDS = 60;
     static final String BUFFER_KEY = "networkBufferSeconds";
     static final int MIN_BUFFER = 5, MAX_BUFFER = 300;
     private final Viewer viewer;
@@ -68,7 +69,7 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
         int skip = viewer.g.prefs.getInt(Playback.SKIP_KEY, Playback.DEFAULT_SKIP);
         int low = (Math.max(10, Math.min(skip, 60)) + 10) * 1000;
         int high = low + 15000;
-        int seconds = media.remote == null ? 0 : viewer.g.prefs.getInt(BUFFER_KEY, 0);
+        int seconds = media.remote == null ? 0 : viewer.g.prefs.getInt(BUFFER_KEY, DEFAULT_BUFFER_SECONDS);
         if (seconds >= MIN_BUFFER && seconds <= MAX_BUFFER) {
             high = seconds * 1000;
             low = high - Math.min(15000, high / 4);
