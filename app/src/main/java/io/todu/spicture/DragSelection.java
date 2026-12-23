@@ -80,10 +80,10 @@ final class DragSelection implements Runnable {
         scheduled = false;
         if (grid == null || !grid.isAttachedToWindow() || !g.selection.active
                 || !(grid.getAdapter() instanceof Tiles tiles) || tiles.albums) return;
-        int height = grid.getHeight();
+        int height = grid.getHeight() - grid.getPaddingTop() - grid.getPaddingBottom();
         if (height <= 0) return;
         grid.getLocationInWindow(location);
-        float localY = y - location[1];
+        float localY = y - location[1] - grid.getPaddingTop();
         int edge = Math.min(height / 3, g.dp(52));
         float depth = localY < edge ? localY - edge : Math.max(0, localY - height + edge);
         if (edge > 0 && depth != 0 && grid.canScrollVertically(depth < 0 ? -1 : 1)) {
@@ -91,7 +91,7 @@ final class DragSelection implements Runnable {
             grid.scrollBy(0, depth < 0 ? -speed : speed);
             schedule();
         }
-        View child = grid.findChildViewUnder(x - location[0], Math.max(0, Math.min(height - 1, localY)));
+        View child = grid.findChildViewUnder(x - location[0], grid.getPaddingTop() + Math.max(0, Math.min(height - 1, localY)));
         if (child == null) return;
         int pos = grid.getChildAdapterPosition(child);
         if (pos < 0 || tiles.getItemViewType(pos) != 0) return;

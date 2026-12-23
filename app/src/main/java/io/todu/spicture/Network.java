@@ -28,7 +28,7 @@ final class Network {
     EditText host, port, user, password, name;
     TextView folder, coverButton;
     String path = "/", coverUri = "";
-    ScrollView form;
+    LinearLayout form;
     volatile int generation;
     private RemoteDownloads downloads;
     private CheckBox domainLogin;
@@ -279,7 +279,7 @@ final class Network {
         browseRoot = "/";
         coverUri = "";
         path = "/";
-        form =
+        var scroll =
                 new ScrollView(g) {
                     private int viewport;
 
@@ -299,7 +299,7 @@ final class Network {
                         viewport = height;
                     }
                 };
-        var page = g.box(true);
+        form = g.box(true);
         var header = g.bar(editing == null ? "添加网络相册" : "修改配置", this::back);
         var saved = editing == null ? SavedConnection.list(g) : List.<SavedConnection>of();
         if (!saved.isEmpty()) {
@@ -309,11 +309,12 @@ final class Network {
             g.taps.bind(choose, v -> chooseConnection(saved));
             header.addView(choose, -2, g.dp(48));
         }
-        page.addView(header, -1, g.dp(48));
+        // 标题和已有连接入口固定在滚动区上方，键盘弹出时只压缩输入区。
+        form.addView(header, -1, g.dp(48));
         var box = g.box(true);
         box.setPadding(g.dp(16), 0, g.dp(16), g.dp(16));
-        page.addView(box, -1, -2);
-        form.addView(page);
+        scroll.addView(box);
+        g.flex(form, scroll);
         protocolSwitch(box);
         var connection = card(box);
         var address = g.box(false);

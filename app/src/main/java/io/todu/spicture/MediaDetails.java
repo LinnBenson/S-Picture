@@ -3,6 +3,7 @@ package io.todu.spicture;
 import static androidx.exifinterface.media.ExifInterface.*;
 
 import android.media.MediaMetadataRetriever;
+import android.net.Uri;
 import android.widget.LinearLayout;
 import androidx.exifinterface.media.ExifInterface;
 
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.StringJoiner;
+import java.util.concurrent.CompletableFuture;
 
 /** 打开详情才读取原件元数据，本机、下载缓存和加密相册共用同一套展示规则。 */
 final class MediaDetails {
@@ -52,8 +54,14 @@ final class MediaDetails {
                 actions.detail(body, R.drawable.ic_date, (adjusted ? "相册时间  " : "拍摄时间  ") + date(indexed));
             if (original != 0) {
                 long time = !adjusted && indexed % 1000 != 0 && original % 1000 == 0 ? indexed : original;
-                String stamp = offset == null || offset.isBlank() ? date(time)
-                        : date(time, ZoneOffset.of(offset.trim())) + " " + offset.trim();
+                String stamp = date(time);
+                if (offset != null && !offset.isBlank()) {
+                    try {
+                        stamp = date(time, ZoneOffset.of(offset.trim())) + " " + offset.trim();
+                    } catch (java.time.DateTimeException ignored) {
+                        // 部分相机写入无效时区，沿用本地时间。
+                    }
+                }
                 actions.detail(body, R.drawable.ic_date, "拍摄时间  " + stamp);
             }
             if (modified > 0 && !same(modified, indexed) && !same(modified, original))
@@ -72,40 +80,82 @@ final class MediaDetails {
         return DateTimeFormatter.ofPattern(pattern, Locale.ROOT).format(Instant.ofEpochMilli(time).atZone(zone));
     }
 
-    static void load(Actions actions, LinearLayout body) {
+    private record Version(Media item, Uri uri, long modified, long fileModified, String remoteTag) {
+        Version(Media item) {
+            this(item, item.uri, item.modified, item.fileModified, item.remoteTag);
+        }
+    }
+
+    private record Result(Dates dates, List<Field> fields) {
+        void show(Actions actions, LinearLayout header) {
+            header.removeAllViews();
+            dates.show(actions, header);
+            for (Field field : fields) {
+                String value = field.label().isEmpty() ? field.text() : field.label() + "  " + field.text();
+                actions.detail(header, field.icon(), value);
+            }
+        }
+    }
+
+    // 仅保留最近一次读取，关闭弹窗后重开可复用结果，不持有已关闭的视图。
+    private Version version;
+    private CompletableFuture<Result> request;
+
+    void invalidate() {
+        version = null;
+        request = null;
+    }
+
+    void load(Viewer viewer, Actions actions, LinearLayout body) {
         var g = actions.g;
         var item = actions.m;
-        var uri = item.uri;
-        var dates = new Dates(item);
+        var key = new Version(item);
         var header = g.box(true);
         body.addView(header, -1, -2);
-        if (uri == null) {
-            dates.show(actions, header);
+        if (key.uri() == null) {
+            new Dates(item).show(actions, header);
             return;
         }
-        g.io.execute(() -> {
-            var fields = new ArrayList<Field>();
-            try (var file = actions.resolver.openFileDescriptor(uri, "r")) {
-                if (file != null) {
-                    // 只读取本机原件的文件时间，网络下载和加密容器的落盘时间无关。
-                    if (item.vault == null && item.remote == null && item.hasCaptureTime)
-                        dates.modified = PhotoTimes.modified(actions.resolver, item, file);
-                    if (item.video()) video(file.getFileDescriptor(), fields);
-                    else photo(new ExifInterface(file.getFileDescriptor()), dates, fields);
-                }
-            } catch (Exception ignored) {
-                // 格式不支持时仍展示相册记录的日期。
+        if (!key.equals(version)) {
+            version = key;
+            request = CompletableFuture.supplyAsync(() -> read(actions, key.uri()), g.io);
+        }
+        var task = request;
+        var cached = task.isCompletedExceptionally() ? null : task.getNow(null);
+        if (cached != null) {
+            cached.show(actions, header);
+            return;
+        }
+        new Dates(item).show(actions, header);
+        var dialog = viewer.info;
+        task.whenCompleteAsync((result, error) -> {
+            if (error != null || result == null) {
+                if (task == request) invalidate();
+                return;
             }
-            g.runOnUiThread(() -> {
-                if (g.isDestroyed() || g.viewer == null || g.viewer.m != item
-                        || (item.vault != null && !g.vault.open()) || !body.isAttachedToWindow()) return;
-                dates.show(actions, header);
-                for (Field field : fields) {
-                    String value = field.label().isEmpty() ? field.text() : field.label() + "  " + field.text();
-                    actions.detail(body, field.icon(), value);
-                }
-            });
-        });
+            // 弹窗尚未挂载时也可以填充内容，只允许本次打开的弹窗接收结果。
+            if (g.isDestroyed() || g.viewer != viewer || viewer.info != dialog
+                    || viewer.m != item || !key.equals(new Version(item))
+                    || (item.vault != null && !g.vault.open())) return;
+            result.show(actions, header);
+        }, g.getMainExecutor());
+    }
+
+    private static Result read(Actions actions, Uri uri) {
+        var item = actions.m;
+        var dates = new Dates(item);
+        var fields = new ArrayList<Field>();
+        try (var file = actions.resolver.openFileDescriptor(uri, "r")) {
+            if (file == null) return null;
+            if (item.vault == null && item.remote == null && item.hasCaptureTime)
+                dates.modified = PhotoTimes.modified(actions.resolver, item, file);
+            if (item.video()) video(file.getFileDescriptor(), fields);
+            else photo(new ExifInterface(file.getFileDescriptor()), dates, fields);
+            return new Result(dates, fields);
+        } catch (Exception ignored) {
+            // 读取失败时保留相册记录的日期，下次打开重新读取。
+            return null;
+        }
     }
 
     private static void photo(ExifInterface exif, Dates dates, List<Field> fields) {

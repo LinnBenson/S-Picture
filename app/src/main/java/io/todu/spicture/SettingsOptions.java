@@ -20,19 +20,21 @@ final class SettingsOptions {
     }
 
     void browsing(LinearLayout card) {
-        var update = option(card, "自动刷新", LibraryUpdates.LABELS[g.updates.mode()]);
+        var update = option(card, "自动刷新", LibraryUpdates.LABELS[g.updates.mode()], R.drawable.ic_replay);
         g.taps.bind((View) update.getParent(), v ->
                 g.sortSheet("自动刷新", LibraryUpdates.LABELS, index -> index == 0 ? R.drawable.ic_close
                         : index == 1 ? R.drawable.ic_replay : R.drawable.ic_clock, g.updates.mode(), i -> {
                     g.updates.setMode(i);
                     update.setText(LibraryUpdates.LABELS[i]);
                 }));
-        toggle(card, "点击振动", TapFeedback.HAPTIC, true);
+        toggle(card, "触感反馈", TapFeedback.HAPTIC, true, null, R.drawable.ic_haptic);
     }
 
-    void privacy(LinearLayout card) {
+    void privacy(LinearLayout block) {
+        var card = card(block);
         var lock = option(card, "相册锁", g.security.enabled() ? "已开启" : "未开启");
         g.taps.bind((View) lock.getParent(), v -> g.security.settings());
+        card = card(block);
         var permission = option(card, "照片和视频权限", accessLabel());
         permission.setTag(MediaAccess.class);
         g.taps.bind((View) permission.getParent(), v -> g.manageMedia());
@@ -44,7 +46,7 @@ final class SettingsOptions {
         var files = option(card, "所有文件管理权限", FileAccess.status());
         files.setTag(FileAccess.class);
         g.taps.bind((View) files.getParent(), v -> FileAccess.open(g));
-        var scan = option(card, "通知系统扫描", "选择目录");
+        var scan = option(card(block), "扫描本机文件夹", "选择目录");
         g.taps.bind((View) scan.getParent(), v -> AlbumScan.pick(g));
     }
 
@@ -60,14 +62,16 @@ final class SettingsOptions {
         };
     }
 
-    void playback(LinearLayout card) {
+    void playback(LinearLayout block) {
+        var card = card(block);
         toggle(card, "自动播放", Playback.AUTO_PLAY, true);
         toggle(card, "自动循环", Playback.AUTO_LOOP, false);
         toggle(card, "默认静音", Playback.OPEN_MUTED, true);
+        card = card(block);
         swipeOption(card);
         timeOption(card, "双击跳转", Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
                 "关闭", new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
-        timeOption(card, "网络视频预缓冲", Media3Video.BUFFER_KEY,
+        timeOption(card(block), "网络视频预缓冲", Media3Video.BUFFER_KEY,
                 0, "自动", new int[] {0, 5, 10, 15, 30, 60, 120},
                 Media3Video.MIN_BUFFER, Media3Video.MAX_BUFFER);
     }
@@ -187,13 +191,19 @@ final class SettingsOptions {
     }
 
     TextView option(LinearLayout card, String name, String value) {
-        var row = line(card);
+        return option(card, name, value, 0);
+    }
+
+    TextView option(LinearLayout card, String name, String value, int icon) {
+        var row = line(card, icon);
         var title = g.label(name, Screen.BODY, false);
+        if (icon != 0) g.menuIcon(title, g.menuDrawable(icon), false);
         title.setPadding(g.dp(14), g.dp(8), 0, g.dp(8));
-        g.flex(row, title);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         var current = g.label(value, 14, false);
         current.setTextColor(Screen.MUTED);
         current.setMaxWidth(g.dp(126));
+        current.setMinHeight(g.dp(48));
         current.setGravity(END | CENTER_VERTICAL);
         row.addView(current);
         var arrow = g.getDrawable(R.drawable.ic_chevron).mutate();
@@ -258,15 +268,15 @@ final class SettingsOptions {
         card.setBackground(g.shape(Color.WHITE, Screen.CARD_RADIUS));
         g.pad(card, 4, 1);
         var lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = g.dp(16);
+        lp.bottomMargin = g.dp(14);
         block.addView(card, lp);
         return card;
     }
 
-    private LinearLayout line(LinearLayout card) {
-        if (card.getChildCount() > 0) g.divider(card, 14);
+    private LinearLayout line(LinearLayout card, int icon) {
+        if (card.getChildCount() > 0) g.divider(card, icon == 0 ? 14 : 50);
         var row = g.box(false);
-        row.setMinimumHeight(g.dp(52));
+        row.setMinimumHeight(g.dp(icon == 0 ? 52 : 56));
         g.feedback(row);
         card.addView(row, -1, -2);
         return row;
@@ -277,8 +287,14 @@ final class SettingsOptions {
     }
 
     void toggle(LinearLayout card, String title, String key, boolean defaultValue, Runnable changed) {
-        var row = line(card);
+        toggle(card, title, key, defaultValue, changed, 0);
+    }
+
+    private void toggle(LinearLayout card, String title, String key, boolean defaultValue,
+            Runnable changed, int icon) {
+        var row = line(card, icon);
         SwitchCompat control = g.toggleControl(title);
+        if (icon != 0) g.menuIcon(control, g.menuDrawable(icon), false);
         control.setChecked(g.prefs.getBoolean(key, defaultValue));
         control.setSoundEffectsEnabled(false);
         control.setHapticFeedbackEnabled(false);

@@ -18,6 +18,8 @@ final class LibraryUpdates {
                 @Override
                 public void onChange(boolean selfChange) {
                     if (!registered) return;
+                    // 看图时列表刷新会延后，先让下一次打开信息时重读原件。
+                    if (gallery.viewer != null) gallery.viewer.details.invalidate();
                     handler.removeCallbacks(dispatch);
                     handler.postDelayed(dispatch, mode() == 2 ? 1000 : 5000);
                 }
@@ -41,6 +43,7 @@ final class LibraryUpdates {
         if (started) return;
         started = true;
         listen();
+        if (seen && gallery.viewer != null) gallery.viewer.details.invalidate();
         if (seen && mode() != 0) dispatch();
         seen = true;
     }

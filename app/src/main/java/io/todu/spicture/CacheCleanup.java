@@ -167,10 +167,6 @@ final class CacheCleanup {
             row.addView(value, -2, -2);
             list.addView(row, -1, -2);
         }
-        var note = g.label("全部清除会删除备份消息和释放记录。下次同步可能重新下载已释放的文件。", 14, false);
-        note.setTextColor(Screen.MUTED);
-        g.pad(note, 0, 6);
-        list.addView(note);
         g.prompt("清除缓存", list, "全部清除", () -> clear(g, refresh, false), null,
                 "清除下载", () -> clear(g, refresh, true));
     }

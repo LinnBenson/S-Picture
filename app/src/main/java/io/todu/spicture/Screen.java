@@ -37,16 +37,9 @@ abstract class Screen extends Activity {
     FrameLayout root;
     private final Paint edgePaint = new Paint();
     private int bottomSurface, railWidth;
-    private boolean centeredPanel;
-
-    void panelSurface() {
-        surfaces(Color.WHITE, 0);
-        centeredPanel = true;
-    }
 
     // 只延伸背景，不让可点击内容进入手势区或刘海区。
     void surfaces(int bottom, int rail) {
-        centeredPanel = false;
         bottomSurface = bottom;
         railWidth = rail;
         root.invalidate();
@@ -55,6 +48,7 @@ abstract class Screen extends Activity {
     SharedPreferences prefs;
     TapFeedback taps;
     private boolean barsHidden;
+    private boolean defaultNavContrast;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -64,6 +58,7 @@ abstract class Screen extends Activity {
         root = contentFrame();
         root.setWillNotDraw(false);
         getWindow().setDecorFitsSystemWindows(false);
+        defaultNavContrast = getWindow().isNavigationBarContrastEnforced();
         var attributes = getWindow().getAttributes();
         attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -71,13 +66,37 @@ abstract class Screen extends Activity {
         root.setOnApplyWindowInsetsListener(
                 (v, insets) -> {
                     // 相册始终保持相同的安全区，下滑退出时不重新测量底下的网格。
-                    var safe = insets.getInsetsIgnoringVisibility(
-                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    var safe = safeArea(insets);
+                    // 宽屏手势导航由应用铺底，切回按键导航或外屏时恢复系统对比度策略。
+                    boolean gestures = wideGestures(insets);
+                    boolean contrast = defaultNavContrast && !gestures;
+                    if (getWindow().isNavigationBarContrastEnforced() != contrast)
+                        getWindow().setNavigationBarContrastEnforced(contrast);
                     var edges = android.graphics.Insets.max(safe, insets.getInsets(WindowInsets.Type.ime()));
+                    boolean bottomChanged = edges.bottom != v.getPaddingBottom();
                     v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+                    if (bottomChanged) v.invalidate();
                     return insets;
                 });
         setContentView(root);
+    }
+
+    private boolean wideGestures(WindowInsets insets) {
+        return wide() && insets.getInsets(WindowInsets.Type.tappableElement()).bottom == 0;
+    }
+
+    // 内屏的手势热区和收起前的任务栏都可能高于实际导航栏，不用它们撑开列表。
+    Insets safeArea(WindowInsets insets) {
+        int bars = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+        var safe = insets.getInsetsIgnoringVisibility(bars);
+        if (!wideGestures(insets)) return safe;
+        int nav = WindowInsets.Type.navigationBars();
+        int height = insets.isVisible(nav) ? insets.getInsets(nav).bottom
+                : insets.getInsetsIgnoringVisibility(nav).bottom;
+        // 只限制没有可点击按钮的手势条，保留屏幕缺口及其他系统控件的安全区。
+        int bottom = Math.max(insets.getInsetsIgnoringVisibility(bars & ~nav).bottom,
+                Math.min(height, dp(24)));
+        return Insets.of(safe.left, safe.top, safe.right, bottom);
     }
 
     void immersiveMedia(boolean enabled) {
@@ -98,20 +117,13 @@ abstract class Screen extends Activity {
                 super.onDraw(canvas);
                 if (bottomSurface != 0 && getPaddingBottom() > 0) {
                     edgePaint.setColor(bottomSurface);
-                    int available = getWidth() - getPaddingLeft() - getPaddingRight();
-                    int span = centeredPanel ? Math.min(available, dp(PANEL_WIDTH)) : getWidth();
-                    int left = centeredPanel ? getPaddingLeft() + (available - span) / 2 : 0;
-                    canvas.drawRect(
-                            left,
-                            getHeight() - getPaddingBottom(),
-                            left + span,
-                            getHeight(),
-                            edgePaint);
+                    canvas.drawRect(0, getHeight() - getPaddingBottom(), getWidth(), getHeight(), edgePaint);
                 }
                 if (railWidth > 0) {
                     edgePaint.setColor(Color.WHITE);
                     canvas.drawRect(0, 0, getPaddingLeft() + railWidth, getHeight(), edgePaint);
                 }
+                if (getChildAt(0) instanceof FrostedShell shell) shell.drawGlass(canvas);
             }
         };
     }
@@ -400,7 +412,8 @@ abstract class Screen extends Activity {
     }
 
     SwitchCompat toggleControl(String title) {
-        SwitchCompat control = new SwitchCompat(this);
+        SwitchCompat control = new SwitchCompat(new ContextThemeWrapper(
+                this, androidx.appcompat.R.style.Theme_AppCompat_Light_NoActionBar));
         control.setBackground(null);
         control.setText(title);
         control.setTextColor(Screen.INK);

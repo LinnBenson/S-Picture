@@ -102,17 +102,15 @@ final class ViewModes extends LinearLayout {
     protected void onDraw(Canvas c) {
         super.onDraw(c);
         float step = (float) getWidth() / getChildCount();
-        float x = position * step;
-        paint.setColor(Screen.FAINT);
-        c.drawRoundRect(0, g.dp(4), getWidth(), getHeight() - g.dp(4), g.dp(14), g.dp(14), paint);
-        paint.setColor(Color.WHITE);
-        c.drawRoundRect(
-                x + g.dp(3),
-                g.dp(7),
-                x + step - g.dp(3),
-                getHeight() - g.dp(7),
-                g.dp(11),
-                g.dp(11),
-                paint);
+        float x = (getLayoutDirection() == LAYOUT_DIRECTION_RTL
+                ? getChildCount() - 1 - position : position) * step;
+        // 复用标题栏已有的磨砂底色，轨道只做半透明叠色。
+        int inset = g.dp(6), gap = g.dp(3);
+        float radius = (getHeight() - 2f * inset) / 2;
+        paint.setColor(0x70b6c9dc);
+        c.drawRoundRect(0, inset, getWidth(), getHeight() - inset, radius, radius, paint);
+        paint.setColor(0xdfffffff);
+        c.drawRoundRect(x + gap, inset + gap, x + step - gap, getHeight() - inset - gap,
+                radius - gap, radius - gap, paint);
     }
 }

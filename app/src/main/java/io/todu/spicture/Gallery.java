@@ -304,6 +304,7 @@ public class Gallery extends Screen {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
+        root.requestApplyInsets();
         if (this instanceof ShareReceiver) return;
         if (floatingViewer != null) floatingViewer.floating.resize();
         if (viewer == null && !net.active) render();
@@ -1205,7 +1206,9 @@ public class Gallery extends Screen {
         if (settingsPage != null) settingsPage.detach(!settingsVisible);
         root.removeAllViews();
         boolean home = !inMore && album == null;
-        LinearLayout shell = box(!wide()), body = box(true);
+        LinearLayout shell = !settingsVisible && (!selection.active || home && !tab)
+                ? new FrostedShell(this) : box(!wide());
+        LinearLayout body = box(true);
         root.addView(shell);
 
         listBody = body;
@@ -1221,18 +1224,22 @@ public class Gallery extends Screen {
             settingsPage.attach(body);
             return;
         }
-        grid = new RecyclerView(this);
+        grid = shell instanceof FrostedShell frosted ? frosted.createGrid() : new RecyclerView(this);
         if (!selection.active || keepHome) addHeader(body, home);
         photos = visibleMedia();
         pad(grid, GUTTER - Tiles.TILE_INSET, 0);
         View content = grid;
         if ((!selection.active || keepHome) && !vault.open() && (!home || tab || !photos.isEmpty())) {
             var pull = new PullRefresh(this, grid);
-            flex(body, pull);
             content = pull;
-        } else {
-            flex(body, grid);
+        } else if (shell instanceof FrostedShell && vault.open()) {
+            var viewport = new FrameLayout(this);
+            viewport.addView(grid);
+            content = viewport;
         }
+        if (shell instanceof FrostedShell glass && content != grid)
+            glass.watch(grid, body, listNavigation);
+        flex(body, content);
         selectionBar = selection.active ? new SelectionBar(this, body, listNavigation, keepHome) : null;
         Tiles tiles = new Tiles(this);
         boolean drillDown = anchor >= 0;
@@ -1247,7 +1254,7 @@ public class Gallery extends Screen {
             grid.getLayoutManager().onRestoreInstanceState(albumPosition);
         if (tiles.getItemCount() == 0) {
             if (content instanceof PullRefresh pull) body = pull.emptyPanel();
-            else body.removeView(grid);
+            else body.removeView(content);
             if (album != null && album.startsWith("net:")) {
                 net.attachEmptyAlbum(body, album);
                 return;

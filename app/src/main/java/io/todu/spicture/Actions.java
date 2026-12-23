@@ -35,9 +35,9 @@ final class Actions {
         body.addView(row, -1, -2);
     }
 
-    LinearLayout details() {
-        var facts = g.box(true);
-        facts.setPadding(g.dp(16), 0, g.dp(16), g.dp(12));
+    void details(LinearLayout body, Viewer viewer) {
+        var facts = SheetMenu.group(g, body);
+        g.pad(facts, 12, 10);
         var filename = g.label(m.name, Screen.BODY, true);
         filename.setMaxLines(2);
         g.pad(filename, 6, 4);
@@ -46,7 +46,7 @@ final class Actions {
         if (m.video() && m.vault == null) {
             detail(facts, R.drawable.ic_date, android.text.format.DateFormat
                     .format("yyyy.MM.dd · HH:mm:ss", m.time).toString());
-        } else MediaDetails.load(this, facts);
+        } else viewer.details.load(viewer, this, facts);
         g.divider(facts, 6);
         String size = android.text.format.Formatter.formatFileSize(g, m.size);
         String format = m.mime.substring(m.mime.lastIndexOf('/') + 1).toUpperCase(Locale.ROOT);
@@ -54,7 +54,6 @@ final class Actions {
         detail(facts, R.drawable.ic_file, format + "  ·  " + size);
         if (m.width > 0) detail(facts, R.drawable.ic_size, m.width + " × " + m.height);
         detail(facts, R.drawable.ic_folder, m.vault == null ? m.path : m.vault.path());
-        return facts;
     }
 
     void menu() {

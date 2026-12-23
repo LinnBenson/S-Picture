@@ -14,6 +14,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
     private final Tiles tiles;
     private final Rect visible = new Rect();
     private final ArrayList<Tiles.Holder> arrivals = new ArrayList<>();
+    private final ArrayList<Tiles.Holder> edges = new ArrayList<>();
     private OneShotPreDrawListener pending;
     private int direction, ahead = 1;
     private final boolean network;
@@ -71,6 +72,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
     @Override
     public void onScrollStateChanged(RecyclerView view, int state) {
         if (state == RecyclerView.SCROLL_STATE_IDLE) {
+            if (grid.getPaddingTop() > 0) schedule();
             resumeRatios();
             // 滑动期间积累的媒体库事件只在当前列表停稳后读取一次。
             if (tiles.g.grid == grid) tiles.g.updates.resume();
@@ -201,26 +203,41 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
         pending = null;
         if (grid.getAdapter() != tiles || tiles.g.isDestroyed()) return;
         int count = grid.getChildCount();
+        int top = grid.getPaddingTop(), bottom = grid.getHeight() - grid.getPaddingBottom();
+        boolean glass = top > 0 && grid.isShown() && tiles.g.viewer == null && !tiles.g.selection.active;
+        boolean ended = tiles.g.net.previews.session().ended;
+        boolean idleNow = grid.getScrollState() == RecyclerView.SCROLL_STATE_IDLE;
         for (int i = 0; i < count; i++) {
             View child = grid.getChildAt(i);
             Tiles.Holder holder = (Tiles.Holder) grid.getChildViewHolder(child);
             if (holder.state == null && holder.cover == null) continue;
-            if (tiles.g.net.previews.session().ended || holder.getBindingAdapterPosition() == RecyclerView.NO_POSITION
-                    || !holder.image.getLocalVisibleRect(visible)) {
+            // 已交付的缩略图随卡片复用，不必在每次滚动时逐层计算它的可见矩形。
+            if (holder.delivered()) continue;
+            if (ended || holder.getBindingAdapterPosition() == RecyclerView.NO_POSITION) {
+                tiles.suspend(holder);
+                continue;
+            }
+            // 栏内卡片被刷新容器裁剪，但仍参与磨砂绘制。滑动时保留在途任务，停稳后补齐。
+            boolean underBar = glass && (child.getBottom() <= top || child.getTop() >= bottom)
+                    && child.getBottom() > 0 && child.getTop() < grid.getHeight();
+            if (!underBar && !holder.image.getLocalVisibleRect(visible)) {
                 tiles.suspend(holder);
             } else if (!holder.started && (holder.cover != null || holder.image.getTag() instanceof Media)) {
-                arrivals.add(holder);
+                if (!underBar) arrivals.add(holder);
+                else if (idleNow && !fast) edges.add(holder);
             }
         }
-        if (!arrivals.isEmpty()) {
+        if (!arrivals.isEmpty() || !edges.isEmpty()) {
             // 向下滚动时从下沿开始，向上滚动时从上沿开始，首次布局按从上到下加载。
             arrivals.sort((a, b) -> direction > 0
                     ? Integer.compare(b.itemView.getBottom(), a.itemView.getBottom())
                     : Integer.compare(a.itemView.getTop(), b.itemView.getTop()));
             tiles.g.net.previews.prioritize(() -> {
                 for (Tiles.Holder holder : arrivals) tiles.startPreview(holder);
+                for (Tiles.Holder holder : edges) tiles.startPreview(holder);
             });
             arrivals.clear();
+            edges.clear();
         }
         resumeRatios();
         if (network && current()) {

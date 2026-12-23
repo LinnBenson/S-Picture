@@ -19,14 +19,34 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         super(gallery);
         g = gallery;
         setOrientation(VERTICAL);
-        destination = options.option(this, "相册备份", "");
-        destination.setSingleLine();
+        setBackground(g.shape(0xffdeedfb, Screen.CARD_RADIUS));
+        var header = g.box(false);
+        g.pad(header, 16, 16);
+        var art = new ImageView(g);
+        g.icon(art, R.drawable.backup_photos);
+        art.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(art, g.dp(60), g.dp(54));
+        var labels = g.box(true);
+        g.pad(labels, 14, 0);
+        labels.addView(g.label("相册备份", 18, true), -1, -2);
+        destination = g.label("", 14, false);
+        destination.setTextColor(Screen.BLUE);
+        destination.setPadding(0, g.dp(4), 0, 0);
+        destination.setMaxLines(2);
         destination.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        g.taps.bind((View) destination.getParent(), view -> menu());
+        labels.addView(destination, -1, -2);
+        header.addView(labels, new LayoutParams(0, -2, 1));
+        var arrow = new ImageView(g);
+        g.icon(arrow, R.drawable.ic_chevron);
+        g.tint(arrow, Screen.BLUE);
+        header.addView(arrow, g.dp(18), g.dp(18));
+        g.feedback(header);
+        g.taps.bind(header, view -> menu());
+        addView(header, -1, -2);
         controls = g.box(true);
         addView(controls, -1, -2);
         var row = g.box(false);
-        row.setBackground(g.shape(0xfff3f7fb, 12));
+        row.setBackground(g.shape(0xaaffffff, 12));
         summary = g.box(false);
         summary.setMinimumHeight(g.dp(48));
         g.feedback(summary);
@@ -50,35 +70,38 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         inbox.addView(dot, badge);
         row.addView(inbox, g.dp(48), g.dp(48));
         var strip = new LayoutParams(-1, -2);
-        strip.setMargins(g.dp(10), 0, g.dp(10), g.dp(6));
+        strip.setMargins(g.dp(12), 0, g.dp(12), 0);
         controls.addView(row, strip);
         progress = new ProgressBar(g, null, android.R.attr.progressBarStyleHorizontal);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(Screen.BLUE));
         var bar = new LayoutParams(-1, g.dp(6));
         bar.setMargins(g.dp(12), 0, g.dp(12), g.dp(6));
         controls.addView(progress, bar);
-        options.toggle(controls, "允许移动数据备份", Backup.MOBILE, false, () -> Backup.changed(g));
-        g.divider(controls, 14);
+        // 开关独立成行，避免进度条隐藏时留下多余分隔线。
+        var mobile = g.box(true);
+        g.pad(mobile, 4, 0);
+        options.toggle(mobile, "使用移动数据备份", Backup.MOBILE, false, () -> Backup.changed(g));
+        controls.addView(mobile, -1, -2);
         actions = g.box(false);
-        actions.setMinimumHeight(g.dp(52));
+        actions.setPadding(g.dp(12), 0, g.dp(12), g.dp(12));
         action("立即备份", Backup.CHECK);
-        var divider = new View(g);
-        divider.setBackgroundColor(Screen.FAINT);
-        actions.addView(divider, Math.max(1, g.dp(.7f)), g.dp(16));
         action("同步相册", Backup.MERGE);
         controls.addView(actions, -1, -2);
     }
 
     private void action(String text, int mode) {
-        var button = g.label(text, 15, false);
+        var button = g.label(text, 15, true);
         button.setGravity(Gravity.CENTER);
-        button.setTextColor(Screen.BLUE);
-        button.setMinHeight(g.dp(52));
-        button.setPadding(g.dp(4), g.dp(8), g.dp(4), g.dp(8));
+        boolean primary = mode == Backup.CHECK;
+        button.setTextColor(primary ? android.graphics.Color.WHITE : Screen.BLUE);
+        button.setBackground(g.shape(primary ? Screen.BLUE : 0xddffffff, 12));
+        button.setMinHeight(g.dp(48));
+        g.pad(button, 4, 8);
         g.feedback(button);
         g.taps.bind(button, v -> Backup.manual(g, mode));
-        // 由文字和最小点击高度决定整行高度，避免中间短线压缩按钮。
-        actions.addView(button, new LayoutParams(0, -2, 1));
+        var params = new LayoutParams(0, -2, 1);
+        if (!primary) params.setMarginStart(g.dp(10));
+        actions.addView(button, params);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -113,23 +136,24 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         removeCallbacks(tick);
         boolean paused = g.prefs.getBoolean(Backup.PAUSE, false);
         int mode = g.prefs.getInt(Backup.MODE, Backup.AUTO);
-        String title = key == null ? "选择相册" : g.title(key);
-        destination.setContentDescription(title);
-        destination.setText(title.codePointCount(0, title.length()) > 4
-                ? title.substring(0, title.offsetByCodePoints(0, 4)) : title);
+        String title = key == null ? "选择网络相册" : g.title(key);
+        if (!title.contentEquals(destination.getText())) destination.setText(title);
         boolean ready = key != null && !busy && mode != Backup.RESTORE
                 && (mode == Backup.AUTO || error || albums.isEmpty());
         summary.setEnabled(!albums.isEmpty());
-        actions.setAlpha(ready ? 1f : .4f);
-        for (int i = 0; i < actions.getChildCount(); i++) actions.getChildAt(i).setEnabled(
-                ready && (i != 0 || !albums.isEmpty()));
+        for (int i = 0; i < actions.getChildCount(); i++) {
+            boolean enabled = ready && (i != 0 || !albums.isEmpty());
+            View button = actions.getChildAt(i);
+            button.setEnabled(enabled);
+            button.setAlpha(enabled ? 1f : .45f);
+        }
         String status = paused ? "已暂停" : albums.isEmpty()
                 ? mode == Backup.MERGE ? "等待同步"
-                : Backup.discover(g.prefs) ? "自动发现新相册" : "长按本机相册启用备份"
+                : Backup.discover(g.prefs) ? "自动发现新相册" : "长按相册开启备份"
                 : mode == Backup.RESTORE ? busy ? "正在恢复" : "等待恢复"
                 : busy ? mode == Backup.MERGE ? "正在同步" : "正在备份"
                 : error ? "备份未完成" : mode == Backup.MERGE ? "等待同步"
-                : done == albums.size() ? "备份已完成" : "等待备份";
+                : done == albums.size() ? "备份完成" : "等待备份";
         controls.setVisibility(key == null ? GONE : VISIBLE);
         boolean complete = !paused && !busy && !error && !albums.isEmpty()
                 && mode == Backup.AUTO && done == albums.size();

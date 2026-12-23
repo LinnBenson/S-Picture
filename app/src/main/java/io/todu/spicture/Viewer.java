@@ -18,7 +18,8 @@ final class Viewer {
     private Bitmap hdrBase;
     private int measuredWidth, measuredHeight;
     private android.graphics.Insets safe = android.graphics.Insets.NONE;
-    final FrameLayout layer, stage, canvas, mediaLayer;
+    final FrameLayout layer, canvas, mediaLayer;
+    final FrostedStage stage;
     int index;
     boolean dark, muted, resized;
     private final boolean waterfall;
@@ -44,7 +45,8 @@ final class Viewer {
     // 控制栏从加载开始就存在，手势和悬浮窗只使用已就绪的播放器。
     Playback videoBar, playback;
     Motion motion;
-    InfoPanel info;
+    AppSheet info;
+    final MediaDetails details = new MediaDetails();
     final ViewerTransition transition = new ViewerTransition(this);
     final PhotoGestures gestures;
     final OriginalWindow originals;
@@ -70,18 +72,14 @@ final class Viewer {
                         if (width != measuredWidth || height != measuredHeight) {
                             measuredWidth = width;
                             measuredHeight = height;
-                            if (controls != null) {
-                                resizeControls();
-                                if (info != null) info.windowSize(width, height);
-                            }
+                            if (controls != null) resizeControls();
                         }
                         super.onMeasure(w, h);
                     }
                 };
         // 系统栏临时滑出时仍使用稳定边距，仅控件避让，媒体铺满窗口。
         layer.setOnApplyWindowInsetsListener((view, insets) -> {
-            var next = insets.getInsetsIgnoringVisibility(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            var next = g.safeArea(insets);
             if (!safe.equals(next)) {
                 safe = next;
                 fitLayer();
@@ -89,7 +87,7 @@ final class Viewer {
             }
             return insets;
         });
-        stage = new FrameLayout(g);
+        stage = new FrostedStage(this);
         canvas = new FrameLayout(g);
         // 翻页移动整个画布，缩放仅作用于媒体和预览，加载指示器保持原尺寸。
         mediaLayer = new FrameLayout(g);
@@ -135,7 +133,10 @@ final class Viewer {
         }
         hdr.reset(g);
         hdrBase = null;
-        if (info != null) info.remove();
+        if (info != null) {
+            info.dismiss();
+            info = null;
+        }
         if (state != null) MediaLoad.unbind(state);
         if (preview != null) preview.animate().cancel();
         for (ImageView item : new ImageView[] {retain ? null : image, preview, previous, next})
@@ -298,15 +299,6 @@ final class Viewer {
         transition.toggle();
     }
 
-    // 只有详情面板需要在画面下方留出位置。
-    void reserve(int bottom) {
-        var lp = (FrameLayout.LayoutParams) stage.getLayoutParams();
-        if (lp.bottomMargin != bottom) {
-            lp.bottomMargin = bottom;
-            stage.setLayoutParams(lp);
-        }
-    }
-
     // 渐变起点留在进度条上方，不改变两行控件的触控范围。
     private static final int VIDEO_FADE = 20;
 
@@ -343,13 +335,13 @@ final class Viewer {
         layer.setBackgroundColor(color);
     }
 
-    // 仅查看层延伸到系统栏下，信息面板沿用相册安全区。
+    // 查看层铺满窗口，操作控件单独避让系统栏。
     private void fitLayer() {
         var params = (FrameLayout.LayoutParams) layer.getLayoutParams();
-        int left = info == null ? -g.root.getPaddingLeft() : 0;
-        int top = info == null ? -g.root.getPaddingTop() : 0;
-        int right = info == null ? -g.root.getPaddingRight() : 0;
-        int bottom = info == null ? -g.root.getPaddingBottom() : 0;
+        int left = -g.root.getPaddingLeft();
+        int top = -g.root.getPaddingTop();
+        int right = -g.root.getPaddingRight();
+        int bottom = -g.root.getPaddingBottom();
         if (params.leftMargin == left && params.topMargin == top
                 && params.rightMargin == right && params.bottomMargin == bottom) return;
         params.setMargins(left, top, right, bottom);
@@ -361,13 +353,11 @@ final class Viewer {
     }
 
     void style(boolean deferHide) {
-        boolean hidden = dark || info != null;
-        boolean movie = m.video() && info == null;
+        boolean hidden = dark;
+        boolean movie = m.video();
         int color = dark ? Color.BLACK : movie ? Color.WHITE : Screen.BG;
-        if (info != null) g.panelSurface();
-        else g.surfaces(0, 0);
+        g.surfaces(0, 0);
         g.background(color);
-        top.setBackgroundColor(movie ? Color.WHITE : Screen.BG);
         if (movie && !dark) {
             g.getWindow().getInsetsController().setSystemBarsAppearance(
                     0, WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
@@ -382,7 +372,6 @@ final class Viewer {
             bar.setTranslationY(0);
             bar.setAlpha(hidden ? 0f : 1f);
         }
-        if (info == null) reserve(0);
         if (playback != null) playback.reflect();
         fitLayer();
         if (!dark || !deferHide) g.immersiveMedia(dark);
@@ -587,7 +576,7 @@ final class Viewer {
             layer.removeView(top);
             layer.removeView(controls);
         }
-        top = g.box(false);
+        top = stage.bar(true);
         g.pad(top, Screen.GUTTER - 8, 0);
         top.addView(g.button(R.drawable.ic_back, "返回", transition::back), g.dp(48), g.dp(48));
         // 实况标识出现时，左侧同步留出等宽位置，避免文件名跳动。
@@ -631,11 +620,9 @@ final class Viewer {
             top.addView(g.button(R.drawable.ic_info, "信息", this::showInfo), g.dp(48), g.dp(48));
         top.addView(g.button(R.drawable.ic_more, "更多", this::more), g.dp(48), g.dp(48));
         layer.addView(top, new FrameLayout.LayoutParams(-1, g.dp(56), TOP));
-        controls = g.box(true);
+        controls = m.video() ? g.box(true) : stage.bar(false);
         controls.setGravity(CENTER);
-        if (m.video()) {
-            controls.setBackground(Playback.controlShade());
-        } else controls.setBackgroundColor(Color.WHITE);
+        if (m.video()) controls.setBackground(Playback.controlShade());
 
         layer.addView(controls, new FrameLayout.LayoutParams(-1, controlHeight(), BOTTOM));
         resizeControls();
@@ -720,14 +707,19 @@ final class Viewer {
         if (info != null || (m.uri == null && !m.video())) return;
         pause();
         gestures.reset();
-        dark = false;
-        info = new InfoPanel(this);
-        style();
+        var dialog = g.sheet();
+        info = dialog;
+        dialog.setOnDismissListener(closed -> {
+            if (info == dialog) info = null;
+        });
+        var body = g.sheetBody(dialog, "信息");
+        new Actions(g, m).details(body, this);
+        g.showScrollable(dialog, body);
     }
 
     boolean dismissInfo() {
         if (info == null) return false;
-        info.hide();
+        info.dismiss();
         return true;
     }
 

@@ -82,12 +82,16 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         grid.postDelayed(hide, 650);
     }
 
+    private int viewportHeight() {
+        return grid.getHeight() - grid.getPaddingTop() - grid.getPaddingBottom();
+    }
+
     private int firstVisible() {
         if (!grid.canScrollVertically(1)) return index.size() - 1;
         int first = index.size();
         for (int i = 0; i < grid.getChildCount(); i++) {
             var view = grid.getChildAt(i);
-            if (view.getBottom() <= 0 || view.getTop() >= grid.getHeight()) continue;
+            if (view.getBottom() <= grid.getPaddingTop() || view.getTop() >= grid.getHeight() - grid.getPaddingBottom()) continue;
             int row = grid.getChildAdapterPosition(view);
             if (row >= 0) first = Math.min(first, row);
         }
@@ -96,18 +100,20 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
 
     @Override
     public void onDrawOver(Canvas canvas, RecyclerView parent, RecyclerView.State state) {
-        float length = grid.getHeight() - margin * 2;
+        float length = viewportHeight() - margin * 2;
         if (opacity <= 0 || length < g.dp(50) || index.size() < 2) return;
         index.prepare();
         int row = dragging ? Math.min(target, index.size() - 1) : firstVisible();
         if (row < 0) return;
+        int save = canvas.save();
+        canvas.translate(0, grid.getPaddingTop());
         int code = index.names ? index.letter(row) : index.month(row);
         if (!dragging) fraction = index.fraction(row);
         float x = grid.getWidth() - railWidth / 2;
         float y = margin + length * fraction;
         color(0xeaffffff);
         canvas.drawRoundRect(x - railWidth / 2, margin / 2, grid.getWidth(),
-                grid.getHeight() - margin / 2, g.dp(12), g.dp(12), paint);
+                viewportHeight() - margin / 2, g.dp(12), g.dp(12), paint);
         if (index.names) alphabet(canvas, x, length);
         else years(canvas, x, length);
         if (code != lastCode) {
@@ -134,6 +140,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         canvas.drawRoundRect(right - width, y - half, right, y + half, half, half, paint);
         color(0xffffffff);
         canvas.drawText(caption, right - width / 2, y + g.dp(4), paint);
+        canvas.restoreToCount(save);
     }
 
     private void color(int value) {
@@ -181,7 +188,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
     public boolean onInterceptTouchEvent(RecyclerView view, MotionEvent event) {
         if (event.getActionMasked() != MotionEvent.ACTION_DOWN || opacity < .25f
                 || event.getX() < grid.getWidth() - g.dp(40) || index.size() < 2
-                || grid.getHeight() - 2 * margin < g.dp(50)) return false;
+                || viewportHeight() - 2 * margin < g.dp(50)) return false;
         dragging = true;
         grid.stopScroll();
         grid.getParent().requestDisallowInterceptTouchEvent(true);
@@ -193,7 +200,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
     private void seek(float y) {
         if (index.size() < 2) return;
         index.prepare();
-        fraction = Math.max(0, Math.min(1, (y - margin) / (grid.getHeight() - 2 * margin)));
+        fraction = Math.max(0, Math.min(1, (y - grid.getPaddingTop() - margin) / (viewportHeight() - 2 * margin)));
         int row = index.target(fraction);
         grid.invalidate();
         if (row == target) return;

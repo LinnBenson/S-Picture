@@ -416,6 +416,11 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         Runnable cover;
         int edge;
 
+        boolean delivered() {
+            return started && image.getDrawable() != null
+                    && (cover != null || !MediaLoad.pendingFrame(state, image));
+        }
+
         // 下载期间和失败时共用文件名卡片，整个区域均可打开详情。
         private void attachPlaceholder() {
             placeholder = g.box(true);
@@ -970,17 +975,13 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     // 已完成的卡片保留画面，只有未交付的任务需要取消并在重新可见时补发。
     void suspend(Holder h) {
+        if (!h.started || h.delivered()) return;
+        h.started = false;
         if (h.cover != null) {
-            if (h.started && h.image.getDrawable() == null) {
-                h.started = false;
-                h.image.setTag(null);
-                if (!g.isDestroyed()) Glide.with(g).clear(h.image);
-            }
+            h.image.setTag(null);
+            if (!g.isDestroyed()) Glide.with(g).clear(h.image);
             return;
         }
-        if (!h.started || (h.image.getDrawable() != null
-                && !MediaLoad.pendingFrame(h.state, h.image))) return;
-        h.started = false;
         MediaLoad.unbind(h.state);
         if (!g.isDestroyed()) Glide.with(g).clear(h.image);
         h.image.setImageDrawable(null);

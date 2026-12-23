@@ -14,13 +14,19 @@ import java.util.EnumMap;
 /** 窄屏把浏览选项放在首页，宽屏保留分类栏，只替换右侧内容。 */
 final class SettingsPage {
     private enum Section {
-        BROWSE("浏览"), VIDEO("视频播放"), PRIVACY("隐私与权限"),
-        NETWORK("网络设置"), STORAGE("存储与缓存"), ABOUT("关于 S Picture");
+        BROWSE("照片与备份", R.drawable.ic_photos),
+        VIDEO("视频播放", R.drawable.ic_video_settings),
+        PRIVACY("隐私与权限", R.drawable.ic_lock),
+        NETWORK("网络", R.drawable.ic_cloud),
+        STORAGE("存储与缓存", R.drawable.ic_folder),
+        ABOUT("关于 S Picture", R.drawable.ic_info);
 
         final String title;
+        final int icon;
 
-        Section(String title) {
+        Section(String title, int icon) {
             this.title = title;
+            this.icon = icon;
         }
     }
 
@@ -100,7 +106,8 @@ final class SettingsPage {
             menu = scroll(left, block, "menu");
             for (Section item : Section.values()) {
                 TextView label = g.label(item.title, Screen.BODY, false);
-                label.setMinHeight(g.dp(52));
+                g.menuIcon(label, g.menuDrawable(item.icon), false);
+                label.setMinHeight(g.dp(54));
                 g.pad(label, 14, 10);
                 g.feedback(label);
                 g.selectable(label);
@@ -152,12 +159,15 @@ final class SettingsPage {
         list = scroll(page, block, section.name());
         switch (section) {
             case BROWSE -> {
-                options.card(block).addView(new BackupCard(g, options), -1, -2);
+                var backup = new BackupCard(g, options);
+                var bounds = new LinearLayout.LayoutParams(-1, -2);
+                bounds.bottomMargin = g.dp(14);
+                block.addView(backup, bounds);
                 options.browsing(options.card(block));
                 if (home) links(block);
             }
-            case VIDEO -> options.playback(options.card(block));
-            case PRIVACY -> options.privacy(options.card(block));
+            case VIDEO -> options.playback(block);
+            case PRIVACY -> options.privacy(block);
             case NETWORK -> options.network(block);
             case STORAGE -> options.storage(block);
             case ABOUT -> about.attach(block);
@@ -174,13 +184,12 @@ final class SettingsPage {
         var card = options.card(block);
         for (Section item : Section.values()) {
             if (item == Section.BROWSE) continue;
-            if (item == Section.ABOUT) card = options.card(block);
             String value = switch (item) {
                 case STORAGE -> options.cacheLabel();
                 case ABOUT -> BuildConfig.VERSION_NAME;
                 default -> "";
             };
-            var detail = options.option(card, item.title, value);
+            var detail = options.option(card, item.title, value, item.icon);
             if (item == Section.STORAGE) detail.setTag(CacheCleanup.class);
             g.taps.bind((View) detail.getParent(), v -> select(item));
         }
