@@ -30,13 +30,35 @@ final class BackupCaption implements SharedPreferences.OnSharedPreferenceChangeL
     }
 
     private void refresh() {
-        String state = prefs.getBoolean(Backup.PAUSE, false) ? "已暂停" :
-                switch (prefs.getInt(key, Backup.WAIT)) {
+        boolean paused = prefs.getBoolean(Backup.PAUSE, false);
+        int status = paused ? Backup.WAIT : prefs.getInt(key, Backup.WAIT);
+        String state = paused ? "已暂停" : switch (status) {
                     case Backup.DONE -> "备份完成";
                     case Backup.BUSY -> "备份中";
                     case Backup.ERROR -> "备份出错";
                     default -> "等待备份";
                 };
+        // 管理列表单独显示状态，首页仍将状态与数量合并。
+        if (summary.isEmpty()) {
+            if (state.contentEquals(count.getText())) return;
+            int color = status == Backup.ERROR ? Screen.DANGER : status == Backup.DONE
+                    ? 0xff23765e : status == Backup.BUSY ? Screen.BLUE : Screen.MUTED;
+            int icon = switch (status) {
+                case Backup.DONE -> R.drawable.ic_backup_done;
+                case Backup.ERROR -> R.drawable.ic_backup_error;
+                case Backup.BUSY -> R.drawable.ic_backup_busy;
+                default -> R.drawable.ic_backup_wait;
+            };
+            var drawable = count.getContext().getDrawable(icon).mutate();
+            drawable.setTint(color);
+            int size = Math.round(16 * count.getResources().getDisplayMetrics().density);
+            drawable.setBounds(0, 0, size, size);
+            count.setCompoundDrawablesRelative(drawable, null, null, null);
+            count.setCompoundDrawablePadding(size / 3);
+            count.setTextColor(color);
+            count.setText(state);
+            return;
+        }
         String text = "[" + state + "] " + summary;
         if (!text.contentEquals(count.getText())) count.setText(text);
     }

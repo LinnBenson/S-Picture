@@ -71,8 +71,8 @@ final class Vault {
             new VaultTransfer(g, List.copyOf(items), false).start();
             return;
         }
-        String detail = "若无法还原到原目录，将保存到本机 " + VaultStore.FALLBACK;
-        g.prompt("解除加密并还原", g.label(detail, 16, false), "还原", () -> {
+        String detail = "原目录不可用时，保存到本机 " + VaultStore.FALLBACK;
+        g.prompt("解密并还原？", g.label(detail, 16, false), "还原", () -> {
             if (!busy && open() && g.security.enabled())
                 new VaultTransfer(g, List.copyOf(items), true).start();
             return true;

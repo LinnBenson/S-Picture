@@ -47,9 +47,9 @@ final class AlbumPreviews {
     void confirmClear(String key, String path) {
         String scope = g.net.cacheScope(key);
         int token = g.net.generation;
-        String range = path == null ? "「" + g.title(key) + "」及其子目录的缩略图。"
-                : "「" + AlbumFolders.name(path) + "」内图片和视频的缩略图（含封面），不含下级目录。";
-        g.prompt("清除缩略图缓存？", g.label("仅清除" + range + "原文件和封面设置不变。",
+        String range = path == null ? "清除「" + g.title(key) + "」及子目录的缩略图"
+                : "仅清除「" + AlbumFolders.name(path) + "」内的缩略图，不含子目录";
+        g.prompt("清除缩略图缓存？", g.label(range + "。\n原文件和封面设置会保留。",
                 16, false), "清除", () -> {
             if (path != null && (token != g.net.generation || !key.equals(g.album))) return true;
             if (!scope.equals(g.net.cacheScope(key))) return true;

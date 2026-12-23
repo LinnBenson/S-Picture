@@ -21,13 +21,19 @@ final class BackupIndex implements AutoCloseable {
     }
 
     private static synchronized void initialize(SQLiteDatabase db) {
-        if (db.getVersion() > 0) return;
+        if (db.getVersion() >= 2) return;
         db.beginTransaction();
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS copies (source TEXT, uri TEXT, name TEXT, bytes INTEGER,"
                     + " generation INTEGER, version TEXT, PRIMARY KEY(source, uri))");
-            db.execSQL("ALTER TABLE copies ADD COLUMN modified INTEGER DEFAULT 0");
-            db.setVersion(1);
+            if (db.getVersion() == 0)
+                db.execSQL("ALTER TABLE copies ADD COLUMN modified INTEGER DEFAULT 0");
+            db.execSQL("CREATE TABLE released (source TEXT, name TEXT, bytes INTEGER, stamp INTEGER,"
+                    + " tag TEXT, PRIMARY KEY(source, name))");
+            // 本机恢复后，在写入索引的同一事务里撤销释放标记。
+            db.execSQL("CREATE TRIGGER restored AFTER INSERT ON copies BEGIN "
+                    + "DELETE FROM released WHERE source=NEW.source AND name=NEW.name; END");
+            db.setVersion(2);
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -40,6 +46,7 @@ final class BackupIndex implements AutoCloseable {
         var prefs = Backup.prefs(context);
         if (!session.equals(prefs.getString("backupIndexSession", null))) {
             db.execSQL("DELETE FROM copies WHERE source NOT LIKE ?", new String[]{session + ":%"});
+            db.delete("released", "source NOT LIKE ?", new String[]{session + ":%"});
             prefs.edit().putString("backupIndexSession", session).apply();
         }
     }
@@ -55,6 +62,62 @@ final class BackupIndex implements AutoCloseable {
             }
         }
         return copies;
+    }
+
+    // 先在一个事务内换掉上传索引。系统确认框期间即使进程退出，也不会误删服务器副本。
+    void release(String source, List<Copy> copies, Map<String, Server.Entry> entries) {
+        db.beginTransaction();
+        try {
+            for (var copy : copies) {
+                var entry = entries.get(copy.name());
+                db.execSQL("INSERT OR REPLACE INTO released VALUES(?,?,?,?,?)",
+                        new Object[]{source, copy.name(), entry.size(), entry.time(), entry.tag()});
+                remove(source, copy);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    // 系统取消删除时只撤销本批标记，之前成功释放的文件仍需保留。
+    void cancelRelease(String source, List<Copy> files) {
+        db.beginTransaction();
+        try {
+            for (var file : files)
+                db.delete("released", "source=? AND name=?", new String[]{source, file.name()});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    void clearReleased(String source) {
+        if (source == null) db.delete("released", null, null);
+        else db.delete("released", "source=?", new String[]{source});
+    }
+
+    Map<String, BackupRestore.Summary> releasedSummary(String source) {
+        var result = new HashMap<String, BackupRestore.Summary>();
+        String where = source == null ? "" : " WHERE source=?";
+        try (var rows = db.rawQuery("SELECT source,count(*),sum(bytes) FROM released" + where
+                + " GROUP BY source", source == null ? null : new String[]{source})) {
+            while (rows.moveToNext())
+                result.put(rows.getString(0), new BackupRestore.Summary(rows.getLong(1), rows.getLong(2)));
+        }
+        return result;
+    }
+
+    void collectReleased(String source, BackupTarget.Folder folder, Set<String> names) {
+        try (var rows = db.rawQuery("SELECT name,bytes,stamp,tag FROM released WHERE source=?",
+                new String[]{source})) {
+            while (rows.moveToNext()) {
+                String name = rows.getString(0);
+                var entry = folder.entry(name);
+                if (entry != null && entry.size() == rows.getLong(1) && entry.time() == rows.getLong(2)
+                        && Objects.equals(entry.tag(), rows.getString(3))) names.add(name);
+            }
+        }
     }
 
     void save(String source, Media item, String version) {

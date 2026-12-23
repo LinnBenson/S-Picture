@@ -41,6 +41,9 @@ final class SettingsOptions {
             management.setTag(MediaManagement.class);
             g.taps.bind((View) management.getParent(), v -> MediaManagement.open(g));
         }
+        var files = option(card, "所有文件管理权限", FileAccess.status());
+        files.setTag(FileAccess.class);
+        g.taps.bind((View) files.getParent(), v -> FileAccess.open(g));
         var scan = option(card, "通知系统扫描", "选择目录");
         g.taps.bind((View) scan.getParent(), v -> AlbumScan.pick(g));
     }

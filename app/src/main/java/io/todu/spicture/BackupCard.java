@@ -94,7 +94,9 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
     }
 
     @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
-        if (key != null && key.startsWith("backup")) refresh();
+        if (key != null && (key.startsWith(Backup.STATUS) || Backup.TARGET.equals(key)
+                || Backup.MODE.equals(key) || Backup.PAUSE.equals(key) || Backup.ALBUMS.equals(key)
+                || Backup.UNREAD_ERROR.equals(key))) refresh();
     }
 
     private void refresh() {
@@ -115,11 +117,16 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         destination.setContentDescription(title);
         destination.setText(title.codePointCount(0, title.length()) > 4
                 ? title.substring(0, title.offsetByCodePoints(0, 4)) : title);
-        boolean ready = key != null && !albums.isEmpty() && !busy && (mode == Backup.AUTO || error);
+        boolean ready = key != null && !busy && mode != Backup.RESTORE
+                && (mode == Backup.AUTO || error || albums.isEmpty());
         summary.setEnabled(!albums.isEmpty());
         actions.setAlpha(ready ? 1f : .4f);
-        for (int i = 0; i < actions.getChildCount(); i++) actions.getChildAt(i).setEnabled(ready);
-        String status = paused ? "已暂停" : albums.isEmpty() ? "长按本机相册启用备份"
+        for (int i = 0; i < actions.getChildCount(); i++) actions.getChildAt(i).setEnabled(
+                ready && (i != 0 || !albums.isEmpty()));
+        String status = paused ? "已暂停" : albums.isEmpty()
+                ? mode == Backup.MERGE ? "等待同步"
+                : Backup.discover(g.prefs) ? "自动发现新相册" : "长按本机相册启用备份"
+                : mode == Backup.RESTORE ? busy ? "正在恢复" : "等待恢复"
                 : busy ? mode == Backup.MERGE ? "正在同步" : "正在备份"
                 : error ? "备份未完成" : mode == Backup.MERGE ? "等待同步"
                 : done == albums.size() ? "备份已完成" : "等待备份";
@@ -140,8 +147,12 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         var state = Backup.progress;
         progress.setProgress(state == null ? 0 : state.percent());
         if (state != null) {
-            String text = (g.prefs.getInt(Backup.MODE, Backup.AUTO) == Backup.MERGE
-                    ? "正在同步" : "正在备份") + "  ·  " + state.detail();
+            String action = switch (g.prefs.getInt(Backup.MODE, Backup.AUTO)) {
+                case Backup.RESTORE -> "正在恢复";
+                case Backup.MERGE -> "正在同步";
+                default -> "正在备份";
+            };
+            String text = action + "  ·  " + state.detail();
             if (!text.contentEquals(detail.getText())) detail.setText(text);
         }
         postDelayed(tick, 500);
@@ -153,13 +164,14 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             return;
         }
         boolean paused = g.prefs.getBoolean(Backup.PAUSE, false);
-        g.choose("相册备份", new String[]{"更换备份相册", paused ? "继续备份" : "暂停备份", "关闭备份"},
+        g.choose("相册备份", new String[]{"更换备份位置", paused ? "继续备份" : "暂停备份", "关闭备份"},
                 g.menuIcons(R.drawable.ic_backup_busy, paused ? R.drawable.ic_play
-                        : R.drawable.ic_stop, R.drawable.ic_close), i -> {
+                        : R.drawable.ic_stop, R.drawable.ic_close), null, 0, 2, i -> {
                     if (i == 0) choose(g, () -> {});
                     else if (i == 2) Backup.target(g, null);
                     else {
-                        g.prefs.edit().remove(Backup.MODE).putBoolean(Backup.PAUSE, !paused).apply();
+                        g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH)
+                                .putBoolean(Backup.PAUSE, !paused).apply();
                         Backup.changed(g);
                     }
                 });
@@ -188,48 +200,90 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
 
     // 首页会过滤空相册，管理列表始终以已保存的备份目录为准。
     private void showAlbums() {
+        BackupRestore.read(g, null, records -> {
+            if (isAttachedToWindow()) showAlbums(records);
+        });
+    }
+
+    private void showAlbums(java.util.Map<String, BackupRestore.Summary> records) {
         var paths = new java.util.ArrayList<>(Backup.albums(g.prefs));
         if (paths.isEmpty()) return;
         paths.sort(String.CASE_INSENSITIVE_ORDER);
         var dialog = g.sheet();
-        var body = g.sheetBody(dialog, "已启用备份的相册");
+        var panel = g.sheetBody(dialog, "备份相册");
+        var body = g.box(true);
+        panel.addView(body, -1, -2);
         for (String path : paths) {
+            var card = SheetMenu.group(g, body);
             var row = g.box(false);
-            row.setPadding(g.dp(20), g.dp(6), g.dp(6), g.dp(6));
-            var labels = g.box(true);
-            String name = g.prefs.getString("albumName:" + path, new java.io.File(path).getName());
-            var title = g.label(name, Screen.BODY, false);
-            title.setSingleLine();
-            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            labels.addView(title, -1, -2);
-            var location = g.label(path, Screen.CAPTION, false);
-            location.setTextColor(Screen.MUTED);
-            location.setPadding(0, g.dp(3), 0, 0);
-            labels.addView(location, -1, -2);
-            row.addView(labels, new LayoutParams(0, -2, 1));
-            var remove = g.button(R.drawable.ic_trash, "移除备份：" + path, () ->
+            row.setPadding(g.dp(16), g.dp(14), g.dp(4), g.dp(14));
+            row.addView(albumLabels(path), new LayoutParams(0, -2, 1));
+            var remove = g.button(R.drawable.ic_remove, "关闭备份：" + path, () ->
                     g.security.access(path, () -> {
                         if (!dialog.isShowing()) return;
                         Backup.disable(g, path);
-                        body.removeView(row);
+                        body.removeView(card);
                         if (body.getChildCount() == 0) dialog.dismiss();
                         g.toast("已关闭该相册备份，文件已保留");
                     }));
-            g.tint(remove, Screen.DANGER);
-            g.pad(remove, 14, 14);
+            g.tint(remove, Screen.MUTED);
+            g.pad(remove, 13, 13);
             row.addView(remove, g.dp(48), g.dp(48));
-            body.addView(row, -1, -2);
+            card.addView(row, -1, -2);
+
+            // 全部释放后首页可能已没有该相册，设置页仍保留恢复入口。
+            var released = records.get(Backup.source(g.prefs, path));
+            if (released == null || released.count() == 0) continue;
+            g.divider(card, 16);
+            var restore = g.box(false);
+            g.pad(restore, 16, 8);
+            restore.setMinimumHeight(g.dp(48));
+            var action = g.label(BackupRestore.LABEL, 15, true);
+            action.setTextColor(Screen.BLUE);
+            g.menuIcon(action, g.menuDrawable(R.drawable.ic_restore), false);
+            restore.addView(action, new LayoutParams(0, -2, 1));
+            var count = g.label(released.count() + " 项", Screen.CAPTION, false);
+            count.setTextColor(Screen.MUTED);
+            restore.addView(count);
+            g.feedback(restore);
+            g.taps.bind(restore, v -> g.security.access(path, () -> {
+                if (!dialog.isShowing()) return;
+                dialog.dismiss();
+                BackupRestore.confirm(g, path, released);
+            }));
+            card.addView(restore, -1, -2);
         }
-        g.showScrollable(dialog, body);
+        g.showScrollable(dialog, panel);
+    }
+
+    private LinearLayout albumLabels(String path) {
+        var labels = g.box(true);
+        var title = g.label(BackupAlbums.name(g.prefs, path), Screen.BODY, true);
+        title.setSingleLine();
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        labels.addView(title, -1, -2);
+        var location = g.label(path, Screen.CAPTION, false);
+        location.setTextColor(Screen.MUTED);
+        location.setPadding(0, g.dp(3), 0, g.dp(8));
+        location.setSingleLine();
+        location.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        labels.addView(location, -1, -2);
+        var status = g.label("", Screen.CAPTION, true);
+        new BackupCaption(g.prefs, status).bind(path, "");
+        labels.addView(status, -1, -2);
+        return labels;
     }
 
     private void messages() {
         var dialog = g.sheet();
         var body = g.sheetBody(dialog, "备份消息");
+        var list = SheetMenu.group(g, body);
         for (String line : Backup.messages(g.prefs).split("\n")) {
-            var text = g.label(line, 14, false);
-            g.pad(text, 18, 13);
-            body.addView(text);
+            var text = g.label(line, 15, false);
+            text.setLineSpacing(g.dp(3), 1);
+            g.pad(text, 16, 14);
+            if (list.getChildCount() > 0) g.divider(list, 16);
+            list.addView(text, -1, -2);
         }
         g.showScrollable(dialog, body);
     }

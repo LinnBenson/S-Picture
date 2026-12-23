@@ -99,26 +99,16 @@ final class AddressList {
 
         var footer = g.box(false);
         g.pad(footer, 16, 8);
-        var test = action("测试全部", Screen.ACTIVE, Screen.BLUE);
-        var add = action("添加地址", Screen.BLUE, android.graphics.Color.WHITE);
+        var test = SheetMenu.button(g, "测试全部", false, false);
+        var add = SheetMenu.button(g, "添加地址", true, false);
         footer.addView(test, new LinearLayout.LayoutParams(0, -2, 1));
         var lp = new LinearLayout.LayoutParams(0, -2, 1);
         lp.leftMargin = g.dp(12);
         footer.addView(add, lp);
-        body.addView(footer, -1, -2);
+        sheet.footer(footer);
         g.taps.bind(add, v -> edit(rows, items, -1));
         g.taps.bind(test, v -> test(sheet, rows, items, test));
         g.showScrollable(sheet, body);
-    }
-
-    private TextView action(String text, int background, int color) {
-        var button = g.label(text, 16, true);
-        button.setGravity(Gravity.CENTER);
-        button.setMinHeight(g.dp(48));
-        button.setBackground(g.shape(background, 14));
-        button.setTextColor(color);
-        g.feedback(button);
-        return button;
     }
 
     private void test(AppSheet sheet, LinearLayout rows, List<Endpoint> items, TextView button) {
@@ -222,7 +212,7 @@ final class AddressList {
             // 长列表可直接点选目标位置，无需跨屏拖动。
             String[] positions = new String[items.size()];
             for (int i = 0; i < items.size(); i++) positions[i] = "第 " + (i + 1) + " 位";
-            g.choose("移到", positions, i -> g.menuDrawable(R.drawable.ic_drag),
+            g.choose("调整优先级", positions, i -> g.menuDrawable(R.drawable.ic_drag),
                     target -> move(rows, items, index, target));
         });
         var drag = new AddressDrag(rows, row, target -> move(rows, items, index, target));

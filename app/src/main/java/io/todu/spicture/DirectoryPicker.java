@@ -106,12 +106,9 @@ final class DirectoryPicker {
             g.flex(content, folders(path, names));
         }
         if (!shares) {
-            var confirm = g.label("选择当前目录", 16, true);
-            confirm.setGravity(CENTER);
-            confirm.setTextColor(android.graphics.Color.WHITE);
-            confirm.setBackground(g.shape(Screen.BLUE, 16));
+            var confirm = SheetMenu.button(g, "选择此目录", true, false);
             g.taps.bind(confirm, v -> select.accept(path));
-            content.addView(confirm, -1, g.dp(48));
+            content.addView(confirm, -1, -2);
         }
         restore();
     }

@@ -383,6 +383,8 @@ public class Gallery extends Screen {
         root.postDelayed(cacheSweep, 3000);
         updates.start();
         started = true;
+        if (net.server != null && album != null && album.startsWith("net:"))
+            BackupJob.browsing(this, true);
         updatePreviewVisibility();
         net.setScanVisible(true);
         if (viewer != null) {
@@ -406,6 +408,7 @@ public class Gallery extends Screen {
     @Override
     protected void onStop() {
         started = false;
+        BackupJob.browsing(this, false);
         if (viewer != null) {
             viewer.pauseNeighbors();
             viewer.videoBackground(true);
@@ -501,7 +504,7 @@ public class Gallery extends Screen {
             return;
         }
         if (request == BackupRelease.REQUEST) {
-            if (release != null) release.finish();
+            if (release != null) release.result(result == RESULT_OK);
             if (result == RESULT_OK) reload();
             return;
         }
@@ -566,7 +569,7 @@ public class Gallery extends Screen {
         if (state.limited()) {
             choose(
                     state.label,
-                    new String[] {"调整可访问的照片和视频", "在系统设置中管理权限"},
+                    new String[] {"选择照片和视频", "系统权限设置"},
                     menuIcons(R.drawable.ic_photos, R.drawable.ic_settings),
                     i -> {
                         if (i == 0) ask();
@@ -587,7 +590,7 @@ public class Gallery extends Screen {
         } else {
             choose(
                     state.label,
-                    new String[] {"允许访问照片和视频", "在系统设置中管理权限"},
+                    new String[] {"允许访问照片和视频", "系统权限设置"},
                     menuIcons(R.drawable.ic_photos, R.drawable.ic_settings),
                     i -> {
                         if (i == 0) ask();
@@ -784,7 +787,7 @@ public class Gallery extends Screen {
         input.setHint(folder);
         input.setText(title(path));
         input.selectAll();
-        prompt("修改相册名称", input, "保存", () -> {
+        prompt("重命名相册", input, "保存", () -> {
             String name = input.getText().toString().trim();
             if (remote && networkNameTaken(name.isEmpty() ? folder : name, path)) {
                 input.setError("网络相册名称已存在");
@@ -844,10 +847,20 @@ public class Gallery extends Screen {
     }
 
     void options(String key) {
+        if (!key.equals(album) && Backup.albums(prefs).contains(key)) {
+            String current = album;
+            BackupRestore.read(this, key, records -> {
+                if (Objects.equals(current, album) && !settingsVisible && !selection.active)
+                    options(key, records.get(Backup.source(prefs, key)));
+            });
+        } else options(key, null);
+    }
+
+    private void options(String key, BackupRestore.Summary released) {
         boolean remote = key.startsWith("net:");
         View subfolders = remote ? new ScanRange(this, key).row : null;
-        String lock = security.locked(key) ? "解除相册锁" : "加锁";
-        String toggle = hidden(key) ? "在首页显示" : "从首页隐藏";
+        String lock = security.locked(key) ? "解除相册锁" : "锁定相册";
+        String toggle = hidden(key) ? "在首页显示" : "在首页隐藏";
         // 只有相册内的更多菜单提供内容排序，首页长按只管理相册。
         boolean inside = key.equals(album);
         record Entry(String name, int icon) {}
@@ -858,11 +871,11 @@ public class Gallery extends Screen {
         int editNetwork = remote ? entries.size() : -1;
         if (remote && inside) entries.add(new Entry(NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码",
                 R.drawable.ic_key));
-        else if (remote) entries.add(new Entry("修改配置", R.drawable.ic_settings));
+        else if (remote) entries.add(new Entry("编辑连接", R.drawable.ic_settings));
         int lockIndex = entries.size();
         entries.add(new Entry(lock, security.locked(key) ? R.drawable.ic_unlock : R.drawable.ic_lock));
         int rename = entries.size();
-        entries.add(new Entry("修改名称", R.drawable.ic_edit));
+        entries.add(new Entry("重命名", R.drawable.ic_edit));
         boolean stop = generating.active(key);
         int generate = remote && !inside ? entries.size() : -1;
         if (generate >= 0) entries.add(stop ? new Entry("停止生成缩略图", R.drawable.ic_stop)
@@ -876,6 +889,8 @@ public class Gallery extends Screen {
                 ? "关闭备份" : "启用备份", R.drawable.ic_backup_busy));
         int free = backup >= 0 && Backup.albums(prefs).contains(key) ? entries.size() : -1;
         if (free >= 0) entries.add(new Entry("释放已备份空间", R.drawable.ic_remove));
+        int restore = free >= 0 && released != null ? entries.size() : -1;
+        if (restore >= 0) entries.add(new Entry(BackupRestore.LABEL, R.drawable.ic_restore));
         int resetCover = entries.size();
         if (!inside && AlbumCovers.hasLocalCover(this, key))
             entries.add(new Entry("还原封面", R.drawable.ic_restore));
@@ -883,7 +898,7 @@ public class Gallery extends Screen {
                 title(key),
                 entries.stream().map(Entry::name).toArray(String[]::new),
                 i -> menuDrawable(entries.get(i).icon()),
-                subfolders, remote && !inside ? 1 : 0,
+                subfolders, remote && !inside ? 1 : 0, removeNetwork,
                 index -> {
                     if (remote && !inside && index == clearThumbnails) {
                         security.prompt(key, () -> generating.confirmClear(key, null));
@@ -905,6 +920,10 @@ public class Gallery extends Screen {
                     }
                     if (index == free) {
                         if (release == null) new BackupRelease(this, key).start();
+                        return;
+                    }
+                    if (index == restore) {
+                        BackupRestore.confirm(this, key, released);
                         return;
                     }
                     if (index == resetCover) {
@@ -1051,7 +1070,7 @@ public class Gallery extends Screen {
                                         choose(
                                                 "已删除",
                                                 new String[] {deletion.clearLabel()},
-                                                menuIcons(R.drawable.ic_trash),
+                                                menuIcons(R.drawable.ic_trash), null, 0, 0,
                                                 i -> deletion.clear())),
                         dp(48),
                         dp(48));

@@ -9,7 +9,7 @@ final class FolderActions {
         String name = AlbumFolders.name(path);
         String album = g.album;
         int token = g.net.generation;
-        g.choose(name, new String[]{"重置目录封面", "清除缩略图缓存", "重命名"},
+        g.choose(name, new String[]{"还原封面", "清除缩略图缓存", "重命名"},
                 g.menuIcons(R.drawable.ic_restore, R.drawable.ic_trash, R.drawable.ic_edit), index -> {
             if (token != g.net.generation || !album.equals(g.album)) return;
             if (index == 0) {
@@ -26,7 +26,7 @@ final class FolderActions {
             field.setSingleLine();
             field.setText(name);
             field.selectAll();
-            g.prompt("重命名目录", field, "确定", () -> {
+            g.prompt("重命名目录", field, "保存", () -> {
                 if (token != g.net.generation || !album.equals(g.album)) return true;
                 String next = field.getText().toString().trim();
                 if (next.equals(name)) return true;

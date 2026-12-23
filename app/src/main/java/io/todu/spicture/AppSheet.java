@@ -11,6 +11,11 @@ import com.google.android.material.bottomsheet.*;
 final class AppSheet extends BottomSheetDialog {
     private final Screen screen;
     private LinearLayout header;
+    private View footer;
+
+    void footer(View buttons) {
+        footer = buttons;
+    }
 
     AppSheet(Screen screen) {
         super(screen, com.google.android.material.R.style.Theme_Material3_Light_BottomSheetDialog);
@@ -49,7 +54,7 @@ final class AppSheet extends BottomSheetDialog {
     }
 
     LinearLayout body(String title) {
-        header = screen.panelHeader(title, "关闭弹层", this::cancel);
+        header = screen.panelHeader(title, "关闭", this::cancel);
         var body = screen.box(true);
         body.setPadding(0, 0, 0, screen.dp(8));
         return body;
@@ -65,8 +70,16 @@ final class AppSheet extends BottomSheetDialog {
         // 标题始终在滚动容器之外。目录选择器使用自己的列表，避免嵌套两层滚动。
         if (header != null) {
             var panelBody = screen.box(true);
+            var handle = new View(screen);
+            handle.setBackground(screen.shape(0xffccd6e2, 2));
+            var grip = new LinearLayout.LayoutParams(screen.dp(34), screen.dp(4));
+            grip.gravity = Gravity.CENTER_HORIZONTAL;
+            grip.topMargin = screen.dp(9);
+            panelBody.addView(handle, grip);
             panelBody.addView(header, -1, screen.dp(52));
-            panelBody.addView(content, -1, -2);
+            // 先为操作栏预留空间，长内容在标题和按钮之间滚动。
+            panelBody.addView(content, new LinearLayout.LayoutParams(-1, -2, footer == null ? 0 : 1));
+            if (footer != null) panelBody.addView(footer, -1, -2);
             content = panelBody;
         }
         setContentView(content);
@@ -80,6 +93,7 @@ final class AppSheet extends BottomSheetDialog {
         panel.setElevation(0);
         panel.setPadding(0, 0, 0, 0);
         show();
+        getWindow().setDimAmount(.36f);
         getWindow().setDecorFitsSystemWindows(false);
         // 在 Material 完成窗口挂载后从最外层分发，避免内部重新安装监听器覆盖键盘高度。
         View parent = findViewById(com.google.android.material.R.id.container);

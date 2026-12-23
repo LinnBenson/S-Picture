@@ -11,9 +11,39 @@ import android.os.Looper;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** 媒体事件只负责唤醒，断网时由系统等待网络。没有关联相册时不保留任务。 */
+/** 媒体事件只负责唤醒，断网时由系统等待网络。自动发现仅随备份目标启用。 */
 public final class BackupJob extends JobService {
-    private static final int WATCH = 8701, RUN = 8702;
+    private static final int WATCH = 8701, RUN = 8702, POLL = 8703;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final java.util.Set<Gallery> readers = new java.util.HashSet<>();
+    private static volatile boolean held;
+    private static boolean deferred, pollOnly;
+    private static BackupRun active;
+    private static Runnable resume;
+
+    // 异步中止备份连接与查询，连续切换相册共用一次恢复。
+    static void browsing(Gallery gallery, boolean visible) {
+        if (visible) {
+            if (!readers.add(gallery)) return;
+            if (resume != null) MAIN.removeCallbacks(resume);
+            held = true;
+            if (running) {
+                generation++;
+                if (active != null) active.cancel();
+                deferred = true;
+            }
+        } else if (readers.remove(gallery) && readers.isEmpty()) {
+            Context app = gallery.getApplicationContext();
+            resume = () -> {
+                held = false;
+                if (deferred) {
+                    deferred = false;
+                    enqueue(app);
+                }
+            };
+            MAIN.postDelayed(resume, 15000);
+        }
+    }
     private static final ExecutorService WORKER = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(), task -> new Thread(task, "AlbumBackup"));
     private static boolean running, again;
@@ -25,21 +55,42 @@ public final class BackupJob extends JobService {
         WORKER.execute(prepare);
     }
 
+    // 与释放操作共用单线程队列，关闭相册后不留下迟到的释放记录。
+    static void clearReleased(Context context, String source) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            try (var db = new BackupIndex(app)) {
+                db.clearReleased(source);
+            }
+        });
+    }
+
+    static void cancelRelease(Context context, String source, java.util.List<BackupIndex.Copy> files) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            try (var db = new BackupIndex(app)) {
+                db.cancelRelease(source, files);
+            }
+        });
+    }
+
     private static volatile int generation;
     private AtomicBoolean stopped;
 
     // 被强行停止后系统可能丢弃监听，仅在缺失时补登。
     static void ensure(Context context) {
-        if (Backup.enabled(Backup.prefs(context))
-                && context.getSystemService(JobScheduler.class).getPendingJob(WATCH) == null)
-            configure(context);
+        var prefs = Backup.prefs(context);
+        if (!Backup.enabled(prefs)) return;
+        var scheduler = context.getSystemService(JobScheduler.class);
+        if (scheduler.getPendingJob(POLL) == null || !Backup.albums(prefs).isEmpty()
+                && scheduler.getPendingJob(WATCH) == null) configure(context);
     }
 
-    private static void waiting(Context context, boolean all) {
+    private static void waiting(Context context) {
         var prefs = Backup.prefs(context);
         var edit = prefs.edit();
         for (String path : Backup.albums(prefs)) {
-            if (all || prefs.getInt(Backup.STATUS + path, Backup.WAIT) == Backup.BUSY)
+            if (prefs.getInt(Backup.STATUS + path, Backup.WAIT) == Backup.BUSY)
                 edit.remove(Backup.STATUS + path);
         }
         edit.apply();
@@ -47,29 +98,49 @@ public final class BackupJob extends JobService {
 
     static void configure(Context context) {
         generation++;
+        if (active != null) active.cancel();
         var scheduler = context.getSystemService(JobScheduler.class);
         if (!Backup.enabled(Backup.prefs(context))) {
             scheduler.cancel(WATCH);
+            scheduler.cancel(POLL);
+            deferred = false;
             again = false;
             scheduler.cancel(RUN);
             return;
         }
         // 保留已经登记的监听，避免设置变化时丢掉正在聚合的媒体事件。
-        if (scheduler.getPendingJob(WATCH) == null) watch(context);
+        if (Backup.albums(Backup.prefs(context)).isEmpty()) scheduler.cancel(WATCH);
+        else ensureWatch(context);
+        if (scheduler.getPendingJob(POLL) == null)
+            schedule(context, new JobInfo.Builder(POLL, new ComponentName(context, BackupJob.class))
+                    .setPeriodic(TimeUnit.HOURS.toMillis(1)).build());
         request(context);
+    }
+
+    static void ensureWatch(Context context) {
+        if (context.getSystemService(JobScheduler.class).getPendingJob(WATCH) == null) watch(context);
     }
 
     private static void watch(Context context) {
         var trigger = new JobInfo.TriggerContentUri(Uri.parse("content://media/"),
                 JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS);
         schedule(context, new JobInfo.Builder(WATCH, new ComponentName(context, BackupJob.class))
-                .addTriggerContentUri(trigger).setTriggerContentUpdateDelay(500)
-                .setTriggerContentMaxDelay(2000).build());
+                .addTriggerContentUri(trigger).setTriggerContentUpdateDelay(3000)
+                .setTriggerContentMaxDelay(15000).build());
     }
 
     static void request(Context context) {
+        pollOnly = false;
+        enqueue(context);
+    }
+
+    private static void enqueue(Context context) {
         var prefs = Backup.prefs(context);
         if (!Backup.enabled(prefs)) return;
+        if (held) {
+            deferred = true;
+            return;
+        }
         if (running) {
             again = true;
             return;
@@ -104,37 +175,55 @@ public final class BackupJob extends JobService {
     @Override public boolean onStartJob(JobParameters params) {
         var prefs = Backup.prefs(this);
         if (!Backup.enabled(prefs)) return false;
+        if (params.getJobId() == POLL) {
+            if (!running && BackupSync.due(prefs)
+                    && !deferred && getSystemService(JobScheduler.class).getPendingJob(RUN) == null) {
+                pollOnly = true;
+                enqueue(this);
+            }
+            return false;
+        }
         if (params.getJobId() == WATCH) {
             // 内容触发器只执行一次，先重新登记，传输期间的新变化合并到下一轮。
+            pollOnly = false;
             watch(this);
             // 已排队的任务启动后会读取最新清单，不替换它，也不重置断网或失败退避时间。
             if (!running && getSystemService(JobScheduler.class).getPendingJob(RUN) != null) return false;
-            if (!running) waiting(this, true);
             request(this);
             return false;
         }
+        if (held) {
+            deferred = true;
+            return false;
+        }
+        boolean probe = pollOnly;
+        pollOnly = false;
         running = true;
         again = false;
         int token = generation;
         AtomicBoolean cancel = stopped = new AtomicBoolean();
+        BackupRun run = active = new BackupRun(() -> held || cancel.get() || token != generation);
         WORKER.execute(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             boolean retry = false;
             try {
-                retry = new BackupSync(getApplicationContext(), () -> cancel.get() || token != generation).run();
+                retry = new BackupSync(getApplicationContext(), run).run(probe);
             } catch (Exception failure) {
-                if (!cancel.get() && token == generation) {
+                if (!held && !cancel.get() && token == generation) {
                     Backup.message(prefs, "备份中断，稍后重试", true);
                     retry = true;
                 }
             }
             boolean reschedule = retry;
-            new Handler(Looper.getMainLooper()).post(() -> {
+            MAIN.post(() -> {
                 if (cancel.get()) return;
+                active = null;
                 running = false;
-                waiting(this, false);
+                Backup.progress = null;
+                waiting(this);
                 jobFinished(params, reschedule && !again);
-                if (again) request(this);
+                if (!Backup.enabled(prefs)) configure(this);
+                else if (again) request(this);
             });
         });
         return true;
@@ -143,8 +232,11 @@ public final class BackupJob extends JobService {
     @Override public boolean onStopJob(JobParameters params) {
         if (params.getJobId() != RUN) return false;
         if (stopped != null) stopped.set(true);
-        waiting(this, false);
+        if (active != null) active.cancel();
+        active = null;
+        waiting(this);
         running = false;
+        Backup.progress = null;
         return Backup.enabled(Backup.prefs(this));
     }
 }

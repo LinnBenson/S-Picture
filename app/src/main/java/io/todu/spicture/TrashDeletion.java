@@ -76,10 +76,9 @@ final class TrashDeletion {
         }
         targets = List.copyOf(items);
         int total = targets.size();
-        String scope = all ? "回收站中所有可访问的" : viewer == null ? "已选的" : "当前的";
-        String text = "将彻底删除" + scope + " " + total + " 项，无法恢复。";
+        String text = "永久删除 " + total + " 项，无法恢复。";
         if (all && access != MediaAccess.FULL) text += "\n未授权的内容会保留。";
-        if (total > LIMIT) text += "\n分 " + ((total - 1) / LIMIT + 1) + " 批确认，已删除的内容无法撤销。";
+        if (total > LIMIT) text += "\n需分 " + ((total - 1) / LIMIT + 1) + " 批确认。";
         g.prompt(
                 all ? clearLabel() : "彻底删除？",
                 g.label(text, 16, false),

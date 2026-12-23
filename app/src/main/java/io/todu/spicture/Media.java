@@ -139,12 +139,26 @@ final class Media {
         return args;
     }
 
+    // 下载集合和系统扫描器返回的地址可能不同，备份索引统一使用媒体库的实际分类。
+    static Uri collection(String volume, int type) {
+        return switch (type) {
+            case MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.getContentUri(volume);
+            case MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.getContentUri(volume);
+            default -> MediaStore.Files.getContentUri(volume);
+        };
+    }
+
     static List<Media> read(ContentResolver resolver, String volumeName, Long since) {
         return read(resolver, volumeName, since, null);
     }
 
     // 备份只查已选目录，沿用相册的格式识别和媒体地址规则。
     static List<Media> read(ContentResolver resolver, String volumeName, Long since, String album) {
+        return read(resolver, volumeName, since, album, null);
+    }
+
+    static List<Media> read(ContentResolver resolver, String volumeName, Long since, String album,
+            BackupRun cancelled) {
         List<Media> result = new ArrayList<>();
         String[] fields = {
             "_id",
@@ -170,20 +184,17 @@ final class Media {
             args.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[]{album});
         }
         try (var c =
-                resolver.query(MediaStore.Files.getContentUri(volumeName), fields, args, null)) {
+                resolver.query(MediaStore.Files.getContentUri(volumeName), fields, args, cancelled == null ? null : cancelled.query)) {
             if (c == null) throw new IllegalStateException("媒体库查询失败");
             while (c.moveToNext()) {
+                if (cancelled != null && cancelled.getAsBoolean()) throw new android.os.OperationCanceledException();
                 if (c.isNull(1)) continue;
                 String name = c.getString(1);
                 String mime = MediaFormats.resolve(name, c.getString(3));
                 if (mime == null) continue;
                 String volume = c.getString(12);
                 // 文件扩展名和媒体库分类可能不一致，操作地址必须使用系统实际登记的集合。
-                Uri base = switch (c.getInt(15)) {
-                    case MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.getContentUri(volume);
-                    case MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.getContentUri(volume);
-                    default -> MediaStore.Files.getContentUri(volume);
-                };
+                Uri base = collection(volume, c.getInt(15));
                 boolean rotate = c.getInt(11) % 180 != 0;
                 long taken = c.getLong(4);
                 Media item =

@@ -28,7 +28,7 @@ final class BackupRelease {
     }
 
     private String source() {
-        return g.prefs.getString(Backup.SESSION, "") + ":" + g.prefs.getString("backupSource:" + path, "");
+        return Backup.source(g.prefs, path);
     }
 
     private String name() {
@@ -150,9 +150,9 @@ final class BackupRelease {
 
     private void confirm() {
         long bytes = verified.stream().mapToLong(BackupIndex.Copy::size).sum();
-        String text = "将永久删除本机「" + name + "」中已核对的 " + verified.size()
-                + " 项，约 " + Formatter.formatFileSize(g, bytes) + "。服务器副本保留。";
-        if (verified.size() == LIMIT) text += "\n本次最多释放 2000 项。";
+        String text = "「" + name + "」已核对 " + verified.size() + " 项，约 "
+                + Formatter.formatFileSize(g, bytes) + "。\n永久删除本机文件，保留服务器副本。";
+        if (verified.size() == LIMIT) text += "\n每次最多释放 2000 项。";
         g.prompt("释放已备份空间？", g.label(text, 16, false), "彻底删除", () -> {
             if (!current() || BackupJob.releasing != null) fail("相册状态已变化，请重试");
             else {
@@ -183,7 +183,7 @@ final class BackupRelease {
                 uris.add(item.uri);
             }
             PendingIntent request = MediaStore.createDeleteRequest(g.getContentResolver(), uris);
-            db.forget(source, verified);
+            db.release(source, verified, checkedEntries);
             g.runOnUiThread(() -> submit(request));
         } catch (Exception failure) {
             g.runOnUiThread(() -> fail("无法确认本机文件，请重试"));
@@ -196,6 +196,7 @@ final class BackupRelease {
             if (!current()) throw new IOException();
             g.startIntentSenderForResult(request.getIntentSender(), REQUEST, null, 0, 0, 0);
         } catch (Exception failure) {
+            BackupJob.cancelRelease(g, source, verified);
             fail("无法提交删除请求");
         }
     }
@@ -205,11 +206,18 @@ final class BackupRelease {
         finish();
     }
 
+    void result(boolean deleted) {
+        if (!deleted) BackupJob.cancelRelease(g, source, verified);
+        finish();
+    }
+
     void finish() {
         if (cancelled) return;
         cancelled = true;
         g.release = null;
         if (reserved) {
+            // 用户取消系统删除时，需要重新登记仍在本机的文件。
+            g.prefs.edit().remove(Backup.STATUS + path).apply();
             BackupJob.releasing = null;
             BackupJob.request(g);
         }

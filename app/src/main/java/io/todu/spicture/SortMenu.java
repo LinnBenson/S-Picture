@@ -31,11 +31,12 @@ final class SortMenu {
     }
 
     private void present() {
-        var body = g.sheetBody(dialog, album == null ? "相册排序" : "相册内排序");
+        var panel = g.sheetBody(dialog, album == null ? "相册排序" : "排序方式");
+        var body = SheetMenu.group(g, panel);
         row(body, OLDEST, NEWEST, NEWEST);
         row(body, NAME_ASC, NAME_DESC, NAME_ASC);
         if (album == null) manualRow(body);
-        g.showScrollable(dialog, body);
+        g.showScrollable(dialog, panel);
     }
 
     private void manualRow(LinearLayout body) {

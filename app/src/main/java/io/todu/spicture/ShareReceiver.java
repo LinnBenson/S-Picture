@@ -39,7 +39,7 @@ public final class ShareReceiver extends Gallery {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     body.removeView(loading);
-                    populate(body, networks);
+                    populate(SheetMenu.group(this, body), networks);
                 });
             } catch (Exception failure) {
                 runOnUiThread(() -> {
@@ -111,24 +111,22 @@ public final class ShareReceiver extends Gallery {
     }
 
     private void add(LinearLayout body, String name, int icon, Runnable action) {
-        var row = label(name, 16, false);
-        menuIcon(row, menuDrawable(icon), false);
-        styleMenuItem(row);
+        var row = SheetMenu.row(this, name, menuDrawable(icon), false);
         taps.bind(row, v -> action.run());
         body.addView(row, -1, -2);
     }
 
     private void select(String path) {
         var transfer = new AlbumTransfer(this, items, false);
-        if (path.startsWith("DCIM/") || (!videos && path.startsWith("Pictures/"))
-                || (!photos && path.startsWith("Movies/"))) transfer.toLocal(path);
+        if (MediaDestination.mediaFolder(path, photos, videos)
+                || android.os.Environment.isExternalStorageManager()) transfer.toLocal(path);
         else transfer.pickFolder(path, volumes.get(path));
     }
 
-    void save(Media item, String path, InputStream input, TransferBytes bytes) {
+    void save(Media item, String path, InputStream input, TransferBytes bytes) throws Exception {
         String volume = path == null ? MediaStore.VOLUME_EXTERNAL_PRIMARY : volumes.get(path);
         if (path == null) path = item.video() ? VIDEOS : PHOTOS;
-        new Actions(this, item).copy(path, input, bytes, false, volume);
+        MediaDestination.save(this, item, path, volume, input, bytes, false);
     }
 
     // 少数云端提供方只给流。选定目标后才暂存，取到实际长度后仍走原有完整性检查。

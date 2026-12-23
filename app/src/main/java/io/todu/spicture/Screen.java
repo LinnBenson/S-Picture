@@ -288,20 +288,23 @@ abstract class Screen extends Activity {
 
     GradientDrawable panelBackground() {
         var surface = shape(Color.WHITE, 0);
-        float r = dp(22);
+        float r = dp(26);
         surface.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
         return surface;
     }
 
     LinearLayout panelHeader(String title, String closeLabel, Runnable close) {
         var header = box(false);
-        header.setPadding(dp(20), 0, dp(6), 0);
+        header.setPadding(dp(20), 0, dp(8), 0);
         var heading = label(title, SECTION, true);
         heading.setAccessibilityHeading(true);
         heading.setMaxLines(1);
         heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
         flex(header, heading);
-        header.addView(button(R.drawable.ic_down, closeLabel, close), dp(48), dp(48));
+        var dismiss = button(R.drawable.ic_down, closeLabel, close);
+        pad(dismiss, 14, 14);
+        tint(dismiss, MUTED);
+        header.addView(dismiss, dp(48), dp(48));
         return header;
     }
 
@@ -314,51 +317,47 @@ abstract class Screen extends Activity {
     }
 
     // 表单、指纹确认和诊断共用相同退出语义。校验不通过时保留输入。
-    void prompt(
+    AppSheet prompt(
             String title,
             View content,
             String positive,
             java.util.function.BooleanSupplier confirm,
             Runnable cancel) {
-        prompt(title, content, positive, confirm, cancel, null, null);
+        return prompt(title, content, positive, confirm, cancel, null, null);
     }
 
-    void prompt(String title, View content, String positive,
+    AppSheet prompt(String title, View content, String positive,
             java.util.function.BooleanSupplier confirm, Runnable cancel,
             String extra, java.util.function.BooleanSupplier extraAction) {
         var dialog = sheet();
         var body = sheetBody(dialog, title);
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(dp(16), dp(4), dp(16), dp(8));
-        if (content instanceof TextView textContent) {
-            textContent.setTextColor(INK);
-            textContent.setTextSize(16);
-            textContent.setMinHeight(dp(48));
+        if (content instanceof TextView text && !(text instanceof EditText)
+                && !(text instanceof CompoundButton)) {
+            text.setTextColor(MUTED);
+            text.setTextSize(BODY);
+            text.setLineSpacing(dp(4), 1);
+            pad(text, 4, 4);
+        } else {
+            pad(content, 14, 10);
+            content.setBackground(shape(BG, 14));
+            content.setMinimumHeight(dp(52));
         }
-        pad(content, 12, 10);
-        content.setBackground(shape(BG, 14));
         body.addView(content, lp);
         var buttons = box(false);
-        pad(buttons, 12, 0);
-        promptButton(buttons, "取消", dialog::cancel);
-        promptButton(buttons, positive, () -> {
-            if (confirm.getAsBoolean()) dialog.dismiss();
-        });
-        if (extra != null) promptButton(buttons, extra, () -> {
+        buttons.setPadding(dp(16), dp(4), dp(16), dp(12));
+        SheetMenu.addButton(this, buttons, "取消", false, dialog::cancel);
+        if (extra != null) SheetMenu.addButton(this, buttons, extra, false, () -> {
             if (extraAction.getAsBoolean()) dialog.dismiss();
         });
-        body.addView(buttons, -1, dp(52));
+        SheetMenu.addButton(this, buttons, positive, true, () -> {
+            if (confirm.getAsBoolean()) dialog.dismiss();
+        });
+        dialog.footer(buttons);
         if (cancel != null) dialog.setOnCancelListener(d -> cancel.run());
         showScrollable(dialog, body);
-    }
-
-    private void promptButton(LinearLayout buttons, String title, Runnable action) {
-        var text = label(title, 16, true);
-        text.setTextColor(title.equals("彻底删除") ? DANGER : BLUE);
-        text.setGravity(CENTER);
-        feedback(text);
-        taps.bind(text, v -> action.run());
-        flex(buttons, text);
+        return dialog;
     }
 
     void sortSheet(
@@ -376,25 +375,18 @@ abstract class Screen extends Activity {
             boolean editLast) {
         var dialog = sheet();
         var body = sheetBody(dialog, title);
-        var card = box(true);
-        card.setBackground(shape(Color.WHITE, CARD_RADIUS));
-        pad(card, 4, 4);
-        var lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(dp(GUTTER), dp(4), dp(GUTTER), 0);
-        body.addView(card, lp);
+        var card = SheetMenu.group(this, body);
         for (int i = 0; i < names.length; i++) {
             int index = i;
             boolean checked = i == selected;
             var option = label(names[i], BODY, checked);
             option.setSelected(checked);
-            option.setMinHeight(dp(52));
-            pad(option, 14, 10);
+            styleMenuItem(option);
             if (checked) {
                 option.setTextColor(BLUE);
                 option.setBackground(shape(ACTIVE, 14));
             }
             menuIcon(option, menuDrawable(icons.applyAsInt(i)), checked);
-            feedback(option);
             taps.bind(
                     option,
                     v -> {
@@ -452,7 +444,7 @@ abstract class Screen extends Activity {
         Drawable check = checked ? menuDrawable(R.drawable.ic_check) : null;
         if (check != null) check.setBounds(0, 0, size, size);
         label.setCompoundDrawablesRelative(icon, null, check, null);
-        label.setCompoundDrawablePadding(dp(10));
+        label.setCompoundDrawablePadding(dp(14));
     }
 
     IntFunction<Drawable> menuIcons(int... resources) {
@@ -466,41 +458,45 @@ abstract class Screen extends Activity {
 
     // 带当前值的操作行与普通菜单项共用文字边距和最小触控高度。
     void styleMenuItem(View item) {
-        pad(item, 22, 14);
-        item.setMinimumHeight(dp(56));
+        pad(item, 16, 11);
+        item.setMinimumHeight(dp(52));
         feedback(item);
     }
 
     void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
             java.util.function.IntConsumer action) {
 
-        choose(title, options, icons, extra, 0, action);
+        choose(title, options, icons, extra, 0, -1, action);
     }
 
     // 自定义行只占显示位置，不改变菜单操作的索引。
     void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
-            int extraIndex, java.util.function.IntConsumer action) {
+            int extraIndex, int dangerIndex, java.util.function.IntConsumer action) {
         var dialog = sheet();
         LinearLayout body = sheetBody(dialog, title);
+        var group = SheetMenu.group(this, body);
         for (int i = 0; i < options.length; i++) {
             int index = i;
-            TextView item = label(options[i], 16, false);
-            menuIcon(item, icons.apply(i), false);
-            styleMenuItem(item);
+            var item = SheetMenu.row(this, options[i], icons.apply(i), i == dangerIndex);
             taps.bind(
                     item,
                     v -> {
                         dialog.dismiss();
                         action.accept(index);
                     });
-            body.addView(item, -1, -2);
+            var section = i == dangerIndex && options.length > 1 ? SheetMenu.group(this, body) : group;
+            section.addView(item, -1, -2);
         }
         if (extra != null && extra.isClickable()) {
             styleMenuItem(extra);
-            body.addView(extra, extraIndex, new LinearLayout.LayoutParams(-1, -2));
+            group.addView(extra, extraIndex, new LinearLayout.LayoutParams(-1, -2));
         } else if (extra != null) {
             var params = new LinearLayout.LayoutParams(-1, -2);
-            params.setMargins(dp(18), 0, dp(8), 0);
+            params.setMargins(dp(20), dp(4), dp(20), dp(10));
+            if (extra instanceof TextView hint) {
+                hint.setTextColor(MUTED);
+                hint.setLineSpacing(dp(3), 1);
+            }
             body.addView(extra, extraIndex, params);
         }
         showScrollable(dialog, body);

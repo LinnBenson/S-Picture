@@ -447,7 +447,7 @@ final class Network {
                     if (login == null) return;
                     String albumKey = key;
                     if (original != null && hadPassword && login.identity == null && login.password.isEmpty()) {
-                        g.prompt("清除已保存的登录信息？", g.label("保存后将使用空密码连接。", 16, false),
+                        g.prompt("改用空密码？", g.label("已保存的登录信息会被清除。", 16, false),
                                 "使用空密码", () -> {
                                     saveAlbum(albumKey, label, data, login, range.depth, original);
                                     return true;
@@ -615,6 +615,7 @@ final class Network {
 
     // 先切换到相册页，返回时沿用相册关闭逻辑使未完成的请求失效。
     private void beginAlbum(String key) {
+        BackupJob.browsing(g, g.foreground());
         g.generating.stopAll();
         display.reset();
         folderPreview.enter();
@@ -821,6 +822,18 @@ final class Network {
                     diagnostic.setTextColor(Screen.MUTED);
                     diagnostic.setTextIsSelectable(true);
                     g.pad(diagnostic, 20, 12);
+                    diagnostic.setVisibility(View.GONE);
+                    var details = g.label("查看详情", 15, true);
+                    details.setTextColor(Screen.BLUE);
+                    g.pad(details, 20, 0);
+                    details.setMinHeight(g.dp(48));
+                    g.feedback(details);
+                    g.taps.bind(details, v -> {
+                        boolean show = diagnostic.getVisibility() != View.VISIBLE;
+                        diagnostic.setVisibility(show ? View.VISIBLE : View.GONE);
+                        details.setText(show ? "收起详情" : "查看详情");
+                    });
+                    body.addView(details, -1, -2);
                     body.addView(diagnostic, -1, -2);
                     g.showScrollable(dialog, body);
                 });
@@ -1441,11 +1454,11 @@ final class Network {
         };
         String target = items.size() == 1 ? "「" + items.get(0).remote.substring(dir.length()) + "」" : "选中的 " + items.size() + " 项";
         String messageText = encrypted
-                ? target + "已加密。删除后无法恢复服务器原件，取消则保留两份。"
+                ? target + "已加密。删除服务器原件后无法恢复，取消可保留两份。"
                 : copied
-                ? target + "已复制到" + destination + "。\n确认后将永久删除服务器原件，取消则保留两份。"
-                : "将从服务器删除" + target + "，不会移入本机回收站，无法在应用内恢复。";
-        g.prompt(copied ? "完成移动" : "删除服务器原件？",
+                ? target + "已复制到" + destination + "。\n删除原件后无法恢复，取消可保留两份。"
+                : target + "不会移入本机回收站，无法在应用内恢复。";
+        g.prompt("删除服务器原件？",
                 g.label(messageText, 16, false),
                 "彻底删除", () -> {
                     remove.run();
@@ -1519,6 +1532,7 @@ final class Network {
     }
 
     void close() {
+        BackupJob.browsing(g, false);
         display.reset();
         folderPreview.enter();
         readingAlbum = null;

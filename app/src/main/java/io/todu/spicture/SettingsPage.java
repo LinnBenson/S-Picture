@@ -201,6 +201,8 @@ final class SettingsPage {
         TextView permission = pane.findViewWithTag(MediaAccess.class);
         if (permission != null) permission.setText(options.accessLabel());
         MediaManagement.refresh(g);
+        TextView files = pane.findViewWithTag(FileAccess.class);
+        if (files != null) files.setText(FileAccess.status());
     }
 
     // 旧页只参与绘制，不再接收点击。快速切换时先清理上一轮过渡。

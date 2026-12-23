@@ -10,10 +10,44 @@ final class BackupTarget implements AutoCloseable {
     private final Context context;
     final String key, data, root;
     private Server server;
+    private final BackupRun run;
     private Exception connectionFailure;
+    private final Set<String> written = new HashSet<>();
     private final Set<String> folders = new HashSet<>();
 
+    private final Map<String, Long> times = new HashMap<>();
+
+    Map<String, Long> directories() throws Exception {
+        connect();
+        return times;
+    }
+
+    private static final java.util.regex.Pattern INVALID =
+            java.util.regex.Pattern.compile("[<>:\"|?*]");
+
+    private void record(List<Server.Entry> entries) {
+        times.clear();
+        for (var entry : entries) {
+            String name = entry.name();
+            if (entry.directory() && server.validFolderName(name)
+                    && !INVALID.matcher(name).find() && !name.endsWith(".") && name.equals(name.trim()))
+                times.put(name, entry.time());
+        }
+    }
+
+    void refreshTimes() throws Exception {
+        if (written.isEmpty()) return;
+        // 只更新本轮写过的目录，其他目录在传输期间发生的变化留到下次检查。
+        for (var entry : server.list(root))
+            if (entry.directory() && written.contains(entry.name())) times.put(entry.name(), entry.time());
+    }
+
     BackupTarget(Context context, String key) throws Exception {
+        this(context, key, null);
+    }
+
+    BackupTarget(Context context, String key, BackupRun run) throws Exception {
+        this.run = run;
         this.context = context;
         this.key = key;
         data = Backup.prefs(context).getString(key, "");
@@ -21,6 +55,7 @@ final class BackupTarget implements AutoCloseable {
     }
 
     private Server connect() throws Exception {
+        if (run != null && run.getAsBoolean()) throw new java.io.InterruptedIOException();
         if (server != null) return server;
         // 同一轮所有相册共用目标。地址全部失败后交给系统退避，避免逐相册重复等待连接超时。
         if (connectionFailure != null) throw connectionFailure;
@@ -38,9 +73,14 @@ final class BackupTarget implements AutoCloseable {
         if (login == null) throw new IOException("请在网络相册中保存登录信息");
         var candidate = new Server(AddressList.read(config), config.optBoolean(5, false));
         try {
+            if (run != null) {
+                run.server = candidate;
+                if (run.getAsBoolean()) throw new java.io.InterruptedIOException();
+            }
             var entries = candidate.openBackup(context, config.getBoolean(0), config.getString(2), login, root);
             for (var entry : entries) if (entry.directory()) folders.add(entry.name());
             server = candidate;
+            record(entries);
             return server;
         } catch (Exception failure) {
             candidate.close();
@@ -54,9 +94,14 @@ final class BackupTarget implements AutoCloseable {
         if (!connection.validFolderName(name)) throw new IOException();
         if (folders.contains(old)) {
             connection.renameFolder(root, root + old + "/", name);
+            written.add(name);
             folders.remove(old);
             folders.add(name);
-        } else if (!folders.contains(name)) throw new IOException();
+        }
+    }
+
+    void markWritten(String name) {
+        written.add(name);
     }
 
     Folder open(String name) throws Exception {
@@ -70,6 +115,7 @@ final class BackupTarget implements AutoCloseable {
         if (create && !allowCreate) throw new IOException();
         if (create) {
             connection.createFolder(root, name);
+            written.add(name);
             folders.add(name);
         }
         String path = root + name + "/";
@@ -97,21 +143,29 @@ final class BackupTarget implements AutoCloseable {
             return entry != null && !entry.directory();
         }
 
+        List<Media> released(Set<String> names) {
+            var result = new ArrayList<Media>();
+            for (String name : names) addMedia(result, files.get(name));
+            return result;
+        }
+
         List<Media> remoteOnly(Set<String> local) {
             var result = new ArrayList<Media>();
-            for (var entry : files.values()) {
-                if (entry.directory() || local.contains(entry.name()) || !server.validFolderName(entry.name()))
-                    continue;
-                var item = DirectoryScan.media("", path, entry);
-                if (item != null) result.add(item);
-            }
+            for (var entry : files.values())
+                if (!local.contains(entry.name())) addMedia(result, entry);
             return result;
+        }
+
+        private void addMedia(List<Media> result, Server.Entry entry) {
+            if (entry == null || entry.directory() || !server.validFolderName(entry.name())) return;
+            var item = DirectoryScan.media("", path, entry);
+            if (item != null) result.add(item);
         }
 
         android.net.Uri download(Media item, String album, String volume, TransferBytes bytes,
                 TransferRead read) throws Exception {
             try (var input = read.open(server, item)) {
-                return Actions.copy(context.getContentResolver(), item, album, input, bytes, false, volume);
+                return MediaDestination.save(context, item, album, volume, input, bytes, true);
             }
         }
 

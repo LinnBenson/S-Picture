@@ -15,7 +15,7 @@ final class Backup {
     static final String ALBUMS = "backupAlbums", SESSION = "backupSession";
     private static final int MESSAGE_LIMIT = 100;
     static final String MESSAGES = "backupMessages", UNREAD_ERROR = "backupUnreadError";
-    static final int AUTO = 0, CHECK = 1, MERGE = 2;
+    static final int AUTO = 0, CHECK = 1, MERGE = 2, RESTORE = 3;
     static final String MODE = "backupMode";
     static final String RESUME = "backupResume:";
     static final String STATUS = "backupStatus:";
@@ -33,15 +33,26 @@ final class Backup {
         return prefs.getStringSet(ALBUMS, Set.of());
     }
 
+    static String source(SharedPreferences prefs, String path) {
+        return prefs.getString(SESSION, "") + ":" + prefs.getString("backupSource:" + path, "");
+    }
+
+    static boolean discover(SharedPreferences prefs) {
+        return prefs.getString(SESSION, "").equals(prefs.getString("backupDiscovery", null));
+    }
+
     static boolean enabled(SharedPreferences prefs) {
-        return prefs.contains(TARGET) && !prefs.getBoolean(PAUSE, false) && !albums(prefs).isEmpty();
+        return prefs.contains(TARGET) && !prefs.getBoolean(PAUSE, false) &&
+                (discover(prefs) || !albums(prefs).isEmpty() || prefs.getInt(MODE, AUTO) == MERGE);
     }
 
     static void target(Context context, String key) {
         var prefs = prefs(context);
-        var edit = prefs.edit().putString(TARGET, key).remove(PAUSE).remove(MODE);
-        if (!java.util.Objects.equals(key, prefs.getString(TARGET, null)))
-            edit.putString(SESSION, UUID.randomUUID().toString());
+        var edit = prefs.edit().putString(TARGET, key).remove(PAUSE).remove(MODE).remove(BackupRestore.PATH);
+        if (!java.util.Objects.equals(key, prefs.getString(TARGET, null))) {
+            if (prefs.contains(TARGET)) BackupJob.clearReleased(context, null);
+            edit.putString(SESSION, UUID.randomUUID().toString()).remove("backupDiscovery");
+        }
         if (key == null) edit.remove(ALBUMS);
         edit.apply();
         changed(context);
@@ -55,13 +66,14 @@ final class Backup {
             return;
         }
         var media = g.albums.get(path);
-        var edit = g.prefs.edit().remove(MODE);
+        var edit = g.prefs.edit().remove(MODE).remove(BackupRestore.PATH);
         if (media != null && !media.isEmpty())
             edit.putString("backupVolume:" + path,
                     android.provider.MediaStore.getVolumeName(media.get(0).uri));
         // 同一目标重新启用时沿用成功记录，但不追溯停用期间的删除和文件改名。
         String source = "backupSource:" + path;
         if (!g.prefs.contains(source)) edit.putString(source, UUID.randomUUID().toString());
+        BackupAlbums.exclusion(g.prefs, edit, path, false);
         edit.putStringSet(ALBUMS, selected).remove(STATUS + path).apply();
         changed(g);
         g.render();
@@ -73,7 +85,10 @@ final class Backup {
         if (!selected.remove(path)) return;
         var edit = g.prefs.edit().putStringSet(ALBUMS, selected).remove(STATUS + path)
                 .putString(RESUME + path, UUID.randomUUID().toString());
-        if (selected.isEmpty()) edit.remove(MODE);
+        BackupAlbums.exclusion(g.prefs, edit, path, true);
+        BackupJob.clearReleased(g, source(g.prefs, path));
+        if (selected.isEmpty() || path.equals(g.prefs.getString(BackupRestore.PATH, null)))
+            edit.remove(MODE).remove(BackupRestore.PATH);
         edit.apply();
         changed(g);
     }
@@ -101,10 +116,14 @@ final class Backup {
         if (mode == MERGE) {
             String target = g.prefs.getString(TARGET, null);
             var selected = albums(g.prefs);
-            if (target == null || selected.isEmpty()) return;
-            String text = "将本机 " + selected.size() + " 个相册与「" + g.title(target)
-                    + "」双向同步。两端补齐缺少的文件，大小不同或本机已编辑时以本机为准。";
-            g.prompt("同步相册？", g.label(text, 16, false), "开始同步", () -> {
+            if (target == null) return;
+            var details = g.box(true);
+            SheetMenu.detail(g, details, R.drawable.ic_cloud, "与「" + g.title(target) + "」双向同步，跳过已释放的文件。");
+            SheetMenu.detail(g, details, R.drawable.ic_folder,
+                    "新相册存入 DCIM/S Picture 并自动备份。已关闭备份的相册会跳过。");
+            SheetMenu.detail(g, details, R.drawable.ic_edit, "同名文件大小不同或在本机编辑过，以本机为准。");
+            SheetMenu.detail(g, details, R.drawable.ic_trash, "本机删除文件时，服务器副本也可能被删除。");
+            g.prompt("同步相册？", details, "开始同步", () -> {
                 if (!target.equals(g.prefs.getString(TARGET, null)) || !selected.equals(albums(g.prefs))
                         || BackupJob.releasing != null) g.toast("备份状态已变化，请重试");
                 else if (allowManual(g)) enqueue(g, MERGE);
@@ -116,7 +135,7 @@ final class Backup {
     }
 
     private static void enqueue(Gallery g, int mode) {
-        g.prefs.edit().putInt(MODE, mode).remove(PAUSE).apply();
+        g.prefs.edit().putInt(MODE, mode).remove(PAUSE).remove(BackupRestore.PATH).apply();
         changed(g);
     }
 
@@ -149,6 +168,10 @@ final class Backup {
         else if (position >= MESSAGE_LIMIT) edit.remove(UNREAD_ERROR);
         else if (position > 0) edit.putInt(UNREAD_ERROR, position + 1);
         edit.apply();
+    }
+
+    static synchronized void clearMessages(SharedPreferences prefs) {
+        prefs.edit().remove(MESSAGES).remove(UNREAD_ERROR).apply();
     }
 
     static synchronized String messages(SharedPreferences prefs) {

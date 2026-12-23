@@ -21,6 +21,7 @@ final class AlbumTransfer {
     private final boolean move;
     private final boolean fromNetwork;
     private Uri tree;
+    private String targetVolume;
     private boolean upload;
     private final AppSheet dialog;
     private final TextView status, phase;
@@ -130,6 +131,15 @@ final class AlbumTransfer {
     }
 
     void toLocal(String path) {
+        if (path != null && !(g instanceof ShareReceiver)) {
+            var album = g.albums.get(path);
+            if (album == null || album.isEmpty()) {
+                g.toast("目标相册已变更，请重新选择");
+                return;
+            }
+            targetVolume = MediaStore.getVolumeName(album.get(0).uri);
+            targetLabel = "「" + g.title(path) + "」";
+        }
         upload = false;
         start(path, null);
     }
@@ -304,7 +314,7 @@ final class AlbumTransfer {
                             folder, read.signal);
                     return;
                 }
-                if (fromNetwork || writer != null)
+                if (fromNetwork || writer != null || (move && destination != null))
                     bytes.network(writer != null && writer.smbTarget(), move, read::abort);
                 if (!fromNetwork && writer != null && writer.smbTarget()) bytes.localSmb(width, limits.smbUpload());
                 bytes.check();
@@ -315,7 +325,7 @@ final class AlbumTransfer {
                     else if (folder != null) folder.copy(item, input, bytes);
                     else if (g instanceof ShareReceiver receiver)
                         receiver.save(item, destination, input, bytes);
-                    else new Actions(g, item).copy(destination, input, bytes);
+                    else MediaDestination.save(g, item, destination, targetVolume, input, bytes, false);
                 }
             });
         } finally {

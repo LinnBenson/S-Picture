@@ -57,7 +57,7 @@ final class MediaManagement {
             return;
         }
         if (enabled(g) && !originalAllowed(g)) {
-            g.choose("媒体管理权限", new String[]{"允许读取照片位置信息", "管理系统授权"},
+            g.choose("媒体管理权限", new String[]{"允许读取照片位置", "系统权限设置"},
                     g.menuIcons(R.drawable.ic_location, R.drawable.ic_settings),
                     index -> {
                         if (index == 0) {

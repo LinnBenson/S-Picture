@@ -66,8 +66,8 @@ final class AlbumPasswordDialog extends Dialog {
         body.addView(error, -1, -2);
         var actions = g.box(false);
         actions.setPadding(0, g.dp(18), 0, 0);
-        cancel = action("取消", false);
-        submit = action(setup ? "保存" : "验证", true);
+        cancel = SheetMenu.button(g, "取消", false, false);
+        submit = SheetMenu.button(g, setup ? "保存" : "验证", true, false);
         actions.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
         actions.addView(new Space(g), g.dp(12), 1);
         actions.addView(submit, new LinearLayout.LayoutParams(0, -2, 1));
@@ -107,15 +107,6 @@ final class AlbumPasswordDialog extends Dialog {
         input.setOnFocusChangeListener((v, focused) ->
                 background.setStroke(g.dp(1), focused ? Screen.BLUE : Screen.FAINT));
         return input;
-    }
-
-    private TextView action(String label, boolean primary) {
-        var view = g.label(label, 16, true);
-        view.setGravity(Gravity.CENTER);
-        view.setMinHeight(g.dp(48));
-        view.setTextColor(primary ? Color.WHITE : Screen.BLUE);
-        view.setBackground(g.shape(primary ? Screen.BLUE : Screen.ACTIVE, 16));
-        return view;
     }
 
     void open(Runnable confirm) {

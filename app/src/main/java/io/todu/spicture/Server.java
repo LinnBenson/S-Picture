@@ -619,7 +619,13 @@ final class Server implements AutoCloseable {
         if (session != null) session.disconnect();
     }
 
-    // 仅限目录选择器创建的独立目标会话。关闭传输连接不占用主线程。
+    // 浏览抢占时禁止备份继续尝试备用地址。
+    void abortBackup() {
+        closed = true;
+        abortTransfer();
+    }
+
+    // 只用于独占连接，关闭传输不占用主线程。
     void abortTransfer() {
         ReadCancellation.closeAsync(() -> {
             cancelListing();

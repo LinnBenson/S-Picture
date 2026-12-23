@@ -477,7 +477,7 @@ final class PhotoEditor {
         if (closed || saving || !stage.edit.changed()) return;
         boolean replace = canReplace();
         String dest = EditedPhoto.destination(item);
-        String copy = item.live() ? "另存为静态图片" : "另存为副本";
+        String copy = item.live() ? "另存为静态图片" : "保存副本";
         var choices = new java.util.ArrayList<String>();
         choices.add(copy);
         if (replace) choices.add("覆盖原片");
@@ -490,10 +490,11 @@ final class PhotoEditor {
         if (item.remote != null || !dest.equals(item.path))
             note += (note.isEmpty() ? "" : "\n") + "副本保存到本机 " + dest;
         if (g.security.locked(g.album) && !g.security.locked(dest))
-            note += (note.isEmpty() ? "" : "\n") + "当前相册锁不保护副本";
+            note += (note.isEmpty() ? "" : "\n") + "副本不受当前相册锁保护";
         if (!replace) note = forceWarning() + (note.isEmpty() ? "" : "\n" + note);
         g.choose("保存图片", choices.toArray(String[]::new),
-                g.menuIcons(R.drawable.ic_copy, R.drawable.ic_edit), note.isEmpty() ? null : g.label(note, 15, false), index -> {
+                g.menuIcons(R.drawable.ic_copy, R.drawable.ic_edit),
+                note.isEmpty() ? null : g.label(note, 15, false), 0, 1, index -> {
             if (index == 0) saveChanges(SaveMode.COPY);
             else if (replace && index == 1) saveChanges(SaveMode.REPLACE);
             else saveChanges(SaveMode.STATIC_REPLACE);
@@ -503,8 +504,8 @@ final class PhotoEditor {
     private String forceWarning() {
         String target = item.remote == null ? "原片" : "服务器原片";
         return ReplacementFiles.staticFormat(item)
-                ? "强制覆盖后，" + target + "将变为静态图片，可能丢失动态片段、HDR 和部分拍摄信息。"
-                : "强制覆盖后，" + target + "将变为静态 PNG（.png），动画、图层、RAW 数据和部分拍摄信息将丢失。";
+                ? "强制覆盖会将" + target + "转为静态图片，可能丢失动态片段、HDR 和部分拍摄信息。"
+                : "强制覆盖会将" + target + "转为静态 PNG，丢失动画、图层、RAW 数据和部分拍摄信息。";
     }
 
     private void saveChanges(SaveMode mode) {

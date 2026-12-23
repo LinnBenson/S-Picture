@@ -1,20 +1,14 @@
 package io.todu.spicture;
 
-import static android.view.Gravity.*;
-
 import android.app.*;
 import android.content.*;
-import android.graphics.*;
-import android.graphics.drawable.*;
 import android.net.Uri;
-import android.os.*;
+import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
-import android.view.*;
 import android.widget.*;
 
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.*;
 
 final class Actions {
     final Gallery g;
@@ -64,59 +58,47 @@ final class Actions {
     }
 
     void menu() {
+        if (m.vault != null && !g.security.enabled()) return;
         var dialog = g.sheet();
-        var actions = g.sheetBody(dialog, "更多");
-
-        String[] names = {
-            "分享", "复制到", "移动到", "重命名", m.favorite ? "取消收藏" : "收藏", "删除", "恢复", "彻底删除",
-            m.remote != null && g.net.folders.inside() ? "设为顶级相册封面" : "设为相册封面",
-            m.vault != null ? "解除加密并还原" : "添加到加密相册", "提取实况视频", "设为目录封面"
-        };
-        int[] order =
-                m.vault != null ? new int[] {9}
-                        : m.remote != null ? new int[] {0, 10, 1, 2, 3, 9, 11, 8, 5}
-                        : m.trash ? new int[] {6, 7} : new int[] {0, 10, 4, 1, 2, 3, 9, 8, 5};
-        for (int action : order) {
-            if (action == 11 && !FolderPreview.canChoose(g, m)) continue;
-            if (action == 10 && (!m.live() || m.uri == null)) continue;
-            if (action == 9 && !g.security.enabled()) continue;
-            if (action == 5 || action == 7) g.divider(actions, 52);
-            LinearLayout row = g.box(false);
-            g.pad(row, 12, 0);
-            ImageView icon = new ImageView(g);
-            g.icon(
-                    icon,
-                    new int[] {
-                                R.drawable.ic_share,
-                                R.drawable.ic_copy,
-                                R.drawable.ic_move,
-                                R.drawable.ic_edit,
-                                m.favorite ? R.drawable.ic_favorite : R.drawable.ic_heart,
-                                R.drawable.ic_trash,
-                                R.drawable.ic_restore,
-                                R.drawable.ic_trash,
-                                R.drawable.ic_photos,
-                                m.vault != null ? R.drawable.ic_restore : R.drawable.ic_lock,
-                                R.drawable.ic_live,
-                                R.drawable.ic_folder
-                            }
-                            [action]);
-            g.tint(icon, action == 5 || action == 7 ? Screen.DANGER : Screen.BLUE);
-            g.pad(icon, 9, 9);
-            row.addView(icon, g.dp(40), g.dp(40));
-            var label = g.label(names[action], Screen.BODY, false);
-            if (action == 5 || action == 7) label.setTextColor(Screen.DANGER);
-            row.addView(label);
-            g.feedback(row);
-            g.taps.bind(
-                    row,
-                    v -> {
-                        dialog.dismiss();
-                        if (g.viewer != null && g.viewer.m == m) perform(action);
-                    });
-            actions.addView(row, -1, g.dp(50));
+        var body = g.sheetBody(dialog, m.name);
+        if (m.vault != null) {
+            menuRow(dialog, SheetMenu.group(g, body), 9, "解密并还原", R.drawable.ic_restore);
+        } else if (m.trash && m.remote == null) {
+            menuRow(dialog, SheetMenu.group(g, body), 6, "恢复", R.drawable.ic_restore);
+            menuRow(dialog, SheetMenu.group(g, body), 7, "彻底删除", R.drawable.ic_trash);
+        } else {
+            var quick = new SheetMenu.Shortcuts(g);
+            quick.add("分享", g.menuDrawable(R.drawable.ic_share), () -> select(dialog, 0));
+            if (m.remote == null) {
+                var heart = g.menuDrawable(m.favorite ? R.drawable.ic_favorite : R.drawable.ic_heart);
+                if (m.favorite) heart.setTint(0xffbf3654);
+                quick.add(m.favorite ? "取消收藏" : "收藏", heart, () -> select(dialog, 4));
+            }
+            quick.add("复制到", g.menuDrawable(R.drawable.ic_copy), () -> select(dialog, 1));
+            quick.add("移动到", g.menuDrawable(R.drawable.ic_move), () -> select(dialog, 2));
+            body.addView(quick, -1, -2);
+            var tools = SheetMenu.group(g, body);
+            menuRow(dialog, tools, 3, "重命名", R.drawable.ic_edit);
+            if (m.live() && m.uri != null) menuRow(dialog, tools, 10, "提取实况视频", R.drawable.ic_live);
+            if (g.security.enabled()) menuRow(dialog, tools, 9, "加入加密相册", R.drawable.ic_lock);
+            if (m.remote != null && FolderPreview.canChoose(g, m))
+                menuRow(dialog, tools, 11, "设为目录封面", R.drawable.ic_folder);
+            String cover = m.remote != null && g.net.folders.inside() ? "设为顶级相册封面" : "设为相册封面";
+            menuRow(dialog, tools, 8, cover, R.drawable.ic_photos);
+            menuRow(dialog, SheetMenu.group(g, body), 5, "删除", R.drawable.ic_trash);
         }
-        g.showScrollable(dialog, actions);
+        g.showScrollable(dialog, body);
+    }
+
+    private void menuRow(AppSheet dialog, LinearLayout group, int action, String name, int icon) {
+        var row = SheetMenu.row(g, name, g.menuDrawable(icon), action == 5 || action == 7);
+        g.taps.bind(row, v -> select(dialog, action));
+        group.addView(row, -1, -2);
+    }
+
+    private void select(AppSheet dialog, int action) {
+        dialog.dismiss();
+        if (g.viewer != null && g.viewer.m == m) perform(action);
     }
 
     void perform(int action) {
@@ -194,7 +176,7 @@ final class Actions {
         field.setSingleLine();
         field.setText(stem);
         field.selectAll();
-        g.prompt(suffix.isEmpty() ? "重命名" : "重命名（" + suffix + "）", field, "确定", () -> {
+        g.prompt(suffix.isEmpty() ? "重命名" : "重命名（" + suffix + "）", field, "保存", () -> {
             String value = field.getText().toString().trim();
             if (value.isEmpty() || value.startsWith(".") || value.contains("/")
                     || value.contains("\\") || value.chars().anyMatch(Character::isISOControl)) {
@@ -212,6 +194,7 @@ final class Actions {
     void chooseDestination(List<Media> items, boolean move) {
         var networks = SavedConnection.destinations(g);
         var paths = new ArrayList<String>();
+        boolean allFiles = android.os.Environment.isExternalStorageManager();
         boolean photo = items.stream().anyMatch(item -> !item.video());
         boolean video = items.stream().anyMatch(Media::video);
         // 跨相册选取时，不因首项所在目录而隐藏其他项目可用的目标。
@@ -219,12 +202,12 @@ final class Actions {
         for (String path : g.albums.keySet()) {
             if (path.startsWith("net:") || !path.contains("/") || (sameFolder && path.equals(m.path)))
                 continue;
-            if (video && path.startsWith("Pictures/") || photo && path.startsWith("Movies/")) continue;
+            if (!allFiles && (video && path.startsWith("Pictures/") || photo && path.startsWith("Movies/"))) continue;
             paths.add(path);
         }
         var labels = new ArrayList<String>();
         labels.add("本机文件夹");
-        if (!networks.isEmpty()) labels.add("网络服务器");
+        if (!networks.isEmpty()) labels.add("浏览服务器");
         int shortcuts = labels.size();
         // 显示名称与相册页一致，实际传输仍使用原始相册标识。
         for (var connection : networks) labels.add(connection.label(g));
@@ -237,7 +220,7 @@ final class Actions {
             } else if (i < shortcuts) {
                 String[] names = networks.stream().map(n -> n.label(g) + " · " + n.endpoint().host())
                         .toArray(String[]::new);
-                g.choose("网络服务器", names, index -> g.menuDrawable(R.drawable.ic_cloud),
+                g.choose("选择服务器", names, index -> g.menuDrawable(R.drawable.ic_cloud),
                         j -> upload(items, move, networks.get(j), true));
             } else if (i - shortcuts < networks.size()) {
                 upload(items, move, networks.get(i - shortcuts), false);
@@ -257,7 +240,7 @@ final class Actions {
         g.prompt(
                 title,
                 text,
-                "确定",
+                "保存",
                 () -> {
                     String name = text.getText().toString().trim();
                     if (name.isEmpty() || name.contains("/") || name.startsWith(".")) {
@@ -304,15 +287,21 @@ final class Actions {
     }
 
     private void transferAuthorized(List<Media> items, boolean move, String path) {
+        // 跨相册多选时，已经在目标目录的文件无需再移动。
+        if (move && m.remote == null) {
+            items = items.stream().filter(item -> !path.equals(item.path)).collect(java.util.stream.Collectors.toList());
+            if (items.isEmpty()) return;
+        }
         var transfer = new AlbumTransfer(g, items, move);
-        // 媒体库能索引普通目录，但不一定允许在其中创建或移动媒体。
-        if (!path.startsWith("DCIM/") && !path.startsWith("Pictures/") && !path.startsWith("Movies/")) {
-            transfer.pickFolder(path);
+        if (!MediaDestination.mediaFolder(path, items.stream().anyMatch(item -> !item.video()),
+                items.stream().anyMatch(Media::video))) {
+            if (!android.os.Environment.isExternalStorageManager()) transfer.pickFolder(path);
+            else transfer.toLocal(path);
             return;
         }
         if (move && m.remote == null) {
             var uris = new ArrayList<Uri>();
-            for (var item : items) if (!path.equals(item.path)) uris.add(item.uri);
+            for (var item : items) uris.add(item.uri);
             try {
                 confirm(MediaStore.createWriteRequest(resolver, uris),
                         () -> transfer.moveLocal(path, this::refresh));
@@ -320,10 +309,6 @@ final class Actions {
                 g.toast("请少选几项再试");
             }
         } else transfer.toLocal(path);
-    }
-
-    void copy(String path, InputStream input, TransferBytes bytes) {
-        copy(path, input, bytes, false, MediaStore.VOLUME_EXTERNAL);
     }
 
     void copy(String path, InputStream input, TransferBytes bytes, boolean verifyTarget, String volume) {
@@ -345,12 +330,12 @@ final class Actions {
             if (m.favorite) values.put(MediaStore.MediaColumns.IS_FAVORITE, 1);
         }
         values.put("is_pending", 1);
-        Uri dest =
-                resolver.insert(
-                        m.video()
-                                ? MediaStore.Video.Media.getContentUri(volume)
-                                : MediaStore.Images.Media.getContentUri(volume),
-                        values);
+        // Download 目录使用下载集合，照片和视频集合会限制可写入的顶层目录。
+        Uri collection = MediaDestination.downloads(path)
+                ? MediaStore.Downloads.getContentUri(volume)
+                : m.video() ? MediaStore.Video.Media.getContentUri(volume)
+                : MediaStore.Images.Media.getContentUri(volume);
+        Uri dest = resolver.insert(collection, values);
         if (dest == null || dest.equals(m.uri)) throw new IllegalStateException("未创建副本");
         // 写入、关闭、发布任一步失败都只回滚本次插入的目标记录。
         try {

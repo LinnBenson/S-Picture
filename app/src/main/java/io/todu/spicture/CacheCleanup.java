@@ -167,7 +167,11 @@ final class CacheCleanup {
             row.addView(value, -2, -2);
             list.addView(row, -1, -2);
         }
-        g.prompt("清除缓存？", list, "清除", () -> clear(g, refresh, false), null,
+        var note = g.label("全部清除会删除备份消息和释放记录。下次同步可能重新下载已释放的文件。", 14, false);
+        note.setTextColor(Screen.MUTED);
+        g.pad(note, 0, 6);
+        list.addView(note);
+        g.prompt("清除缓存", list, "全部清除", () -> clear(g, refresh, false), null,
                 "清除下载", () -> clear(g, refresh, true));
     }
 
@@ -175,6 +179,10 @@ final class CacheCleanup {
         // 单独清理下载时保留其他缓存的写入任务及其版本号。
         if (!downloadsOnly) {
             if (!begin()) return true;
+            if (g.prefs.getInt(Backup.MODE, Backup.AUTO) == Backup.RESTORE) {
+                g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH).apply();
+                BackupJob.configure(g);
+            }
             g.generating.stopAll();
             g.recent.clear();
             g.coverRatios.clear();
@@ -195,6 +203,10 @@ final class CacheCleanup {
         try {
             boolean ok = true;
             if (!downloadsOnly) {
+                Backup.clearMessages(g.prefs);
+                try (var db = new BackupIndex(g)) {
+                    db.clearReleased(null);
+                }
                 FolderPreview.clear(g, null);
                 ok = g.thumbnails.clearCache();
             }

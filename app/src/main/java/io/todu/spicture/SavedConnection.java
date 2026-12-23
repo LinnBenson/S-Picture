@@ -38,7 +38,13 @@ record SavedConnection(String key, String data, boolean ssh, List<Endpoint> endp
                 passwords.setEnabled(false);
                 passwords.setText("清除登录信息（含私钥）");
             }
-            g.security.prompt(protectedKey, () -> g.prompt(index == 0 ? "清除全部配置并保留相册？" : "清除此配置并保留相册？", passwords,
+            var details = g.box(true);
+            details.addView(g.label("网络相册会保留。", 15, false));
+            passwords.setTextColor(Screen.INK);
+            passwords.setMinHeight(g.dp(48));
+            details.addView(passwords);
+            String title = index == 0 ? "清除全部连接配置？" : "清除连接配置？";
+            g.security.prompt(protectedKey, () -> g.prompt(title, details,
                     "清除", () -> {
                         var edit = g.prefs.edit();
                         for (var entry : selected) {

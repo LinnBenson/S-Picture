@@ -1,6 +1,5 @@
 package io.todu.spicture;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.hardware.biometrics.BiometricManager;
@@ -52,7 +51,7 @@ final class AlbumSecurity {
         boolean bio = prefs.getBoolean(BIO, false);
         g.choose("安全保护", new String[]{"修改密码", bio ? "关闭指纹认证" : "开启指纹认证",
                 "关闭安全保护"},
-                g.menuIcons(R.drawable.ic_key, R.drawable.ic_fingerprint, R.drawable.ic_unlock), i -> verify(() -> {
+                g.menuIcons(R.drawable.ic_key, R.drawable.ic_fingerprint, R.drawable.ic_unlock), null, 0, 2, i -> verify(() -> {
             if (i == 0) setup(g::render);
             else if (i == 1) {
                 if (bio) setBio(false);
@@ -72,14 +71,13 @@ final class AlbumSecurity {
             g.toast("请先还原加密相册中的文件");
             return;
         }
-        dialog = new AlertDialog.Builder(g).setTitle("关闭安全保护？")
-                .setMessage("打开“已删除”和所有上锁的相册将无需验证。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("关闭", (d, i) -> {
+        dialog = g.prompt("关闭安全保护？", g.label("打开上锁的相册和“已删除”时不再验证身份。", 16, false),
+                "关闭保护", () -> {
                     prefs.edit().clear().apply();
                     keys = Set.of();
                     g.refreshProtectedAlbums();
-                }).show();
+                    return true;
+                }, null);
     }
 
     void toggle(String key) {
