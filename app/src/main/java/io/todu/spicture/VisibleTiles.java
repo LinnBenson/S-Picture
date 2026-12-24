@@ -204,6 +204,9 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
         if (grid.getAdapter() != tiles || tiles.g.isDestroyed()) return;
         int count = grid.getChildCount();
         int top = grid.getPaddingTop(), bottom = grid.getHeight() - grid.getPaddingBottom();
+        // 宽屏悬浮导航只占底部中央，末尾留白范围内的照片仍可见。
+        if (tiles.g.wide() && top > 0 && grid.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams params)
+            bottom = grid.getHeight() + params.bottomMargin;
         boolean glass = top > 0 && grid.isShown() && tiles.g.viewer == null && !tiles.g.selection.active;
         boolean ended = tiles.g.net.previews.session().ended;
         boolean idleNow = grid.getScrollState() == RecyclerView.SCROLL_STATE_IDLE;

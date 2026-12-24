@@ -116,12 +116,13 @@ final class VaultTransfer {
     // 任务组全部收尾后才能更换还原目录。中断时也要统计已经安全发布的文件。
     private void networkGroup(int width, String identity) throws Exception {
         int first = completed;
-        var batch = new TransferBatch(width, limits, this::stopped, !restore, this::report);
+        var batch = new TransferBatch(width, limits, this::stopped, !restore, (sum, slot, value, values) -> report(sum, slot, value));
+        if (!restore) batch.queued(TransferBatch.queueSize(items, first, width));
         active = batch;
         try {
             batch.run(items, first, (index, read, bytes) -> {
                 Media item = items.get(index);
-                if (restore) restoreItem(item, index - first, width, read, bytes);
+                if (restore) restoreItem(item, read.worker, width, read, bytes);
                 else addRemote(item, identity, read, bytes);
             });
         } finally {

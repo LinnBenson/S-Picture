@@ -133,11 +133,12 @@ final class NetworkCover {
                 var config = new JSONArray(data);
                 String path = config.getString(3);
                 Server.Entry candidate = selectedEntry;
+                java.util.List<Server.Entry> initial = null;
                 if (source == null) {
                     boolean ssh = config.getBoolean(0);
                     source = new Server(AddressList.read(config),
-                            config.optBoolean(5, false));
-                    source.connect(g, ssh, config.getString(2), secret);
+                            config.optBoolean(5, false), key);
+                    initial = source.openAlbum(g, ssh, config.getString(2), secret, path);
                     candidate = null;
                 }
                 if (candidate == null) {
@@ -147,7 +148,8 @@ final class NetworkCover {
                     while (!obsolete.getAsBoolean() && !g.net.previews.paused()
                             && !key.equals(g.net.readingAlbum)) {
                         try {
-                            var entries = source.list(path);
+                            var entries = initial == null ? source.list(path) : initial;
+                            initial = null;
                             candidate = coverEntry(entries);
                             if (candidate != null) break;
                             scan.enqueue(scan.parse(path, entries));

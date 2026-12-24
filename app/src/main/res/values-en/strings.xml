@@ -6,6 +6,7 @@
     <string name="ui_privacy_policy">Privacy policy</string>
     <string name="ui_terms_of_use">Terms of use</string>
     <string name="ui_third_party_licenses">Third-party licenses</string>
+    <string name="ui_email_unavailable">Could not open an email app. Touch and hold the address below to copy it.</string>
     <string name="ui_contact_developer">Contact developer</string>
     <string name="ui_source_code">Source code</string>
     <string name="ui_license">License</string>
@@ -857,4 +858,17 @@
     <string name="ui_app_theme">App theme</string>
     <string name="ui_light">Light</string>
     <string name="ui_dark">Dark</string>
+    <string name="qr_share">Share QR code</string>
+    <string name="qr_scan">Scan album QR code</string>
+    <string name="qr_hint">Scan with S Picture to add this album</string>
+    <string name="qr_password">Contains the login password. Only show this code to people you trust.</string>
+    <string name="qr_key">Private key and passphrase excluded. Select a key on the receiving device.</string>
+    <string name="qr_too_large">Settings too large for a QR code</string>
+    <string name="qr_camera">Camera unavailable. Check camera permission.</string>
+    <string name="qr_invalid">Invalid network album QR code</string>
+    <string name="qr_added">Added album “%1$s”</string>
+    <string name="retry_missing">Backup folder not found. Check the path.</string>
+    <string name="retry_denied">Cannot read the backup folder. Check account permissions.</string>
+    <string name="retry_fingerprint">Open the network album to verify the server fingerprint.</string>
+    <string name="retry_count">%1$d consecutive failures</string>
 </resources>

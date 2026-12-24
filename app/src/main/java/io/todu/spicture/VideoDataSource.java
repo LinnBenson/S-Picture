@@ -124,10 +124,6 @@ final class VideoDataSource extends BaseDataSource {
         remaining = size - position;
         if (spec.length != C.LENGTH_UNSET) remaining = Math.min(remaining, spec.length);
         failed = false;
-        source = reuse == null ? null : reuse.take();
-        if (source != null && !source.claim()) source = null;
-        if (source == null) source = server.source(path, size, cancelled).reuse(ranges).limit(budget);
-        if (reuse != null) source.ahead = reuse;
         uri = spec.uri;
         transferStarted(spec);
         return remaining;
@@ -139,7 +135,19 @@ final class VideoDataSource extends BaseDataSource {
         if (remaining == 0) return C.RESULT_END_OF_INPUT;
         int n;
         try {
-            n = source.readSome(position, buffer, offset, (int) Math.min(length, remaining));
+            if (cancelled.getAsBoolean()) throw new java.io.InterruptedIOException();
+            int wanted = (int) Math.min(length, remaining);
+            // 预热线程可能仍在等网络响应，先交付取帧时缓存的文件头和索引，缺页才接管句柄。
+            n = source == null && reuse != null ? ranges.copy(position, buffer, offset, wanted) : 0;
+            if (n == 0) {
+                if (source == null) {
+                    source = reuse == null ? null : reuse.take();
+                    if (source != null && !source.claim()) source = null;
+                    if (source == null) source = server.source(path, size, cancelled).reuse(ranges).limit(budget);
+                    if (reuse != null) source.ahead = reuse;
+                }
+                n = source.readSome(position, buffer, offset, wanted);
+            }
             if (n <= 0) throw new EOFException();
         } catch (IOException error) {
             failed = true;
@@ -156,9 +164,9 @@ final class VideoDataSource extends BaseDataSource {
 
     @Override
     public void close() throws IOException {
-        if (source == null) return;
+        if (uri == null) return;
         try {
-            if (failed || reuse == null || cancelled.getAsBoolean() || !reuse.offer(source))
+            if (source != null && (failed || reuse == null || cancelled.getAsBoolean() || !reuse.offer(source)))
                 source.close();
         } finally {
             source = null;

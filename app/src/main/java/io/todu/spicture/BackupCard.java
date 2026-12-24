@@ -112,7 +112,8 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
     @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
         if (key != null && (key.startsWith(Backup.STATUS) || Backup.TARGET.equals(key)
                 || Backup.MODE.equals(key) || Backup.PAUSE.equals(key) || Backup.ALBUMS.equals(key)
-                || VaultBackup.KEY.equals(key) || Backup.UNREAD_ERROR.equals(key))) refresh();
+                || VaultBackup.KEY.equals(key) || Backup.UNREAD_ERROR.equals(key)
+                || BackupRetry.COUNT.equals(key) || BackupRetry.NOTICE.equals(key) || BackupRetry.UNREAD.equals(key))) refresh();
     }
 
     private void refresh() {
@@ -139,6 +140,8 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         int mode = g.prefs.getInt(Backup.MODE, Backup.AUTO);
         String title = key == null ? tr(R.string.ui_select_network_album) : g.title(key);
         if (!title.contentEquals(destination.getText())) destination.setText(title);
+        boolean retrying = g.prefs.contains(BackupRetry.COUNT);
+        error |= g.prefs.contains(BackupRetry.NOTICE);
         boolean ready = key != null && !busy && mode != Backup.RESTORE
                 && (mode == Backup.AUTO || error || count == 0);
         summary.setEnabled(count > 0);
@@ -152,8 +155,10 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                 : busy ? mode == Backup.MERGE ? tr(R.string.ui_syncing) : tr(R.string.ui_backup_active)
                 : error ? tr(R.string.ui_backup_incomplete) : mode == Backup.MERGE ? tr(R.string.ui_waiting_to_sync)
                 : done == count ? tr(R.string.ui_backup_complete) : tr(R.string.ui_waiting_for_backup);
+        if (retrying && !busy && !paused && mode != Backup.RESTORE)
+            status = tr(error ? R.string.ui_backup_incomplete : R.string.ui_waiting_for_backup);
         controls.setVisibility(key == null ? GONE : VISIBLE);
-        boolean complete = !paused && !busy && !error && count > 0
+        boolean complete = !retrying && !paused && !busy && !error && count > 0
                 && mode == Backup.AUTO && done == count;
         g.icon(statusIcon, busy ? R.drawable.ic_backup_busy : error ? R.drawable.ic_backup_error
                 : complete ? R.drawable.ic_backup_done : R.drawable.ic_backup_wait);
@@ -162,7 +167,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         detail.setText(count == 0 ? status : status + "  ·  " + tr(R.string.ui_album_count, count));
         progress.setVisibility(busy ? VISIBLE : GONE);
         if (busy) updateProgress();
-        dot.setVisibility(g.prefs.contains(Backup.UNREAD_ERROR) ? VISIBLE : GONE);
+        dot.setVisibility(g.prefs.contains(Backup.UNREAD_ERROR) || g.prefs.contains(BackupRetry.UNREAD) ? VISIBLE : GONE);
     }
 
     private void updateProgress() {

@@ -122,7 +122,7 @@ final class AddressList {
         showResults(rows, items);
         var task = g.io.submit(() -> {
             try {
-                var available = net.routes.test(snapshot);
+                var available = AddressRoutes.testAll(snapshot);
                 g.runOnUiThread(() -> {
                     if (g.isDestroyed() || !sheet.isShowing()) return;
                     // 测试期间允许排序、删除和编辑，结果只跟随原地址。

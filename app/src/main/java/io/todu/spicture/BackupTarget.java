@@ -10,8 +10,18 @@ final class BackupTarget implements AutoCloseable {
     private final Context context;
     final String key, data, root;
     private Server server;
+    private BackupParts parts;
+
+    void enableCleanup() {
+        parts = new BackupParts(root, run);
+    }
     private final BackupRun run;
+    static final class LoginRequired extends IOException {}
     private Exception connectionFailure;
+
+    Exception connectionFailure() { return connectionFailure; }
+
+    boolean connected() { return server != null; }
     private final Set<String> written = new HashSet<>();
     private final Set<String> folders = new HashSet<>();
 
@@ -70,8 +80,8 @@ final class BackupTarget implements AutoCloseable {
     private Server openConnection() throws Exception {
         var config = new JSONArray(data);
         var login = NetworkLogin.read(Backup.prefs(context), key, data);
-        if (login == null) throw new IOException("请在网络相册中保存登录信息");
-        var candidate = new Server(AddressList.read(config), config.optBoolean(5, false));
+        if (login == null) throw new LoginRequired();
+        var candidate = new Server(AddressList.read(config), config.optBoolean(5, false), key);
         try {
             if (run != null) {
                 run.server = candidate;
@@ -123,7 +133,7 @@ final class BackupTarget implements AutoCloseable {
             connection.createFolder(root, name);
             folders.add(name);
         }
-        return new VaultRemote(connection, root);
+        return new VaultRemote(connection, root, parts);
     }
 
     Folder open(String name, boolean allowCreate) throws Exception {
@@ -150,8 +160,10 @@ final class BackupTarget implements AutoCloseable {
         Folder(String path, boolean created) throws Exception {
             this.path = path;
             writer = server.uploader(path).forBackup();
-            if (!created) for (var entry : server.list(path)) files.put(entry.name(), entry);
+            if (!created) for (var entry : server.list(path, parts)) files.put(entry.name(), entry);
         }
+
+        boolean yielding() { return server.yieldBandwidth(); }
 
         boolean sftp() { return server.sftp(); }
 

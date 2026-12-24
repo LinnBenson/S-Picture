@@ -98,6 +98,15 @@ final class WebDav {
         return entries;
     }
 
+    // 只取目录本身的响应，允许仅有写权限的目标继续按原有流程上传。
+    void probeFolder(String path) throws Exception {
+        try (var response = send(request(path).header("Depth", "0")
+                .method("PROPFIND", PROPERTIES), null, true)) {
+            int code = response.code();
+            if (code != 207 && code != 403 && code != 405) throw new Failure(code);
+        }
+    }
+
     private List<Resource> properties(String path, boolean children, ReadCancellation signal,
             boolean openingAlbum, boolean backup) throws Exception {
         var target = url(path);
@@ -110,7 +119,7 @@ final class WebDav {
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
                 if (parser.getEventType() != XmlPullParser.START_TAG
                         || !DavProperties.dav(parser) || !"response".equals(parser.getName())) continue;
-                var resource = parse(parser, target, children);
+                var resource = parse(parser, target, children, backup);
                 if (resource != null) result.add(resource);
             }
         }
@@ -200,7 +209,7 @@ final class WebDav {
     }
 
     // 只采纳当前目录的直接子项。所有请求都从原连接地址重建，绝不直接访问返回的链接。
-    private Resource parse(XmlPullParser xml, HttpUrl target, boolean children) throws Exception {
+    private Resource parse(XmlPullParser xml, HttpUrl target, boolean children, boolean backup) throws Exception {
         var props = DavProperties.read(xml);
         if (props == null) return null;
         String href = props.href;
@@ -216,7 +225,7 @@ final class WebDav {
             if (!parts.get(i).equals(expected.get(i))) return null;
         String name = parts.get(count - 1);
         if (name.isEmpty() || name.contains("/") || name.contains("\\")
-                || (children && name.startsWith("."))) return null;
+                || (children && !(backup && name.startsWith(".spicture-")) && name.startsWith("."))) return null;
         return new Resource(new Server.Entry(name, props.folder, props.time,
                 props.folder ? 0 : props.size, props.tag), props.tag);
     }

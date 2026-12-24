@@ -61,6 +61,11 @@ final class NetworkLogin {
         edit.putString(AlbumPasswords.slot(key), sealed);
     }
 
+    // 扫码导入密钥认证的相册后，由接收方在本机选择私钥。
+    static void requireKey(SharedPreferences.Editor edit, String key) {
+        edit.putString(mode(key), "key");
+    }
+
     static void forget(SharedPreferences.Editor edit, String key) {
         edit.remove(mode(key)).remove(AlbumPasswords.slot(key));
     }

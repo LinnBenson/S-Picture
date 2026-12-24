@@ -44,7 +44,7 @@ final class TransferTarget {
             g.toast(tr(R.string.ui_invalid_album_folder));
             return;
         }
-        server = new Server(album.endpoints(), album.literal());
+        server = new Server(album.endpoints(), album.literal(), album.key());
         g.net.uploadServer = server;
         g.security.prompt(album.key(), () -> {
             if (g instanceof ShareReceiver) {
@@ -74,11 +74,14 @@ final class TransferTarget {
             }
             try {
                 // 连接建立期间取消时，等登录结束再释放，避免遗留刚创建的会话。
+                List<Server.Entry> first = null;
                 synchronized (server) {
                     if (cancelled || g.isDestroyed()) return;
-                    server.connect(g, album.ssh(), album.user(), secret);
+                    if (connecting != null || browseServer && !initial.equals("/"))
+                        server.connect(g, album.ssh(), album.user(), secret, initial);
+                    else first = server.openAlbum(g, album.ssh(), album.user(), secret, root);
                 }
-                if (connecting == null) read(root, browseServer && !initial.equals("/") ? initial : null);
+                if (connecting == null) read(root, browseServer && !initial.equals("/") ? initial : null, first);
                 else g.runOnUiThread(() -> {
                     if (active()) select(root);
                 });
@@ -112,9 +115,13 @@ final class TransferTarget {
 
     // 只请求用户打开的这一层，不为选择目标递归扫描整个相册。
     private void read(String path, String fallback) {
+        read(path, fallback, null);
+    }
+
+    private void read(String path, String fallback, List<Server.Entry> first) {
         try {
             if (cancelled) return;
-            List<Server.Entry> folders = server.list(path).stream()
+            List<Server.Entry> folders = (first == null ? server.list(path) : first).stream()
                     .filter(Server.Entry::directory)
                     .filter(e -> server.canDescend(e.name()))
                     .collect(java.util.stream.Collectors.toList());

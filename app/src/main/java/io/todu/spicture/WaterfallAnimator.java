@@ -1,7 +1,5 @@
 package io.todu.spicture;
 
-import android.view.animation.ScaleAnimation;
-
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.RecyclerView.ViewHolder;
 
@@ -21,10 +19,7 @@ final class WaterfallAnimator extends DefaultItemAnimator {
     private void resize(ViewHolder holder, ItemHolderInfo before, ItemHolderInfo after) {
         int oldHeight = before.bottom - before.top;
         int height = after.bottom - after.top;
-        if (oldHeight <= 0 || height <= 0 || oldHeight == height
-                || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
-        var scale = new ScaleAnimation(1, 1, (float) oldHeight / height, 1);
-        scale.setDuration(getMoveDuration());
-        holder.itemView.startAnimation(scale);
+        if (holder.itemView instanceof WaterfallTile tile && oldHeight != height)
+            tile.animateHeight(oldHeight, height, getMoveDuration());
     }
 }

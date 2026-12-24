@@ -12,18 +12,20 @@ final class VaultRemote {
     final ServerUpload writer;
     final Map<String, Server.Entry> files = new HashMap<>();
     private Media info;
+    private final BackupParts parts;
     private boolean hasDeletes, occupied;
 
     // 换机输入密码前只取配置。配置缺失时再列目录，避免把损坏的旧备份当作空目录。
     static byte[] inspect(Server server, String root, TransferRead read) throws Exception {
-        return new VaultRemote(server, root, true).config(read);
+        return new VaultRemote(server, root, true, null).config(read);
     }
 
-    VaultRemote(Server server, String root) throws Exception {
-        this(server, root, false);
+    VaultRemote(Server server, String root, BackupParts parts) throws Exception {
+        this(server, root, false, parts);
     }
 
-    private VaultRemote(Server server, String root, boolean inspect) throws Exception {
+    private VaultRemote(Server server, String root, boolean inspect, BackupParts parts) throws Exception {
+        this.parts = parts;
         this.server = server;
         this.root = root;
         path = root + VaultBackup.FOLDER + "/";
@@ -37,7 +39,7 @@ final class VaultRemote {
                 // 只有成功列出空目录才允许创建新配置。
             }
         }
-        for (var entry : server.list(path)) {
+        for (var entry : server.list(path, parts)) {
             occupied = true;
             String name = entry.name();
             if (entry.directory()) {
@@ -53,6 +55,10 @@ final class VaultRemote {
     }
 
     Media remote(Server.Entry entry) {
+        return remote(path, entry);
+    }
+
+    static Media remote(String path, Server.Entry entry) {
         var item = new Media(null, entry.name(), path, "application/octet-stream", entry.time(),
                 entry.size(), 0, 0, false, false);
         item.remote = path + item.name;
@@ -80,33 +86,16 @@ final class VaultRemote {
                 new TransferBytes(config.length, false, stopped));
     }
 
-    // 每个删除记录独立发布。密文放在文件名里，一次列目录就能取得全部记录。
-    Set<String> deletions(VaultKeys keys, File queue, BooleanSupplier stopped) throws Exception {
+    Set<String> deletions(VaultKeys keys, File queue, BackupTransfers transfers) throws Exception {
         File[] pending = queue.listFiles();
         if (pending == null && queue.exists()) throw new IOException();
-        var ids = new HashSet<String>();
-        if (!hasDeletes && (pending == null || pending.length == 0)) return ids;
+        if (!hasDeletes && (pending == null || pending.length == 0)) return Collections.emptySet();
         if (!hasDeletes) server.createFolder(path, DELETED);
         String folder = path + DELETED + "/";
         server.checkDirectory(folder, root);
-        if (hasDeletes) for (var entry : server.list(folder)) {
-            if (stopped.getAsBoolean()) throw new InterruptedIOException();
-            if (!entry.directory() && entry.name().endsWith(".del")) ids.add(keys.deletedId(entry.name()));
-        }
-        if (pending == null || pending.length == 0) return ids;
-        var upload = server.uploader(folder).forBackup();
-        for (File marker : pending) {
-            if (stopped.getAsBoolean()) throw new InterruptedIOException();
-            String id = marker.getName();
-            if (!VaultStore.validId(id)) continue;
-            VaultBackup.discard(marker);
-            if (ids.add(id)) {
-                upload.putEncrypted(file(keys.deletion(id), 1), new ByteArrayInputStream(new byte[]{1}),
-                        new TransferBytes(1, false, stopped));
-            }
-            if (!marker.delete() && marker.exists()) throw new IOException();
-        }
-        return ids;
+        // 目录可能刚由另一台设备创建，始终以服务器实际列表为准。
+        var entries = server.list(folder, parts);
+        return new VaultDeletions(server, root, folder, keys, transfers).sync(entries, pending);
     }
 
     void remove(Media item) throws Exception {

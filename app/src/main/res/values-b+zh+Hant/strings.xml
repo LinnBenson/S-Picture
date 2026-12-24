@@ -6,6 +6,7 @@
     <string name="ui_privacy_policy">私隱政策</string>
     <string name="ui_terms_of_use">用戶協議</string>
     <string name="ui_third_party_licenses">第三方許可</string>
+    <string name="ui_email_unavailable">無法開啟郵件應用程式。長按下方地址即可複製。</string>
     <string name="ui_contact_developer">聯繫開發者</string>
     <string name="ui_source_code">項目源碼</string>
     <string name="ui_license">開源協議</string>
@@ -857,4 +858,17 @@
     <string name="ui_app_theme">應用程式主題</string>
     <string name="ui_light">淺色</string>
     <string name="ui_dark">深色</string>
+    <string name="qr_share">分享二維碼</string>
+    <string name="qr_scan">掃描相簿二維碼</string>
+    <string name="qr_hint">用 S Picture 掃碼新增相簿</string>
+    <string name="qr_password">二維碼包含登入密碼，僅向可信任的人展示</string>
+    <string name="qr_key">不含私鑰和密語，請在接收裝置上選擇私鑰</string>
+    <string name="qr_too_large">設定過長，無法產生二維碼</string>
+    <string name="qr_camera">無法使用相機，請檢查相機權限</string>
+    <string name="qr_invalid">無效的網路相簿二維碼</string>
+    <string name="qr_added">已新增相簿「%1$s」</string>
+    <string name="retry_missing">找不到備份目錄，請檢查路徑</string>
+    <string name="retry_denied">無權讀取備份目錄，請檢查帳號權限</string>
+    <string name="retry_fingerprint">請開啟網路相簿核對伺服器指紋</string>
+    <string name="retry_count">連續失敗 %1$d 次</string>
 </resources>

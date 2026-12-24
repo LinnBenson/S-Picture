@@ -3,15 +3,18 @@ package io.todu.spicture;
 import android.graphics.*;
 import android.os.Build;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.recyclerview.widget.RecyclerView;
 
 /** 网格延伸到系统栏，刷新容器裁出正常显示区域，栏内只绘制同位置的模糊图层。 */
 final class FrostedShell extends LinearLayout {
     private final Gallery g;
-    private final boolean side;
+    private final boolean wide;
+    private static final int FLOAT_HEIGHT = 56, FLOAT_MARGIN = 12;
+    static final int CLEARANCE = FLOAT_HEIGHT + FLOAT_MARGIN + 12;
+    private Band floating, railGlass, labelGlass;
     private final RenderNode tiles = new RenderNode("网格内容");
-    private final int[] origin = new int[2], position = new int[2];
     private final Band top = new Band("顶部磨砂");
     private final Band bottom = new Band("底部磨砂");
 
@@ -29,10 +32,62 @@ final class FrostedShell extends LinearLayout {
     FrostedShell(Gallery g) {
         super(g);
         this.g = g;
-        side = g.wide();
-        setOrientation(side ? HORIZONTAL : VERTICAL);
+        wide = g.wide();
+        setOrientation(VERTICAL);
         setGravity(android.view.Gravity.CENTER_VERTICAL);
         scale = sampleScale(g);
+    }
+
+    // 悬浮层是内容的同级视图，取样不会包含导航自身，切页时图标也不随正文移动。
+    View floatNavigation(View rail) {
+        var panel = new FrameLayout(g) {
+            @Override protected void dispatchDraw(Canvas canvas) {
+                if (floating != null && canvas.isHardwareAccelerated()) {
+                    // 胶囊和页面同属根容器。按布局位置取样，避免把横滑首帧的屏外偏移缓存到磨砂层。
+                    int x = FrostedShell.this.getLeft() - getLeft();
+                    int y = FrostedShell.this.getTop() - getTop();
+                    if (grid != null) {
+                        View viewport = (View) grid.getParent();
+                        View body = (View) viewport.getParent();
+                        x += body.getLeft() + viewport.getLeft() + Math.round(grid.getX());
+                        y += body.getTop() + viewport.getTop() + Math.round(grid.getY());
+                    }
+                    drawBand(canvas, floating, 0, 0, getHeight(), getWidth(), x, y);
+                }
+                super.dispatchDraw(canvas);
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 31) floating = new Band("悬浮导航磨砂");
+        panel.setBackground(g.shape(Screen.SURFACE, FLOAT_HEIGHT / 2));
+        panel.setClipToOutline(true);
+        var border = g.shape(Color.TRANSPARENT, FLOAT_HEIGHT / 2);
+        border.setStroke(Math.max(1, g.dp(.5f)), AppTheme.color(0x480f2740, 0x50ffffff));
+        panel.setForeground(border);
+        panel.setClickable(true);
+        panel.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        rail.setBackground(null);
+        panel.addView(rail, -1, -1);
+        var params = new FrameLayout.LayoutParams(g.dp(212), g.dp(FLOAT_HEIGHT),
+                android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        params.bottomMargin = g.dp(FLOAT_MARGIN);
+        g.root.addView(panel, params);
+        return panel;
+    }
+
+    // 设置页没有网格，直接复用正文的绘制指令，避免为磨砂重复绘制控件。
+    @Override protected void dispatchDraw(Canvas canvas) {
+        if (floating == null || grid != null || !canvas.isHardwareAccelerated()) {
+            super.dispatchDraw(canvas);
+            return;
+        }
+        tiles.setPosition(0, 0, getWidth(), getHeight());
+        var recording = tiles.beginRecording();
+        try {
+            super.dispatchDraw(recording);
+        } finally {
+            tiles.endRecording();
+        }
+        canvas.drawRenderNode(tiles);
     }
 
     static int sampleScale(Gallery g) {
@@ -85,18 +140,16 @@ final class FrostedShell extends LinearLayout {
         grid = list;
         for (int i = 0; i < body.getChildCount(); i++)
             header += body.getChildAt(i).getLayoutParams().height;
-        if (!side && nav != null) {
+        if (!wide && nav != null) {
             navigation = nav.getLayoutParams().height;
             nav.setBackground(null);
         }
         list.setClipToPadding(false);
-        if (side) {
-            // 任务栏伸缩时根窗口大小可能不变，视口重新布局后同步更新磨砂裁剪边界。
-            View viewport = (View) list.getParent();
-            viewport.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-                if (b != oldB || t != oldT || l != oldL || r != oldR) g.root.invalidate();
-            });
-        }
+        // 根容器缓存了磨砂裁剪区域，视口重新布局后需同步更新，滚动时无需重录。
+        View viewport = (View) list.getParent();
+        viewport.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (b != oldB || t != oldT || l != oldL || r != oldR) g.root.invalidate();
+        });
         updateBounds();
     }
 
@@ -104,11 +157,13 @@ final class FrostedShell extends LinearLayout {
     private void updateBounds() {
         int above = header + g.root.getPaddingTop();
         int below = navigation + g.root.getPaddingBottom();
-        if (grid.getPaddingTop() == above && grid.getPaddingBottom() == below) return;
+        // 只给列表末尾留出导航高度，滚动时内容仍铺到手势区。
+        int padding = below + (floating == null ? 0 : g.dp(CLEARANCE));
+        if (grid.getPaddingTop() == above && grid.getPaddingBottom() == padding) return;
         var params = (MarginLayoutParams) grid.getLayoutParams();
         params.topMargin = -above;
         params.bottomMargin = -below;
-        grid.setPadding(grid.getPaddingLeft(), above, grid.getPaddingRight(), below);
+        grid.setPadding(grid.getPaddingLeft(), above, grid.getPaddingRight(), padding);
     }
 
     @Override protected void onMeasure(int width, int height) {
@@ -122,25 +177,34 @@ final class FrostedShell extends LinearLayout {
         if (g.viewer != null && g.viewer.editor != null) return;
         var list = grid;
         if (g.selection.active || list == null || !list.isShown() || list.getHeight() == 0) return;
-        g.root.getLocationInWindow(origin);
         View viewport = (View) list.getParent();
-        // 入场动画会临时下移视口，磨砂边界必须始终取布局终点，避免动画结束后留下白缝。
         View body = (View) viewport.getParent();
-        body.getLocationInWindow(position);
-        int x = position[0] - origin[0] + viewport.getLeft();
-        int y = position[1] - origin[1] + viewport.getTop();
+        // 正文和视口都可能正在做入场动画。按相对根容器的布局坐标裁剪，
+        // 避免根容器把某一帧的临时位移保留到动画结束后。
+        int x = getLeft() + body.getLeft() + viewport.getLeft();
+        int y = getTop() + body.getTop() + viewport.getTop();
         int edge = y + viewport.getHeight();
-        int left = side ? x : 0;
+        int left = wide ? x : 0;
         // 下拉刷新只移动网格内容，不移动上下栏。
-        position[0] += viewport.getLeft() + Math.round(list.getX());
-        position[1] += viewport.getTop() + Math.round(list.getY());
-        drawBand(canvas, top, left, 0, y);
-        drawBand(canvas, bottom, left, edge, g.root.getHeight());
+        int sourceX = x + Math.round(list.getX());
+        int sourceY = y + Math.round(list.getY());
+        int width = g.root.getWidth() - left;
+        drawBand(canvas, top, left, 0, y, width, sourceX, sourceY);
+        drawBand(canvas, bottom, left, edge, g.root.getHeight(), width, sourceX, sourceY);
+    }
+
+    // 装饰层在网格录制结束后绘制，直接取样原网格，不把索引本身录进模糊背景。
+    boolean drawIndex(Canvas canvas, RecyclerView source, boolean label, int left, int top, int right, int bottom) {
+        if (source != grid || !canvas.isHardwareAccelerated() || !tiles.hasDisplayList()) return false;
+        if (label && labelGlass == null) labelGlass = new Band("索引浮签");
+        if (!label && railGlass == null) railGlass = new Band("滚动索引");
+        drawBand(canvas, label ? labelGlass : railGlass, left, top, bottom, right - left, 0, -grid.getPaddingTop());
+        return true;
     }
 
     private void drawBand(Canvas canvas, Band band,
-                          int left, int start, int end) {
-        int width = g.root.getWidth() - left, height = end - start;
+                          int left, int start, int end, int width, int sourceX, int sourceY) {
+        int height = end - start;
         if (height <= 0 || width <= 0) return;
         boolean upper = band == top;
         int save = canvas.save();
@@ -150,9 +214,9 @@ final class FrostedShell extends LinearLayout {
         if (canvas.isHardwareAccelerated()) {
             // 只在栏的位置和尺寸变化时重录取样区域，滚动和图片更新由网格节点同步。
             // 内屏底边只有很窄的手势栏，向上多取一个模糊半径，避免仅采到卡片间隙。
-            int bleed = !upper && side ? scale * 4 : 0;
-            int x = position[0] - origin[0] - left;
-            int y = position[1] - origin[1] - start + bleed;
+            int bleed = band == bottom && wide ? scale * 4 : 0;
+            int x = sourceX - left;
+            int y = sourceY - start + bleed;
             var node = band.node;
             if (!node.hasDisplayList() || band.x != x || band.y != y
                     || band.width != width || band.height != height) {

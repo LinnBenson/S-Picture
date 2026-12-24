@@ -81,7 +81,7 @@ final class BackupRelease {
         });
     }
 
-    private boolean interrupted() {
+    private synchronized boolean interrupted() {
         if (cancelled) return true;
         long now = android.os.SystemClock.elapsedRealtime();
         if (now < nextCheck) return false;
@@ -99,29 +99,47 @@ final class BackupRelease {
                 versions.put(volume, MediaStore.getVersion(g, volume));
             var limits = new NetworkConcurrency.Transfer(g.prefs);
             var folder = target.open(name, false);
-            byte[] local = new byte[65536], remote = new byte[65536];
-            long next = 0;
-            for (int i = 0; i < items.size() && verified.size() < LIMIT; i++) {
+            var candidates = new ArrayList<Media>();
+            for (var item : items) {
                 if (interrupted()) throw new InterruptedIOException();
-                var item = items.get(i);
                 var copy = copies.get(item.uri.toString());
                 var entry = folder.entry(item.name);
-                if (!matches(copy, item) || !copy.volumeVersion().equals(versions.get(MediaStore.getVolumeName(item.uri)))
-                        || entry == null || entry.directory() || entry.size() != item.size) continue;
+                if (matches(copy, item) && copy.volumeVersion().equals(versions.get(MediaStore.getVolumeName(item.uri)))
+                        && entry != null && !entry.directory() && entry.size() == item.size) candidates.add(item);
+            }
+
+            // 最多两份同时逐字节核验。仅由调度线程按原顺序登记完整匹配项。
+            byte[][] local = new byte[2][65536], remote = new byte[2][65536];
+            long next = 0;
+            for (int start = 0; start < candidates.size() && verified.size() < LIMIT;) {
+                if (interrupted()) throw new InterruptedIOException();
                 if (System.nanoTime() >= next) {
-                    String text = tr(R.string.ui_checking) + (i + 1) + " / " + items.size();
+                    String text = tr(R.string.ui_checking) + (start + 1) + " / " + candidates.size();
                     g.runOnUiThread(() -> status.setText(text));
                     next = System.nanoTime() + 250_000_000L;
                 }
-                var read = new TransferRead(this::interrupted, 1, limits);
-                try (var original = VaultStore.original(g.getContentResolver(), item.uri);
-                     var a = original.createInputStream();
-                     var b = folder.openRead(copy, read)) {
-                    if (identical(a, b, local, remote, item.size)) {
-                        verified.add(copy);
-                        checkedEntries.put(item.name, entry);
+                int first = start;
+                int width = Math.min(2, Math.min(limits.files(false), TransferBatch.width(candidates, first)));
+                int count = Math.min(LIMIT - verified.size(), TransferBatch.queueSize(candidates, first, width));
+                boolean[] matched = new boolean[count];
+                var batch = new TransferBatch(Math.min(width, count), limits, this::interrupted, false,
+                        (sum, slot, percent, values) -> {}).queued(count);
+                batch.run(candidates, first, (i, read, bytes) -> {
+                    var item = candidates.get(i);
+                    var copy = copies.get(item.uri.toString());
+                    try (var original = VaultStore.original(g.getContentResolver(), item.uri);
+                         var a = original.createInputStream();
+                         var b = folder.openRead(copy, read)) {
+                        matched[i - first] = identical(a, b, local[read.worker], remote[read.worker], item.size);
                     }
+                });
+                for (int i = 0; i < count; i++) {
+                    if (!matched[i]) continue;
+                    var item = candidates.get(first + i);
+                    verified.add(copies.get(item.uri.toString()));
+                    checkedEntries.put(item.name, folder.entry(item.name));
                 }
+                start += count;
             }
         }
     }

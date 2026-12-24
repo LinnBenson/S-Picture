@@ -1,3 +1,5 @@
+Updated December 25, 2026
+
 Todu.io maintains S Picture. You do not need an app account. The app does not send your media, sign-in details or activity to the developer. It has no ads or third-party behavioral analytics.
 
 # Photos and videos on your device
@@ -8,24 +10,46 @@ With your permission, the app reads media, folders, dates, favorites and file de
 
 Media management lets the app edit or move media. You can grant access to specific folders for copying, moving, syncing or restoring files. The app keeps these system grants for later use. Permission to display over other apps enables floating video playback. Android verifies biometrics for album locks and only returns the result to the app. Revoking permissions in system settings will affect features that depend on them.
 
+Location tags do not require live tracking. Album locks only restrict access within this app.
+
 # Network connections
 
 The app stores your album settings. If you save credentials, the app encrypts passwords and private keys on your device. When you configure multiple addresses, the app checks whether their ports are reachable. When you open an album, generate thumbnails or sync, the server you choose receives connection details, authentication requests and file operations. The server may log your IP address and activity.
 
+At launch, the app checks alternative addresses in priority order until a port responds and remembers the result. Background backup tries the last successful address first. DNS providers may see queries. Servers may log connection attempts. Your provider controls log retention. Overseas destinations receive data abroad.
+
 New WebDAV addresses require HTTPS. Older HTTP connections may expose credentials and files. Switch to HTTPS. SMB encryption depends on the connection settings. Use trusted networks and servers and verify SFTP host fingerprints.
+
+# QR codes and sharing
+
+When you scan a network album code, the camera image is processed locally and is not saved or uploaded. Anyone with the QR code can read all server addresses, the folder, username and saved login password. Private keys and their passphrases are excluded.
+
+Scanning adds the album immediately and saves included login details. Codes and screenshots can also reveal the protocol, ports, album name and scan depth. Recipient apps can keep shared files. Incoming files are saved where you choose. External sites handle visits under their policies.
 
 # Backup and sync
 
 When backup is on, the app can send selected albums and related information to your server in the background. Regular backups keep the original files and names. Encrypted album backup is optional. It encrypts content and associated metadata, but the server can still see file sizes and update times. Encrypted deletion records sync deletions across devices. Turning off encrypted backup removes the backup key from this device and keeps existing copies.
 
+The app checks connectivity and may use mobile data. Android can resume tasks after updates or restarts. Thumbnail generation may show foreground service progress. Local file mappings, versions, results and recovery records support incremental transfer and restores.
+
+Sync can overwrite files or propagate deletions. After manual sync succeeds, the app periodically checks for new albums. Valid encrypted album deletion markers remain on the server indefinitely even after consolidation to prevent reuploads by offline devices.
+
 # Storage and deletion
 
 The app stores thumbnails, folder indexes and temporary downloads on your device and clears them based on usage and storage space. You can clear them under Settings → Storage and cache. Files in use or recently shared may be kept temporarily. Clearing the cache preserves backup messages, records of files removed to free space and original photos.
 
+When clearing connection shortcuts, you may also remove credentials and private keys. Remove albums separately in their menus. Both actions leave server files intact.
+
 Clear saved connections and credentials under Settings → Other settings. Clearing app data or uninstalling removes private app data, including the local encrypted album. Make sure you can restore your backups first. Uninstalling keeps regular media and server copies. You and your server administrator control server retention and backups.
 
-# Sharing and contact
+# Choices and minors
 
-When you use system sharing, your chosen app receives the shared content. External websites handle visits to their links. For privacy questions or issues, open GitHub Issues under About S Picture → Contact developer. Reports are public. Do not include private photos, account details, passwords, private keys or server addresses.
+You can change permissions or stop backups, but cannot recall files already sent. Obtain permission before sharing others’ images. Minors should use the app with a guardian. Children under 14 need a guardian’s prior review and consent. Guardians can report accidental disclosures by email.
 
-https://github.com/LinnBenson/S-Picture/issues
+# Email, privacy requests and updates
+
+Contact developer opens a draft without attachments. If you send it, Todu.io uses your sender name, email address, message and attachments to investigate and reply. Mail providers transmit and store messages. Never send passwords, private keys or album codes.
+
+To access, correct or delete information you provided, email the original date or subject. We may verify identity. We cannot access your device or private server files. Revisions ship with the app and are available offline under About S Picture.
+
+service@todu.io

@@ -44,7 +44,7 @@ final class SelectionBar {
                                     0, adapter.getItemCount(), Selection.class);
                         });
         header.addView(all, g.dp(76), g.dp(48));
-        // 保留原标题和日期栏占用的高度，折叠屏侧栏保留宽度，网格不换列。
+        // 保留原标题和日期栏占用的高度，宽屏只隐藏悬浮导航，网格不换列。
         int headerHeight = 0;
         if (inline) {
             for (int i = 0; i < body.getChildCount() - 1; i++) {
@@ -52,7 +52,7 @@ final class SelectionBar {
                 headerHeight += layoutHeight(child);
                 child.setVisibility(View.GONE);
             }
-            if (navigation != null) navigation.setVisibility(g.wide() ? View.INVISIBLE : View.GONE);
+            if (navigation != null) navigation.setVisibility(View.GONE);
         }
         body.addView(header, 0, new LinearLayout.LayoutParams(-1, Math.max(g.dp(56), headerHeight)));
 

@@ -41,7 +41,11 @@ final class SmbStartup {
         this.fixed = fixed;
         lanes = new SmbReadLane[helpers];
         // 整文件读取不会跳转，直接从四路起步，减少普通照片在试探阶段消耗的时间。
-        if (policy == null && !fixed) depth = Math.min(3, helpers);
+        if (policy == null && !fixed) {
+            int hint = media.size >= (8L << 20) ? server.downloadHint : 0;
+            depth = Math.min(hint > 0 ? Math.max(1, hint - 2) : 3, helpers);
+        }
+        if (policy != null && !fixed && !prime) depth = Math.min(helpers, policy.smbRestart());
         this.server = server;
         this.policy = policy;
         path = media.remote;
@@ -96,6 +100,11 @@ final class SmbStartup {
         }
         if (policy != null) {
             depth = Math.min(depth, Math.max(1, policy.lanes() - 1));
+            if (settled) policy.rememberSmb(depth);
+            releaseAbove(depth);
+        }
+        if (policy == null && settled) {
+            if (!server.yieldBandwidth()) server.downloadHint = depth;
             releaseAbove(depth);
         }
         sampled = consecutive;
@@ -154,8 +163,10 @@ final class SmbStartup {
     }
 
     private void reset() {
+        // 跳播必须丢弃旧偏移的请求，但可沿用已稳定的少量并发，避免重新逐档爬升。
+        int restart = !fixed && policy != null ? Math.min(depth, Math.min(3, policy.lanes() - 1)) : 1;
         releaseAbove(0);
-        depth = 1;
+        depth = Math.max(1, restart);
     }
 
     private synchronized void releaseAbove(int from) {

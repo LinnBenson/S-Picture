@@ -50,10 +50,10 @@ final class VaultRestore implements AutoCloseable {
         NetworkLogin secret = logins.get(album.key());
         if (secret == null) secret = album.login(g);
         if (secret == null) throw new IOException();
-        server = new Server(album.endpoints(), album.literal());
+        server = new Server(album.endpoints(), album.literal(), album.key());
         g.net.uploadServer = server;
         try {
-            server.connect(g, album.ssh(), album.user(), secret);
+            server.connect(g, album.ssh(), album.user(), secret, new org.json.JSONArray(album.data()).getString(3));
             connected = album.key();
             return server;
         } catch (Exception error) {
@@ -104,7 +104,7 @@ final class VaultRestore implements AutoCloseable {
             } else {
                 if (writer == null) throw new IOException();
                 // 解密流按顺序认证，上传检查长度和发布结果，不再下载临时文件。
-                if (writer.smbTarget()) bytes.localSmb(width, limits.smbUpload());
+                if (writer.smbTarget()) bytes.smbUpload(width, limits.smbUpload());
                 if (bytes.uploadLanes() < 2 && item.size >= TransferPipe.PARALLEL_MIN)
                     bytes.network(writer.smbTarget(), false, read::abort);
                 writer.forSlot(slot).put(item, input, false, bytes, entry.modified());

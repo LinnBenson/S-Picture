@@ -5,7 +5,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.concurrent.*;
 
-/** 顺序读本机原件，按偏移写入同一临时文件。每个句柄只有一块尚未确认的数据。 */
+/** 顺序读原件，按偏移写入同一临时文件。每个句柄只有一块尚未确认的数据。 */
 final class UploadWindow implements Closeable {
     interface Writer extends Closeable {
         void write(long position, byte[] data, int count) throws IOException;
@@ -29,22 +29,24 @@ final class UploadWindow implements Closeable {
         }
     }
 
+    private final Server server;
     private final Factory factory;
     private final TransferBytes bytes;
     private final int block;
     private final ArrayList<Lane> lanes = new ArrayList<>();
     private final ArrayDeque<Lane> idle = new ArrayDeque<>();
     private final CompletionService<Lane> results = new ExecutorCompletionService<>(WORKERS);
-    private int limit, width, pending, samples, previousWidth;
+    private int limit, width, pending, samples, previousWidth, peak;
     private long confirmed, sampleStart, sampleBytes, nextReport;
     private double previousRate;
     private volatile boolean failed;
 
     int peak() {
-        return lanes.size();
+        return peak;
     }
 
-    UploadWindow(Factory factory, TransferBytes bytes, int block, int limit) {
+    UploadWindow(Server server, Factory factory, TransferBytes bytes, int block, int limit) {
+        this.server = server;
         this.factory = factory;
         this.bytes = bytes;
         this.block = block;
@@ -56,6 +58,7 @@ final class UploadWindow implements Closeable {
         try {
             var lane = new Lane(factory.open());
             lanes.add(lane);
+            peak = Math.max(peak, lanes.size());
             idle.add(lane);
             return true;
         } catch (IOException unavailable) {
@@ -69,10 +72,11 @@ final class UploadWindow implements Closeable {
     boolean copy(InputStream input, long length) throws IOException {
         if (limit < 2 || !addLane() || !addLane()) return false;
         width = 2;
-        if (bytes.fixedUpload()) {
-            int target = (int) Math.min(limit, 1 + (length - 1) / block);
+        // 小文件只用初始两路。长传输从上次有效档位的前一档开始，保留降档空间。
+        int initial = bytes.fixedUpload() ? limit : Math.min(limit, server.uploadHint - 2);
+        int target = (int) Math.min(initial, 1 + (length - 1) / block);
+        if (bytes.fixedUpload() || length >= 32L * block)
             while (width < target && addLane()) width++;
-        }
         sampleStart = System.nanoTime();
         long sent = 0;
         try {
@@ -137,7 +141,17 @@ final class UploadWindow implements Closeable {
         long now = System.nanoTime();
         if (now >= nextReport) {
             bytes.uploadProgress(confirmed);
+            if (server.yieldBandwidth() && width > 2) {
+                width = limit = 2;
+                previousRate = 0;
+            }
             nextReport = now + 150_000_000L;
+        }
+        // 只回收已确认写完的句柄，在途分块仍由原通道收尾。
+        while (lanes.size() > width && !idle.isEmpty()) {
+            Lane spare = idle.removeLast();
+            lanes.remove(spare);
+            spare.writer.close();
         }
         // 按完整轮次采样，避免把六路的八个分块算成两轮满载。尾部数据不足时停止扩容。
         if (!bytes.fixedUpload() && (width < limit || previousRate > 0)
@@ -161,6 +175,7 @@ final class UploadWindow implements Closeable {
             while (width < target && addLane()) width++;
             previousRate = width > previousWidth ? rate : 0;
         }
+        if (previousRate == 0 && !server.yieldBandwidth()) server.uploadHint = width;
         samples = 0;
         sampleBytes = confirmed;
         sampleStart = System.nanoTime();

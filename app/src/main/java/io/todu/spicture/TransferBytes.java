@@ -15,7 +15,7 @@ final class TransferBytes {
     private boolean fixedUpload;
 
     // 批量照片共享写入预算，小文件优先沿用文件间并发。
-    void localSmb(int width, int setting) {
+    void smbUpload(int width, int setting) {
         if (size < TransferPipe.PARALLEL_MIN || digest != null) return;
         uploadLanes = NetworkConcurrency.smbLanes(setting, width);
         fixedUpload = setting > 0;
@@ -24,6 +24,10 @@ final class TransferBytes {
     // 回退到本机时从头写入，不能沿用网络管线或上一次写入的摘要。
     TransferBytes restart() {
         return new TransferBytes(size, true, cancelled).report(progress);
+    }
+
+    boolean cancelled() {
+        return cancelled.getAsBoolean();
     }
 
     boolean fixedUpload() {

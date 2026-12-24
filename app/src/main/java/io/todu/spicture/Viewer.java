@@ -22,6 +22,7 @@ final class Viewer {
     final FrameLayout layer, canvas, mediaLayer;
     final FrostedStage stage;
     int index;
+    private int alignedIndex = -1;
     boolean dark, muted, resized;
     private final boolean waterfall;
     private boolean autoStart;
@@ -45,6 +46,7 @@ final class Viewer {
     TextView state;
     // 控制栏从加载开始就存在，手势和悬浮窗只使用已就绪的播放器。
     Playback videoBar, playback;
+    ImageView floatingButton;
     Motion motion;
     AppSheet info;
     final MediaDetails details = new MediaDetails();
@@ -287,14 +289,15 @@ final class Viewer {
     // 翻页到屏外项目后，在相册露出前定位，避免退出动画结束时再跳动。
     void alignAlbum() {
         // 瀑布流返回打开前的浏览位置，不跟随大图翻页。
-        if (waterfall) return;
+        if (waterfall || alignedIndex == index) return;
         var adapter = (Tiles) g.grid.getAdapter();
-        for (int i = 0; i < adapter.rows.size(); i++) {
-            if (adapter.rows.get(i).index() == index && adapter.getItemViewType(i) == 0) {
-                if (g.grid.findViewHolderForAdapterPosition(i) == null) g.grid.scrollToPosition(i);
-                break;
-            }
-        }
+        int row = PhotoAnchor.firstRow(adapter.rows, index);
+        if (row < adapter.rows.size() && adapter.rows.get(row).text() != null) row++;
+        if (row >= adapter.rows.size() || adapter.rows.get(row).index() != index
+                || adapter.getItemViewType(row) != 0) return;
+        // 下拉、退出动画和关闭回调可能连续触发，同一张照片只定位一次。
+        if (g.grid.findViewHolderForAdapterPosition(row) == null) g.grid.scrollToPosition(row);
+        alignedIndex = index;
     }
 
     void toggleBars() {
@@ -303,11 +306,11 @@ final class Viewer {
         transition.toggle();
     }
 
-    // 渐变起点留在进度条上方，不改变两行控件的触控范围。
-    private static final int VIDEO_FADE = 20;
+    // 时间轴和按键各占 48dp，底部额外避开手势区。
+    private static final int VIDEO_MARGIN = 8;
 
     private int controlHeight() {
-        return g.dp(m.video() ? 104 + VIDEO_FADE : 60);
+        return g.dp(m.video() ? 96 + 2 * VIDEO_MARGIN : 60);
     }
 
     private void resizeControls() {
@@ -315,11 +318,11 @@ final class Viewer {
         int inset = g.dp(Screen.GUTTER - 8) + side;
         top.setPadding(inset, safe.top, inset, 0);
         barHeight(top, g.dp(56) + safe.top);
-        // 展开屏限制操作区宽度，系统安全区仍由底栏背景覆盖。
+        // 视频面板在安全区内居中，宽屏与应用内弹出面板共用宽度上限。
         int gutter = g.dp(Screen.GUTTER - 8);
-        if (m.video()) gutter = Math.max(gutter, (measuredWidth - safe.left - safe.right - g.dp(720)) / 2);
-        controls.setPadding(gutter + safe.left, m.video() ? g.dp(VIDEO_FADE) : 0,
-                gutter + safe.right, safe.bottom);
+        if (m.video()) gutter = Math.max(g.dp(12), (measuredWidth - safe.left - safe.right - g.dp(Screen.PANEL_WIDTH)) / 2);
+        controls.setPadding(gutter + safe.left, m.video() ? g.dp(VIDEO_MARGIN) : 0,
+                gutter + safe.right, safe.bottom + (m.video() ? g.dp(VIDEO_MARGIN) : 0));
         barHeight(controls, controlHeight() + safe.bottom);
     }
 
@@ -360,7 +363,7 @@ final class Viewer {
         boolean hidden = dark;
         boolean movie = m.video();
         int color = dark ? Color.BLACK : movie ? Screen.SURFACE : Screen.BG;
-        g.surfaces(0, 0);
+        g.surfaces(0);
         g.background(color);
         if (movie && !dark) {
             g.getWindow().getInsetsController().setSystemBarsAppearance(
@@ -388,6 +391,7 @@ final class Viewer {
     }
 
     private void show(ImageView incoming) {
+        alignedIndex = -1;
         clearPage(incoming != null);
         MediaLoad.cancelNeighbor(incoming);
         stage.removeAllViews();
@@ -585,10 +589,17 @@ final class Viewer {
         top = stage.bar(true);
         g.pad(top, Screen.GUTTER - 8, 0);
         top.addView(g.button(R.drawable.ic_back, tr(R.string.ui_navigate_back), transition::back), g.dp(48), g.dp(48));
-        // 实况标识出现时，左侧同步留出等宽位置，避免文件名跳动。
-        View balance = new View(g);
-        balance.setVisibility(m.video() ? View.VISIBLE : View.GONE);
-        top.addView(balance, g.dp(48), 1);
+        // 视频小窗入口与右侧信息键对称，受保护的视频只保留等宽空位。
+        floatingButton = null;
+        if (m.video() && m.vault == null) {
+            floatingButton = g.button(R.drawable.ic_floating, tr(R.string.ui_floating_player), floating::request);
+            floatingButton.setEnabled(false);
+            top.addView(floatingButton, g.dp(48), g.dp(48));
+        } else {
+            View balance = new View(g);
+            balance.setVisibility(m.video() ? View.VISIBLE : View.GONE);
+            top.addView(balance, g.dp(48), 1);
+        }
         LinearLayout heading = g.box(true);
         heading.setGravity(CENTER);
         filename = g.label(m.name, Screen.BODY, true);
@@ -626,9 +637,8 @@ final class Viewer {
             top.addView(g.button(R.drawable.ic_info, tr(R.string.ui_info), this::showInfo), g.dp(48), g.dp(48));
         top.addView(g.button(R.drawable.ic_more, tr(R.string.ui_more), this::more), g.dp(48), g.dp(48));
         layer.addView(top, new FrameLayout.LayoutParams(-1, g.dp(56), TOP));
-        controls = m.video() ? g.box(true) : stage.bar(false);
+        controls = stage.bar(false);
         controls.setGravity(CENTER);
-        if (m.video()) controls.setBackground(Playback.controlShade());
 
         layer.addView(controls, new FrameLayout.LayoutParams(-1, controlHeight(), BOTTOM));
         resizeControls();
@@ -710,14 +720,16 @@ final class Viewer {
             g.toast(tr(R.string.ui_load_media_first));
             return;
         }
-        pause();
+        if (!m.video()) pause();
         new Actions(g, m).menu();
     }
 
     void showInfo() {
         if (info != null || (m.uri == null && !m.video())) return;
-        pause();
-        gestures.reset();
+        if (!m.video()) {
+            pause();
+            gestures.reset();
+        }
         var dialog = g.sheet();
         info = dialog;
         dialog.setOnDismissListener(closed -> {

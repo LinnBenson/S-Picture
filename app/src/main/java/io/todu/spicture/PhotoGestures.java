@@ -388,12 +388,17 @@ final class PhotoGestures extends GestureDetector.SimpleOnGestureListener
         scale(1);
     }
 
-    void cancel() {
+    // 退出时冻结正在翻动的页面，避免翻页回调重建查看器并取消退出动画。
+    void stopPaging() {
         if (slide != null) {
             slide.removeAllListeners();
             slide.cancel();
             slide = null;
         }
+    }
+
+    void cancel() {
+        stopPaging();
         reset();
     }
 }

@@ -34,7 +34,7 @@ final class VaultSync {
         check();
         VaultArchive.cleanPending(context);
         File queue = VaultBackup.pending(context, keys.id);
-        var removed = remote.deletions(keys, queue, transfers.stopped);
+        var removed = remote.deletions(keys, queue, transfers);
         var uploads = new ArrayList<Media>();
         var downloads = new ArrayList<Media>();
         File[] dirs = root.listFiles();
@@ -88,18 +88,20 @@ final class VaultSync {
         for (int start = 0; start < items.size();) {
             check();
             int first = start;
-            int width = Math.min(TransferBatch.width(items, first),
+            int width = Math.min(TransferBatch.width(items, first, upload && !remote.writer.smbTarget()),
                     transfers.limits.files(upload && remote.server.sftp()));
-            int count = upload && width > 1 ? remote.writer.prepareBatch(width) : width;
+            if (remote.server.yieldBandwidth()) width = 1;
+            if (upload && width > 1) width = remote.writer.prepareBatch(width);
+            int count = TransferBatch.queueSize(items, first, width);
             boolean[] success = new boolean[count];
-            transfers.run(items, first, count, offset, total, upload ? remote.writer : null, (index, read, bytes) -> {
+            transfers.run(items, first, width, count, offset, total, upload ? remote.writer : null, (index, read, bytes) -> {
                 int slot = index - first;
                 Media item = items.get(index);
                 try {
                     if (upload) {
                         File dir = new File(root, item.name.substring(0, 36));
                         try (var input = VaultArchive.open(dir, keys, item.size)) {
-                            remote.writer.forSlot(slot).putEncrypted(item, input, bytes);
+                            remote.writer.forSlot(read.worker).putEncrypted(item, input, bytes);
                         }
                     } else VaultArchive.restore(context, keys, item, read, remote, bytes);
                     success[slot] = true;

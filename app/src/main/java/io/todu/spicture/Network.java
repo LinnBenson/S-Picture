@@ -5,8 +5,6 @@ import static android.view.Gravity.*;
 
 import android.app.*;
 import android.content.*;
-import android.graphics.*;
-import android.graphics.drawable.*;
 import android.net.Uri;
 import android.os.*;
 import android.view.*;
@@ -17,8 +15,8 @@ import java.util.*;
 
 final class Network {
     final Gallery g;
-    final AddressRoutes routes;
     private AddressList addresses;
+    private LinearLayout connectionCard;
     Server server;
     volatile Server uploadServer;
     final PreviewQueue previews;
@@ -51,8 +49,6 @@ final class Network {
 
     Network(Gallery g) {
         this.g = g;
-        routes = AddressRoutes.shared(g);
-        routes.start(g);
         keys = new SftpPicker(g);
         display = new ScanDisplay(g);
         previews = new PreviewQueue(g);
@@ -63,14 +59,23 @@ final class Network {
     }
 
     EditText field(LinearLayout box, TextView label) {
-        box.addView(label, -1, g.dp(36));
+        label.setTextColor(Screen.MUTED);
+        label.setTextSize(14);
+        box.addView(label, -1, g.dp(34));
         EditText input = new EditText(g);
         input.setId(View.generateViewId());
         label.setLabelFor(input.getId());
         input.setSingleLine();
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
         input.setTextSize(16);
-        input.setBackground(g.shape(Screen.BG, 12));
+        input.setTextColor(Screen.INK);
+        input.setHintTextColor(Screen.MUTED);
+        var focus = g.shape(Screen.BG, 14);
+        focus.setStroke(Math.max(1, g.dp(1)), Screen.BLUE);
+        var states = new android.graphics.drawable.StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, focus);
+        states.addState(new int[0], g.shape(Screen.BG, 14));
+        input.setBackground(states);
         g.pad(input, 14, 0);
         box.addView(input, -1, g.dp(48));
         return input;
@@ -78,12 +83,18 @@ final class Network {
 
     TextView link(LinearLayout box, String label, int icon, Runnable action) {
         LinearLayout row = g.box(false);
-        var t = g.label(label, 16, true);
+        var t = g.label(label, 16, false);
         t.setSingleLine();
         t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        t.setTextColor(Screen.BLUE);
+        int leading = icon == R.drawable.ic_chevron
+                ? box == connectionCard ? R.drawable.ic_cloud : R.drawable.ic_lock : icon;
+        g.menuIcon(t, g.menuDrawable(leading), false);
+        var arrow = g.menuDrawable(R.drawable.ic_chevron);
+        arrow.setTint(Screen.MUTED);
+        arrow.setBounds(0, 0, g.dp(18), g.dp(18));
+        t.setCompoundDrawablesRelative(t.getCompoundDrawablesRelative()[0], null, arrow, null);
         g.flex(row, t);
-        row.addView(g.button(icon, label, action), g.dp(48), g.dp(48));
+        g.feedback(row);
         g.taps.bind(row, v -> action.run());
         box.addView(row, -1, g.dp(48));
         return t;
@@ -100,8 +111,14 @@ final class Network {
 
     void display(View page) {
         g.background(Screen.BG);
-        g.surfaces(0, 0);
+        g.surfaces(0);
         g.root.removeAllViews();
+        if (page.getParent() instanceof ViewGroup old) old.removeView(page);
+        if (page == form) {
+            g.root.addView(page, -1, -1);
+            PageMotion.page(g, page, false);
+            return;
+        }
         var frame =
                 new FrameLayout(g) {
                     @Override
@@ -110,15 +127,15 @@ final class Network {
                         super.onMeasure(MeasureSpec.makeMeasureSpec(limit, MeasureSpec.EXACTLY), h);
                     }
                 };
-        if (page.getParent() instanceof ViewGroup old) old.removeView(page);
         frame.addView(page);
         g.root.addView(frame, new FrameLayout.LayoutParams(-1, -1, CENTER));
+        PageMotion.page(g, frame, false);
     }
 
     private LinearLayout card(LinearLayout parent) {
         var card = g.box(true);
-        card.setBackground(g.shape(Screen.SURFACE, 18));
-        card.setPadding(g.dp(14), 0, g.dp(14), g.dp(14));
+        card.setBackground(g.shape(Screen.SURFACE, 22));
+        card.setPadding(g.dp(16), g.dp(10), g.dp(16), g.dp(16));
         var params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = g.dp(12);
         parent.addView(card, params);
@@ -126,11 +143,11 @@ final class Network {
     }
 
     private void protocolSwitch(LinearLayout parent) {
-        var row = g.box(false);
-        row.setBackground(g.shape(AppTheme.color(0xffe5ebf2, 0xff10151c), 16));
+        var row = new SlidingRail(g, Screen.SURFACE, 24, false);
+        row.setBackground(g.shape(Screen.FAINT, 28));
         g.pad(row, 4, 4);
         var params = new LinearLayout.LayoutParams(-1, g.dp(56));
-        params.setMargins(0, g.dp(6), 0, g.dp(12));
+        params.setMargins(0, g.dp(4), 0, g.dp(6));
         parent.addView(row, params);
         smbTab = g.label("SMB", 16, true);
         sftpTab = g.label("SFTP", 16, true);
@@ -148,6 +165,7 @@ final class Network {
     }
 
     private void changeProtocol(boolean sftp, boolean web) {
+        int direction = (web ? 2 : sftp ? 1 : 0) - (dav ? 2 : ssh ? 1 : 0);
         close();
         clearReusedPassword();
         addresses.load(List.of());
@@ -161,6 +179,10 @@ final class Network {
         styleProtocol(smbTab, !ssh && !dav);
         styleProtocol(sftpTab, ssh);
         loginMode();
+        if (form.isLaidOut()) {
+            // 只移动连接卡片，不重建输入框或改变焦点。
+            PageMotion.slide(g, connectionCard, direction, false, true);
+        }
         port.setHint(dav ? tr(R.string.ui_auto) : String.valueOf(Endpoint.defaultPort(ssh)));
         path = "/";
         folder.setText(tr(R.string.ui_choose_folder));
@@ -253,7 +275,7 @@ final class Network {
     private void styleProtocol(TextView tab, boolean selected) {
         tab.setSelected(selected);
         tab.setTextColor(selected ? Screen.BLUE : Screen.MUTED);
-        tab.setBackground(selected ? g.shape(Screen.SURFACE, 12) : null);
+        if (selected) ((SlidingRail) tab.getParent()).select(tab);
     }
 
     void editConfig(String key) {
@@ -280,50 +302,39 @@ final class Network {
         browseRoot = "/";
         coverUri = "";
         path = "/";
-        var scroll =
-                new ScrollView(g) {
-                    private int viewport;
-
-                    @Override
-                    protected void onLayout(boolean changed, int l, int t, int r, int b) {
-                        super.onLayout(changed, l, t, r, b);
-                        // 键盘压缩视口后再计算焦点位置，避免在旧布局上滚动。
-                        int height = b - t;
-                        if (height != viewport && findFocus() instanceof EditText input) {
-                            Rect rect = new Rect();
-                            input.getDrawingRect(rect);
-                            offsetDescendantRectToMyCoords(input, rect);
-                            int bottom = rect.bottom + g.dp(8);
-                            if (bottom > getScrollY() + height) scrollTo(0, bottom - height);
-                            else if (rect.top < getScrollY()) scrollTo(0, rect.top);
-                        }
-                        viewport = height;
-                    }
-                };
+        var scroll = new NetworkFormScroll(g);
         form = g.box(true);
+        form.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         var header = g.bar(editing == null ? tr(R.string.ui_add_network_album) : tr(R.string.ui_edit_settings), this::back);
         var saved = editing == null ? SavedConnection.list(g) : List.<SavedConnection>of();
         if (!saved.isEmpty()) {
             var choose = g.label(tr(R.string.ui_saved_connections), 15, true);
             choose.setTextColor(Screen.BLUE);
-            g.pad(choose, 10, 0);
+            choose.setBackground(g.shape(Screen.ACTIVE, 18));
+            choose.setGravity(CENTER);
+            choose.setSingleLine();
+            choose.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            choose.setMaxWidth(g.dp(148));
+            g.pad(choose, 14, 0);
             g.taps.bind(choose, v -> chooseConnection(saved));
-            header.addView(choose, -2, g.dp(48));
+            var slot = g.box(true);
+            slot.setGravity(CENTER);
+            slot.addView(choose, -2, g.dp(36));
+            header.addView(slot, -2, g.dp(48));
         }
         // 标题和已有连接入口固定在滚动区上方，键盘弹出时只压缩输入区。
-        form.addView(header, -1, g.dp(48));
-        var box = g.box(true);
-        box.setPadding(g.dp(16), 0, g.dp(16), g.dp(16));
-        scroll.addView(box);
+        form.addView(header, -1, g.dp(56));
         g.flex(form, scroll);
-        protocolSwitch(box);
-        var connection = card(box);
+        var panel = card(scroll.body);
+        protocolSwitch(panel);
+        var connection = connectionCard = g.box(true);
+        panel.addView(connection, -1, -2);
         var address = g.box(false);
         var hostColumn = g.box(true);
-        var portColumn = g.box(true);
         address.addView(hostColumn, new LinearLayout.LayoutParams(0, -2, 1));
+        var portColumn = g.box(true);
         var lp = new LinearLayout.LayoutParams(g.dp(94), -2);
-        lp.leftMargin = g.dp(12);
+        lp.setMarginStart(g.dp(12));
         address.addView(portColumn, lp);
         connection.addView(address, -1, -2);
         httpWarning = g.label(tr(R.string.ui_use_https_http_exposes_your_credentials), 13, false);
@@ -363,12 +374,14 @@ final class Network {
         port.setHint(String.valueOf(Endpoint.defaultPort(false)));
         host.setHint("nas.local");
         addresses = new AddressList(this, connection);
-        user = field(connection, tr(R.string.ui_username));
+        var credentials = scroll.credentials;
+        connection.addView(credentials, -1, -2);
+        user = field(credentials.first, tr(R.string.ui_username));
         domainLogin = new CheckBox(g);
         domainLogin.setText(tr(R.string.ui_use_text_after_as_the_domain));
         domainLogin.setTextColor(Screen.INK);
         domainLogin.setVisibility(View.GONE);
-        connection.addView(domainLogin, -1, g.dp(48));
+        credentials.options.addView(domainLogin, -1, g.dp(48));
         user.addTextChangedListener(
                 new android.text.TextWatcher() {
                     public void beforeTextChanged(
@@ -381,7 +394,7 @@ final class Network {
                         loginMode();
                     }
                 });
-        auth = new SftpForm(this, connection);
+        auth = new SftpForm(this, credentials, connection);
         // 凭据变化后不能再用选择目录时的会话读取封面。
         var invalidate = new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -400,26 +413,30 @@ final class Network {
         password.setInputType(129);
         password.setSaveEnabled(false);
         password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        var album = card(box);
-        folder = link(album, tr(R.string.ui_choose_folder), R.drawable.ic_folder, () -> {
+        var album = card(scroll.body);
+        album.addView(scroll.directory, -1, -2);
+        folder = link(scroll.directory.first, tr(R.string.ui_choose_folder), R.drawable.ic_folder, () -> {
             NetworkLogin login = auth.login();
             if (login != null) connect(null, login);
         });
         var range = new ScanRange(g, null, editing == null ? 3 : ScanRange.saved(g, editing));
-        album.addView(range.row, -1, -2);
-        name = field(album, tr(R.string.ui_album_name));
+        scroll.directory.second.addView(range.row, -1, -2);
+        album.addView(scroll.appearance, -1, -2);
+        name = field(scroll.appearance.first, tr(R.string.ui_album_name));
         name.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         coverButton =
                 link(
-                        album,
+                        scroll.appearance.second,
                         tr(R.string.ui_album_cover),
                         R.drawable.ic_photos,
                         () ->
                                 g.startActivityForResult(
                                         new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"),
                                         80));
+        scroll.action.setPadding(0, g.dp(4), 0, g.dp(8));
+        scroll.body.addView(scroll.action, -1, -2);
         submit(
-                box,
+                scroll.action,
                 editing == null ? tr(R.string.ui_add_to_albums) : tr(R.string.ui_save),
                 () -> {
                     Endpoint endpoint = inputEndpoint();
@@ -577,6 +594,7 @@ final class Network {
                                         .putInt(DirectoryScan.preference(key), depth);
                                 boolean changed = original != null && AlbumSource.update(g, edit, original, data);
                                 String oldScope = changed ? cacheScope(key) : null;
+                                if (original != null && !original.data().equals(data)) NetworkLearning.forget(g, key);
                                 if (original == null || changed) edit.putLong("latest:" + key, latestEntry);
                                 if (original != null) {
                                     edit.putString("albumName:" + key, label);
@@ -587,12 +605,11 @@ final class Network {
                                 secret.store(edit, key, value);
                                 edit.apply();
                                 if (key.equals(g.prefs.getString(Backup.TARGET, null))) {
+                                    BackupRetry.now(g.prefs);
                                     if (changed) VaultBackup.clear(g.prefs.edit()).putString(Backup.SESSION,
                                             java.util.UUID.randomUUID().toString()).apply();
                                     Backup.changed(g);
                                 }
-                                if (original != null && !original.data().equals(data))
-                                    routes.forget(original.endpoints());
                                 if (changed) {
                                     g.albums.remove(key);
                                     g.discardNetworkCache(oldScope);
@@ -617,11 +634,10 @@ final class Network {
 
     // 先切换到相册页，返回时沿用相册关闭逻辑使未完成的请求失效。
     private void beginAlbum(String key) {
-        BackupJob.browsing(g, g.foreground());
-        g.generating.stopAll();
         display.reset();
         folderPreview.enter();
         readingAlbum = key;
+        g.updateReadPriority();
         loadingAlbum = true;
         g.album = key;
         g.albums.remove(key);
@@ -695,7 +711,7 @@ final class Network {
             boolean protocol = ssh;
             close();
             int token = generation;
-            Server next = server = new Server(endpoints, literal);
+            Server next = server = new Server(endpoints, literal, key);
             if (key == null) {
                 var insets = form.getWindowInsetsController();
                 if (insets != null) insets.hide(WindowInsets.Type.ime());
@@ -722,13 +738,10 @@ final class Network {
                                 }
                                 List<Server.Entry> initial;
                                 try {
-                                    if (key == null) {
-                                        next.connect(g, protocol, login, secret);
-                                        initial = null;
-                                    } else initial = next.openAlbum(g, protocol, login, secret, root);
+                                    initial = next.openAlbum(g, protocol, login, secret, root);
                                 } catch (Exception e) {
                                     next.close();
-                                    report(token, e, key == null ? null : root);
+                                    report(token, e, root);
                                     return;
                                 }
                                 g.runOnUiThread(
@@ -894,8 +907,10 @@ final class Network {
                                                 var edit = g.prefs.edit();
                                                 entered.store(edit, key, updated);
                                                 edit.apply();
-                                                if (key.equals(g.prefs.getString(Backup.TARGET, null)))
+                                                if (key.equals(g.prefs.getString(Backup.TARGET, null))) {
+                                                    BackupRetry.now(g.prefs);
                                                     BackupJob.request(g);
+                                                }
                                             }
                                         }
                                         if (key == null) {
@@ -1228,8 +1243,10 @@ final class Network {
         auth = null;
         if (password != null) password.setText("");
         form = null;
+        connectionCard = null;
         close();
         g.render();
+        PageMotion.page(g, g.root.getChildAt(0), true);
     }
 
     Runnable fetch(Media m, Runnable done, Runnable failed) {
@@ -1237,16 +1254,16 @@ final class Network {
     }
 
     Runnable fetch(Media m, Runnable done, Runnable failed, boolean ahead) {
-        return fetch(m, done, failed, ahead, null);
+        return fetch(m, done, failed, ahead, null, 1);
     }
 
     Runnable fetch(Media m, Runnable done, Runnable failed, boolean ahead,
-            java.util.function.IntConsumer progress) {
+            java.util.function.IntConsumer progress, int width) {
         if (server == null) {
             failed.run();
             return () -> {};
         }
-        return transfers().fetch(server, m, done, failed, ahead, progress);
+        return transfers().fetch(server, m, done, failed, ahead, progress, width);
     }
 
     private AppSheet fileOperation;
@@ -1534,10 +1551,10 @@ final class Network {
     }
 
     void close() {
-        BackupJob.browsing(g, false);
         display.reset();
         folderPreview.enter();
         readingAlbum = null;
+        g.updateReadPriority();
         folders.clear();
         if (fileOperation != null) fileOperation.dismiss();
         fileOperation = null;

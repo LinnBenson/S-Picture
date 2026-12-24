@@ -10,6 +10,7 @@ final class DavVideo {
     private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(
             0, 3, 10, TimeUnit.SECONDS, new SynchronousQueue<>(),
             task -> new Thread(task, "DavVideo"));
+    private final Server server;
     private final WebDav dav;
     private final String path, tag;
     private final long length;
@@ -20,9 +21,13 @@ final class DavVideo {
     private int width = 1;
     private double previous;
     private boolean settled, disabled;
+    // 首段仍走单路，后续跳转最多从已验证的双路起步。
+    private int provenWidth = 1;
 
-    DavVideo(WebDav dav, Media item, VideoReadPolicy policy) {
-        this.dav = dav;
+    DavVideo(Server server, Media item, VideoReadPolicy policy) {
+        this.server = server;
+        dav = server.dav;
+        provenWidth = Math.max(1, server.davHint);
         this.policy = policy;
         path = item.remote;
         tag = item.remoteTag;
@@ -106,24 +111,38 @@ final class DavVideo {
             return;
         }
         if (position != next || started == 0) {
-            width = 1;
+            width = policy.idle() || started == 0 ? 1 : Math.min(2, provenWidth);
             previous = 0;
             settled = false;
         } else if (!settled) {
             double rate = (position - first) * 1e9 / Math.max(1, now - started);
-            if (width == 1 && policy.singleStream(rate)) {
+            if (policy.idle()) {
+                previous = 0;
+                width = 1;
+            } else if (width == 1 && policy.singleStream(rate)) {
+                provenWidth = 1;
                 settled = true;
             } else if (previous > 0 && rate < previous * 1.05) {
-                width /= 2;
-                settled = true;
-            } else if (width == 4 || policy.enough(rate)) {
+                width = Math.max(1, width / 2);
+                provenWidth = width;
                 settled = true;
             } else {
-                previous = rate;
-                width *= 2;
+                if (previous > 0) provenWidth = width;
+                if (width >= 4 || policy.enough(rate)) settled = true;
+                else {
+                    previous = rate;
+                    width *= 2;
+                }
             }
         }
-        width = Math.min(width, policy.lanes());
+        if (settled && !policy.idle()) server.davHint = provenWidth;
+        int allowed = policy.lanes();
+        // 水位限制了实际请求数时，不把同档位的两次读取当作扩容前后样本。
+        if (width > allowed) {
+            width = allowed;
+            previous = 0;
+            settled = false;
+        }
         first = position;
         started = now;
     }

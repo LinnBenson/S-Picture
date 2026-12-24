@@ -1,14 +1,34 @@
+Updated December 25, 2026
+
 These terms cover your use of S Picture, maintained by Todu.io. Before using network albums, backup or sharing, make sure you have permission to access and handle the content.
+
+# Scope
+
+Read the privacy policy before use. Local viewing, editing and playback do not require backup. You provide storage and authorized access. Todu.io does not host originals. Minors should obtain guardian consent where required.
 
 # Files and permissions
 
 Rights to photos, videos and other content remain with their respective owners. Connect only to authorized servers and follow your service provider’s rules. Obtain any necessary permissions before sharing files that show other people or their locations.
 
+Do not bypass access controls, collect others’ credentials or disrupt services. Coordinate changes to shared folders with other users.
+
+# Connections and QR codes
+
+Check that all addresses lead to the same trusted storage. Verify certificate or host key warnings. Scanning adds an album immediately. Codes can disclose passwords. Share only with authorized people using restricted accounts. If exposed, revoke access or change the password on the server. Deleting a screenshot cannot revoke access.
+
+# Editing and transfers
+
+Edits and moves can change originals. Remote deletions bypass the phone trash. Recovery depends on the server. A move may copy then delete. Check both locations before retrying interrupted work. Storage and data fees may apply.
+
 # Backup and sync
 
 Before enabling backup, check the destination folder, album names and overwrite priority. Albums with the same name may share a folder. Sync adds missing files and may replace existing files according to your settings. Local deletions may also remove server copies. Giving the server priority may replace local originals with server versions.
 
+Automatic backup can propagate renames, deletions and restores. Back up now fills gaps and may overwrite local files with server priority. Album sync can create albums, enable backup and fill gaps on both sides. New albums are checked periodically after manual sync. Version checks may rely on metadata. Avoid simultaneous edits.
+
 Freeing up backed-up space deletes the corresponding local files. Network interruptions, insufficient storage or permission changes can interrupt operations. Check backup results and keep independent copies of important files.
+
+Confirmed space recovery permanently removes local files. Restoration needs the release record and unchanged accessible server copy. Turning backup off clears these records. Pausing preserves them.
 
 # Encrypted album
 
@@ -16,14 +36,20 @@ Keep your backup password safe. The developer cannot recover it or decrypt your 
 
 Permanently deleting encrypted files in the app or decrypting and restoring them also deletes encrypted copies on the server and other linked devices when synced. Decrypted files remain. If you delete encrypted files directly on the server, other devices may upload them again.
 
+Offline changes may apply on reconnection. Preserve vault.info and deleted/ for recovery and deletion tracking. Disabling encrypted backup leaves server copies intact.
+
 # External services and open source licenses
 
 You choose and manage your network storage. The provider determines availability, capacity and retention. Review the terms and privacy policies of third-party websites and services you use.
 
 S Picture source code is licensed under the Apache License 2.0. Third-party components retain their respective licenses. These terms do not limit your open source license rights or statutory rights.
 
-# Contact developer
+# Changes, liability and disputes
 
-Open GitHub Issues under About S Picture → Contact developer. Do not include sensitive information in public reports.
+Device, system and server changes may affect features and timing. Pause unsafe sync and preserve copies if problems arise. Each party remains responsible under applicable law. Mandatory consumer protections remain intact. You may contact us, file a complaint or seek relief in a competent court.
 
-https://github.com/LinnBenson/S-Picture/issues
+# Updates and contact
+
+Revised terms are available in the app. Before leaving, stop backups, export encrypted content and revoke unused access. Contact Todu.io without including private media, passwords, keys or QR codes.
+
+service@todu.io

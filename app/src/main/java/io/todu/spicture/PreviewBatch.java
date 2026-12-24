@@ -44,7 +44,16 @@ final class PreviewBatch {
                     boolean second = next == items.size();
                     if (second && retry.isEmpty()) break;
                     Media item = second ? retry.getFirst() : items.get(next);
-                    if (!slots.tryBatch(item.video(), limit)) break;
+                    if (!slots.tryBatch(item.video(), limit)) {
+                        // 视频解码器已满时用后面的图片补位，避免整排视频让其余线程空等。
+                        if (second || !item.video()) break;
+                        int photo = next + 1;
+                        int end = Math.min(items.size(), next + 32);
+                        while (photo < end && items.get(photo).video()) photo++;
+                        if (photo == end || !slots.tryBatch(false, limit)) break;
+                        java.util.Collections.swap(items, next, photo);
+                        item = items.get(next);
+                    }
                     if (second) retry.removeFirst();
                     else next++;
                     submit(item, second);
@@ -142,7 +151,10 @@ final class PreviewBatch {
             if (g.thumbnails.hasPreview(item)) return true;
             int edge = Tiles.remoteEdge(item, width, 0);
             var writer = g.thumbnails.writer(item, MediaLoad.name(item, edge));
-            var bitmap = RemotePreview.decode(g, server, item, edge, read, () -> true, null);
+            // 大图解码与网络读取重叠，沿用列表的双缓冲，不另起整文件下载。
+            var readers = item.size >= (1L << 20) && PhotoBudget.parallelism() > 1
+                    ? g.net.previews.readers : null;
+            var bitmap = RemotePreview.decode(g, server, item, edge, read, () -> true, readers);
             if (bitmap == null) return false;
             try {
                 if (read.getAsBoolean()) return false;

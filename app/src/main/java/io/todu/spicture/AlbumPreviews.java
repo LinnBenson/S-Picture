@@ -124,22 +124,53 @@ final class AlbumPreviews {
             g.toast(tr(R.string.ui_could_not_start_background_task));
             return;
         }
-        var task = new AlbumPreviewRun(g, album);
+        if (!PreviewCheckpoint.pending(g, album.key())) PreviewCheckpoint.mark(g, album.key());
+        tasks.put(album.key(), create(album, login));
+        refresh();
+    }
+
+    private AlbumPreviewRun create(SavedConnection album, NetworkLogin login) {
+        var task = new AlbumPreviewRun(g, album, login);
         task.work = new FutureTask<>(() -> {
             String message = tr(R.string.ui_could_not_generate_thumbnails);
             try {
-                message = task.generate(login);
+                message = task.generate();
             } finally {
                 String result = message;
                 g.runOnUiThread(() -> {
                     if (!tasks.remove(album.key(), task)) return;
+                    if (task.complete) PreviewCheckpoint.clear(g, album.key());
                     current = null;
                     refresh();
                     if (g.foreground() && !g.isDestroyed()) g.toast(result);
                 });
             }
         }, null);
-        tasks.put(album.key(), task);
+        return task;
+    }
+
+    private boolean held;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable resume = () -> {
+        held = false;
+        refresh();
+    };
+
+    // 只撤销当前连接，保留队列顺序。恢复时从最近的目录检查点补缺。
+    void browsing(boolean active) {
+        main.removeCallbacks(resume);
+        if (!active) {
+            if (held && !tasks.isEmpty()) main.postDelayed(resume, 1500);
+            else held = false;
+            return;
+        }
+        held = true;
+        if (current == null) return;
+        var interrupted = current;
+        current = null;
+        interrupted.cancel();
+        queue.remove(interrupted.work);
+        tasks.put(interrupted.album.key(), create(interrupted.album, interrupted.login));
         refresh();
     }
 
@@ -149,14 +180,43 @@ final class AlbumPreviews {
 
     private void refresh() {
         for (var indicator : indicators) indicator.refresh();
-        if (tasks.isEmpty()) PreviewService.end(this);
-        else if (current == null) {
+        if (tasks.isEmpty()) {
+            main.removeCallbacks(resume);
+            held = false;
+            PreviewService.end(this);
+        } else if (!held && current == null) {
             current = tasks.values().iterator().next();
             queue.execute(current.work);
         }
     }
 
+    private boolean restored;
+
+    // 每次创建窗口只恢复一次。首屏不等磁盘读取，回到主线程后再核对配置和权限。
+    void restore() {
+        if (restored || g.isDestroyed() || !g.foreground()) return;
+        restored = true;
+        g.io.execute(() -> {
+            if (!PreviewCheckpoint.hasTasks(g)) return;
+            var saved = SavedConnection.destinations(g);
+            g.runOnUiThread(() -> {
+                if (g.isDestroyed()) return;
+                if (!g.foreground()) {
+                    restored = false;
+                    return;
+                }
+                for (var album : saved) {
+                    String key = album.key();
+                    if (PreviewCheckpoint.pending(g, key) && !g.security.locked(key)
+                            && album.data().equals(g.prefs.getString(key, null))
+                            && g.prefs.contains(AlbumPasswords.slot(key))) enqueue(album, null);
+                }
+            });
+        });
+    }
+
     void stop(String key) {
+        PreviewCheckpoint.clear(g, key);
         var task = tasks.remove(key);
         if (task == null) return;
         task.cancel();
@@ -166,6 +226,11 @@ final class AlbumPreviews {
     }
 
     void stopAll() {
+        for (var album : SavedConnection.destinations(g)) PreviewCheckpoint.clear(g, album.key());
+        cancelQueue();
+    }
+
+    private void cancelQueue() {
         if (tasks.isEmpty()) return;
         for (var task : tasks.values()) task.cancel();
         current = null;
@@ -175,7 +240,7 @@ final class AlbumPreviews {
     }
 
     void shutdown() {
-        stopAll();
+        cancelQueue();
         queue.shutdownNow();
         workers.shutdownNow();
     }

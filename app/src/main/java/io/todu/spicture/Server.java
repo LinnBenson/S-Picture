@@ -73,10 +73,12 @@ final class Server implements AutoCloseable {
     volatile WebDav dav;
     private final List<Endpoint> endpoints;
     private volatile Endpoint endpoint;
+    private AddressRoutes.Route route;
     static final int OPEN_CONNECT_MS = 3000;
     static final int OPEN_RESPONSE_MS = 5000;
     private volatile boolean openingAlbum;
     private boolean backup;
+    private volatile boolean pendingWriteRoute;
     private volatile boolean closed;
     private final boolean literal;
     private String account;
@@ -93,10 +95,27 @@ final class Server implements AutoCloseable {
         return end > 1 && directory.startsWith(item.path.substring(0, end + 1));
     }
 
-    Server(List<Endpoint> endpoints, boolean literal) {
+    private final String albumKey;
+    private final Object learningToken;
+    private volatile NetworkLearning learning;
+
+    Server(List<Endpoint> endpoints, boolean literal, String albumKey) {
+        this.albumKey = albumKey;
+        learningToken = albumKey == null ? null : NetworkLearning.token(albumKey);
+        budget = TransferBudget.forAlbum(endpoints);
         this.literal = literal;
         this.endpoints = endpoints;
         endpoint = endpoints.get(0);
+    }
+
+    private final TransferBudget budget;
+    // 自动档用历史值起步，本轮吞吐变化后仍由各协议独立调整。
+    volatile int uploadHint, downloadHint, davHint;
+    final SftpWindow sftpWindow = new SftpWindow();
+
+    boolean yieldBandwidth() {
+        if (!backup) budget.foreground();
+        return backup && budget.busy();
     }
 
     String host() { return endpoint.host(); }
@@ -109,70 +128,76 @@ final class Server implements AutoCloseable {
         return new SmbFile("smb://" + endpoint.address(false) + path, smb);
     }
 
-    void connect(Gallery g, boolean ssh, String user, NetworkLogin login) throws Exception {
-        if (endpoints.size() > 1) endpoint = g.net.routes.preferred(endpoints);
-        open(g, g.getFilesDir(), ssh, user, login);
+    void connect(Gallery g, boolean ssh, String user, NetworkLogin login, String folder) throws Exception {
+        openRoot(g, g, ssh, user, login, folder, true);
     }
 
     // SMB 和 WebDAV 直到首次列目录才真正访问服务器。成功后不再更换本会话的地址。
     List<Entry> openAlbum(Gallery g, boolean ssh, String user, NetworkLogin login, String root)
             throws Exception {
-        return openRoot(g, g, ssh, user, login, root);
+        return openRoot(g, g, ssh, user, login, root, false);
     }
 
     // 后台共用选址和故障切换逻辑，仍只接受已信任的主机，不弹出认证界面。
     List<Entry> openBackup(Context context, boolean ssh, String user, NetworkLogin login, String root)
             throws Exception {
         backup = true;
-        return openRoot(context, null, ssh, user, login, root);
+        return openRoot(context, null, ssh, user, login, root, false);
     }
 
     private List<Entry> openRoot(Context context, Gallery g, boolean ssh, String user,
-            NetworkLogin login, String root) throws Exception {
+            NetworkLogin login, String root, boolean writeOnly) throws Exception {
         openingAlbum = endpoints.size() > 1;
         try {
-            var routes = AddressRoutes.shared(context);
-            endpoint = routes.preferred(endpoints);
-            return tryAddresses(routes, context.getFilesDir(), g, ssh, user, login, root);
+            if (openingAlbum) route = AddressRoutes.route(context, endpoints);
+            Set<Endpoint> failed = Set.of();
+            Exception last = null;
+            while (true) {
+                if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                if (route != null) {
+                    Endpoint next = route.select(failed, backup);
+                    if (next == null) {
+                        if (last != null) throw last;
+                        throw new java.net.ConnectException();
+                    }
+                    endpoint = next;
+                }
+                try {
+                    open(g, context.getFilesDir(), ssh, user, login);
+                    if (closed) throw new InterruptedIOException();
+                    if (albumKey != null) learning = new NetworkLearning(context, albumKey, learningToken, endpoint, ssh, this);
+                    // 写入前只确认服务可达，不枚举目录，也不在临时文件创建后改换地址。
+                    if (writeOnly) {
+                        if (route != null && channel == null) {
+                            if (dav != null) dav.probeFolder(root);
+                            else try (var folder = smbFile(root)) {
+                                if (!folder.isDirectory()) throw new IOException("目标目录不可用");
+                            }
+                        }
+                        pendingWriteRoute = route != null;
+                        return List.of();
+                    }
+                    if (root == null) return List.of();
+                    var entries = list(root);
+                    if (route != null && !closed) route.succeeded(endpoint);
+                    return entries;
+                } catch (Exception failure) {
+                    if (closed || route == null || !AddressRoutes.unreachable(failure)) throw failure;
+                    route.failed(endpoint);
+                    if (last == null) failed = new HashSet<>();
+                    failed.add(endpoint);
+                    last = failure;
+                    disconnect();
+                    channel = null;
+                    session = null;
+                    smb = null;
+                    dav = null;
+                }
+            }
         } finally {
             // 只在首次连接和读取根目录时缩短等待，后续浏览与传输沿用正常超时。
             openingAlbum = false;
         }
-    }
-
-    private List<Entry> tryAddresses(AddressRoutes routes, File files, Gallery g, boolean ssh,
-            String user, NetworkLogin login, String root)
-            throws Exception {
-        try {
-            open(g, files, ssh, user, login);
-            return readRoot(routes, root);
-        } catch (Exception first) {
-            if (closed || endpoints.size() == 1 || !AddressRoutes.unreachable(first)) throw first;
-            var alternatives = routes.alternatives(endpoints, endpoint);
-            Exception last = first;
-            for (int i = 0; i < alternatives.size(); i++) {
-                var next = alternatives.candidate(i);
-                if (next == null) continue;
-                if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                disconnect();
-                endpoint = next;
-                try {
-                    open(g, files, ssh, user, login);
-                    return readRoot(routes, root);
-                } catch (Exception failure) {
-                    if (!AddressRoutes.unreachable(failure)) throw failure;
-                    last = failure;
-                }
-            }
-            throw last;
-        }
-    }
-
-    private List<Entry> readRoot(AddressRoutes routes, String root) throws Exception {
-        if (closed) throw new InterruptedIOException();
-        var entries = list(root);
-        if (!closed) routes.remember(endpoints, endpoint);
-        return entries;
     }
 
     private void open(Gallery g, File files, boolean ssh, String user, NetworkLogin login) throws Exception {
@@ -302,16 +327,42 @@ final class Server implements AutoCloseable {
     }
 
     List<Entry> list(String path) throws Exception {
-        if (channel == null) return readEntries(path);
-        synchronized (this) {
-            return readEntries(path);
+        return list(path, null);
+    }
+
+    List<Entry> list(String path, BackupParts parts) throws Exception {
+        try {
+            if (channel == null) return readEntries(path, parts);
+            synchronized (this) {
+                return readEntries(path, parts);
+            }
+        } catch (Exception failure) {
+            // 已经进入相册后只让下次连接重新选址，本次传输仍固定在原服务器。
+            transferFailed(failure);
+            throw failure;
         }
     }
 
-    private List<Entry> readEntries(String path) throws Exception {
-        if (dav != null) return dav.list(path, openingAlbum, backup);
-        ArrayList<Entry> result = new ArrayList<>();
-        if (channel != null) {
+    // 仅写入的会话在首个文件发布后才算成功，探测端口或查询目录属性都不更新历史。
+    void published() {
+        if (!pendingWriteRoute || closed) return;
+        pendingWriteRoute = false;
+        route.succeeded(endpoint);
+    }
+
+    // 传输失败只淘汰缓存。当前会话的文件操作绝不跨地址重放。
+    void transferFailed(Exception failure) {
+        if (!openingAlbum && !closed && route != null && AddressRoutes.unreachable(failure)) {
+            pendingWriteRoute = false;
+            route.failed(endpoint);
+        }
+    }
+
+    private List<Entry> readEntries(String path, BackupParts parts) throws Exception {
+        List<Entry> result;
+        if (dav != null) result = dav.list(path, openingAlbum, backup);
+        else if (channel != null) {
+            result = new ArrayList<>();
             for (ChannelSftp.LsEntry item : channel.ls(SftpFiles.literal(path))) {
                 var attr = item.getAttrs();
                 if (attr.isLink()) continue;
@@ -327,10 +378,13 @@ final class Server implements AutoCloseable {
             return SmbShares.list(endpoint, smb);
         } else
             try (SmbFile dir = smbFile(path)) {
+                result = new ArrayList<>();
                 readDirectory(dir, result);
             }
-        result.removeIf(
-                e -> e.name.startsWith(".") || e.name.contains("/") || (!sftp() && e.name.endsWith("$")));
+        if (parts != null) for (var entry : result)
+            if (entry.name.startsWith(".spicture-")) parts.clean(this, path, entry);
+        result.removeIf(e -> e.name.startsWith(".") || e.name.contains("/")
+                || (dav == null && !sftp() && e.name.endsWith("$")));
         return result;
     }
 
@@ -621,8 +675,8 @@ final class Server implements AutoCloseable {
         if (session != null) session.disconnect();
     }
 
-    // 浏览抢占时禁止备份继续尝试备用地址。
-    void abortBackup() {
+    // 浏览抢占时禁止后台任务继续尝试备用地址，取消不应让有效地址失效。
+    void abortBackground() {
         closed = true;
         abortTransfer();
     }
@@ -641,6 +695,9 @@ final class Server implements AutoCloseable {
 
     public void close() {
         closed = true;
+        var hints = learning;
+        learning = null;
+        if (hints != null) hints.save(this);
         videoHandle.close();
         releaseBuffers();
         disconnect();

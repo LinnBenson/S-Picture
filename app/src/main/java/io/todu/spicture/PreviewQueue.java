@@ -92,7 +92,9 @@ final class PreviewQueue {
 
     private boolean collecting;
     private long batch;
-    private ThreadPoolExecutor workers, readers;
+    private ThreadPoolExecutor workers;
+    // 列表和整册补图共用有界线程数，首次提交读取时才会启动线程。
+    final ThreadPoolExecutor readers = pool(MAX_THREADS, "PreviewRead");
     private int parallelism, videoLimit;
     private volatile boolean visible;
     final PreviewSlots slots = new PreviewSlots();
@@ -319,7 +321,7 @@ final class PreviewQueue {
         clear();
         writes.shutdown();
         if (workers != null) workers.shutdownNow();
-        if (readers != null) readers.shutdownNow();
+        readers.shutdownNow();
         pauses.clear();
         playing = null;
         paused = false;
@@ -359,7 +361,6 @@ final class PreviewQueue {
     private void createWorkers() {
         // 实际并发由共享名额控制，给已取消但尚未退出的系统解码留出有限余量。
         workers = pool(MAX_THREADS, "NetworkPreview");
-        readers = pool(MAX_THREADS, "PreviewRead");
     }
 
     private static ThreadPoolExecutor pool(int size, String name) {

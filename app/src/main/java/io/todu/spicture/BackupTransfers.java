@@ -19,16 +19,16 @@ final class BackupTransfers {
         this.stopped = stopped;
     }
 
-    void run(List<Media> items, int first, int count, int offset, int total,
+    void run(List<Media> items, int first, int width, int count, int offset, int total,
             ServerUpload writer, TransferBatch.Copy copy) throws Exception {
-        var batch = new TransferBatch(count, limits, stopped, false,
-                (sum, slot, percent) -> report(offset + first, total, sum, slot, count, items, first));
+        var batch = new TransferBatch(width, limits, stopped, false,
+                (sum, slot, percent, values) -> report(offset + first, total, sum, slot, values, items, first)).queued(count);
         cancelled.batch = batch;
         try {
             batch.run(items, first, (index, read, bytes) -> {
                 if (writer != null) {
                     boolean smb = writer.smbTarget();
-                    if (smb) bytes.localSmb(count, limits.smbUpload());
+                    if (smb) bytes.smbUpload(width, limits.smbUpload());
                     bytes.network(smb, false, read::abort);
                 }
                 copy.run(index, read, bytes);
@@ -38,13 +38,14 @@ final class BackupTransfers {
         }
     }
 
-    private void report(int base, int total, int sum, int slot, int count, List<Media> items, int first) {
+    private void report(int base, int total, int sum, int slot, int[] values, List<Media> items, int first) {
         long now = SystemClock.elapsedRealtime();
         if (now - lastReport < 500 || cancelled.getAsBoolean()) return;
         lastReport = now;
-        long size = 0;
-        for (int i = 0; i < count; i++) size += items.get(first + i).size;
-        double bytes = transferred + size * (sum / (100d * count));
+        // 各文件按自己的大小折算，避免小图先完成时高估大视频的进度。
+        double bytes = transferred;
+        for (int i = 0; i < values.length; i++)
+            bytes += items.get(first + i).size * (values[i] / 100d);
         double rate = bytes * 1000d / Math.max(1, now - started) / 1048576;
         Backup.progress = new Backup.Progress((int) ((100L * base + sum) / total),
                 String.format(Locale.ROOT, "%d / %d  ·  %.1f MB/s", base + slot + 1, total, rate));

@@ -4,7 +4,6 @@ import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.SftpException;
 
 import java.io.IOException;
-import java.util.UUID;
 
 /** 只在独立的目标会话执行同账号、同卷操作。结果未知时禁止再次提交。 */
 final class ServerTransfer {
@@ -23,6 +22,22 @@ final class ServerTransfer {
 
     // 返回 false 表示尚未提交或服务端明确不支持，可安全切回流式传输。
     boolean run(Media item, boolean move, TransferBytes bytes) throws Exception {
+        target.yieldBandwidth();
+        try {
+            boolean complete = submit(item, move, bytes);
+            if (complete) target.published();
+            return complete;
+        } catch (Exception failure) {
+            if (!bytes.cancelled()) target.transferFailed(failure);
+            throw failure;
+        }
+    }
+
+    private boolean unsupported;
+
+    boolean unsupported() { return unsupported; }
+
+    private boolean submit(Media item, boolean move, TransferBytes bytes) throws Exception {
         if (!target.sameVolume(item, directory) || !target.validFolderName(item.name)
                 || item.time <= 0 && !WebDav.strong(item.remoteTag)) return false;
         if (!move && channel != null) return false;
@@ -30,7 +45,10 @@ final class ServerTransfer {
         target.checkPath(item, root);
         if (!move || target.dav != null) target.checkVersion(item);
         bytes.check();
-        if (target.dav != null) return target.dav.transfer(item, directory, move, bytes);
+        if (target.dav != null) {
+            unsupported = !target.dav.transfer(item, directory, move, bytes);
+            return !unsupported;
+        }
         if (channel != null) {
             String path = writer.available(item.name, bytes);
             target.checkVersion(item);
@@ -72,7 +90,7 @@ final class ServerTransfer {
     }
 
     private void copySmb(Media item, jcifs.smb.SmbFile source, TransferBytes bytes) throws Exception {
-        String path = directory + ".spicture-" + UUID.randomUUID() + ".part";
+        String path = directory + BackupParts.newName();
         try (var temp = target.smbFile(path)) {
             boolean published = false;
             try {

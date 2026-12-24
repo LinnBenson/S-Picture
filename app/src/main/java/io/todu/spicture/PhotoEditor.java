@@ -26,6 +26,7 @@ final class PhotoEditor {
     private final FrameLayout page;
     private final CropCanvas stage;
     private final LinearLayout options;
+    private final SlidingRail toolbar;
     private final ImageView[] tools = new ImageView[5];
     private final ImageView save, reset;
     private final ProgressBar busy;
@@ -68,7 +69,7 @@ final class PhotoEditor {
         options = g.box(false);
         panel.addView(options, -1, g.dp(60));
         g.divider(panel, 14);
-        var row = g.box(false);
+        var row = toolbar = new SlidingRail(g, Screen.ACTIVE, 16, false);
         tools[ROTATE] = tool(row, R.drawable.ic_turn_left, tr(R.string.ui_rotate), () -> select(ROTATE));
         tools[CORRECT] = tool(row, R.drawable.ic_keystone_y, tr(R.string.ui_perspective), () -> select(CORRECT));
         tools[CROP] = tool(row, R.drawable.ic_crop, tr(R.string.ui_crop), () -> select(CROP));
@@ -97,9 +98,10 @@ final class PhotoEditor {
         viewer.originals.pauseAhead();
         viewer.layer.setVisibility(View.INVISIBLE);
         g.background(Screen.BG);
-        g.surfaces(0, 0);
+        g.surfaces(0);
         g.root.addView(page);
         select(CROP);
+        PageMotion.page(g, page.getChildAt(0), false);
         g.io.execute(() -> {
             Bitmap result;
             try {
@@ -151,7 +153,13 @@ final class PhotoEditor {
 
     private void select(int next) {
         stage.hideBrush();
+        if (next != mode && toolbar.isLaidOut()) {
+            int direction = toolbar.indexOfChild((View) tools[next].getParent())
+                    - toolbar.indexOfChild((View) tools[mode].getParent());
+            PageMotion.slide(g, options, direction, false, true);
+        }
         mode = next;
+        toolbar.select(tools[mode]);
         stage.setCropping(mode == CROP);
         stage.drawing = mode == PEN || mode == BLUR && !global;
         stage.blur = mode == BLUR && !global;
@@ -163,7 +171,6 @@ final class PhotoEditor {
         for (int i = 0; i < tools.length; i++) {
             boolean active = i == mode;
             tools[i].setSelected(active);
-            tools[i].setBackground(active ? g.shape(Screen.ACTIVE, 16) : null);
             g.tint(tools[i], active ? Screen.BLUE : Screen.INK);
         }
         options.removeAllViews();
@@ -420,7 +427,7 @@ final class PhotoEditor {
     private void ratios() {
         var scroll = new HorizontalScrollView(g);
         scroll.setHorizontalScrollBarEnabled(false);
-        var list = g.box(false);
+        var list = new SlidingRail(g, Screen.ACTIVE, 16, false);
         scroll.addView(list, -2, -1);
         g.flex(options, scroll);
         for (int i = 0; i < RATIOS.length; i++) {
@@ -434,13 +441,23 @@ final class PhotoEditor {
             chip.setSelected(i == ratio);
             if (i == ratio) {
                 chip.setTextColor(Screen.BLUE);
-                chip.setBackground(g.shape(Screen.ACTIVE, 16));
+                list.select(chip);
                 scroll.post(() -> scroll.scrollTo(chip.getLeft() - (scroll.getWidth()-chip.getWidth())/2, 0));
             }
             g.taps.bind(chip, v -> {
                 if (preview == null || saving) return;
+                // 比例变化时保留滚动容器，避免重建后从左端跳到选中项。
+                var old = (TextView) list.getChildAt(ratio);
+                old.setSelected(false);
+                old.setTextColor(Screen.INK);
+                old.setTypeface(null, android.graphics.Typeface.NORMAL);
                 ratio = index;
-                applyRatio();
+                chip.setSelected(true);
+                chip.setTextColor(Screen.BLUE);
+                chip.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 600, false));
+                list.select(chip);
+                scroll.smoothScrollTo(chip.getLeft() - (scroll.getWidth() - chip.getWidth()) / 2, 0);
+                constrainRatio();
             });
             list.addView(chip, -2, g.dp(38));
         }
@@ -454,11 +471,15 @@ final class PhotoEditor {
     }
 
     private void applyRatio() {
+        constrainRatio();
+        select(CROP);
+    }
+
+    private void constrainRatio() {
         int[] pair = RATIOS[ratio];
         float value = ratio == 0 ? 0 : ratio == ORIGINAL_RATIO ? stage.aspect()
                 : (float) pair[portrait ? 1 : 0] / pair[portrait ? 0 : 1];
         stage.constrain(value);
-        select(CROP);
     }
 
     private boolean localMotion() {
@@ -634,6 +655,7 @@ final class PhotoEditor {
         viewer.layer.setVisibility(View.VISIBLE);
         viewer.updatePhotoHdr();
         viewer.style();
+        viewer.transition.returnFromEditor();
         if (viewer.image != null && viewer.image.getDrawable() != null) viewer.originals.ready();
         preview = null;
     }

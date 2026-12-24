@@ -48,11 +48,14 @@ final class DetailLoading {
         boolean inline = bar != null && (!viewer.dark || viewer.floating.active());
         FrameLayout host = inline ? bar.playSlot
                 : viewer.floating.active() ? viewer.floating.window : viewer.canvas;
+        // 小窗和详情复用同一个播放键，切换窗口时也要更新转圈颜色。
+        int ink = inline && !viewer.floating.active() ? Screen.BLUE : Color.WHITE;
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(ink));
+        spinner.setTranslationY(inline ? bar.loadingOffsetY() : 0f);
         if (spinner.getParent() == host) return;
         if (spinner.getParent() instanceof android.view.ViewGroup old) old.removeView(spinner);
         if (bar != null) bar.showLoading(inline);
         int size = g.dp(inline ? 20 : 52);
-        spinner.setIndeterminateTintList(ColorStateList.valueOf(inline ? AppTheme.color(0xff174b81, 0xff9dcdff) : Color.WHITE));
         spinner.setBackground(inline ? null : g.shape(0x99000000, 26));
         int inset = inline ? 0 : 12;
         g.pad(spinner, inset, inset);

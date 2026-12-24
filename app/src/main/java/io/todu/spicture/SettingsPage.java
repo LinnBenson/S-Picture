@@ -5,7 +5,6 @@ import static io.todu.spicture.AppLanguage.tr;
 import android.animation.ValueAnimator;
 import android.os.Bundle;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -87,8 +86,14 @@ final class SettingsPage {
         }
     }
 
+    private LinearLayout settingsHeader(Runnable scroll) {
+        var header = g.scrollableHeader(tr(R.string.ui_settings), null, scroll);
+        header.addView(g.button(R.drawable.ic_scan_qr, tr(R.string.qr_scan), g.albumQr::scan), g.dp(48), g.dp(48));
+        return header;
+    }
+
     void attach(LinearLayout body) {
-        int available = g.width() - (g.wide() ? 72 : 0);
+        int available = g.width();
         float scale = Math.max(1f, g.getResources().getConfiguration().fontScale);
         int navigation = Math.min(280, Math.max(Math.round(204 * scale), available / 3));
         split = available >= navigation + Math.round(344 * scale);
@@ -97,10 +102,11 @@ final class SettingsPage {
         if (split) {
             var left = g.box(true);
             shell.addView(left, g.dp(navigation), -1);
-            left.addView(g.scrollableHeader(tr(R.string.ui_settings), null, () -> {
+            left.addView(settingsHeader(() -> {
                 if (menu != null) menu.smoothScrollTo(0, 0);
             }), -1, g.dp(Screen.PAGE_HEADER));
-            var block = g.box(true);
+            var block = new SlidingRail(g, Screen.ACTIVE, 14, false);
+            block.setOrientation(LinearLayout.VERTICAL);
             block.setPadding(g.dp(16), g.dp(4), g.dp(6), g.dp(16));
             menu = scroll(left, block, "menu");
             for (Section item : Section.values()) {
@@ -118,7 +124,6 @@ final class SettingsPage {
         pane = new FrameLayout(g);
         g.flex(shell, pane);
         show(0);
-        g.reveal(shell);
     }
 
     private ScrollView scroll(LinearLayout parent, LinearLayout block, String key) {
@@ -130,8 +135,16 @@ final class SettingsPage {
         return scroll;
     }
 
+    View backPane() {
+        return pane;
+    }
+
+    boolean atRoot() {
+        return split || section == Section.BROWSE;
+    }
+
     boolean back() {
-        if (split || section == Section.BROWSE) return false;
+        if (atRoot()) return false;
         select(Section.BROWSE);
         return true;
     }
@@ -151,10 +164,11 @@ final class SettingsPage {
         boolean home = !split && section == Section.BROWSE;
         String title = home ? tr(R.string.ui_settings) : tr(section.title);
         page.setAccessibilityPaneTitle(title);
-        page.addView(g.scrollableHeader(title, home || split ? null : this::back, this::scrollToTop),
+        page.addView(home ? settingsHeader(this::scrollToTop)
+                        : g.scrollableHeader(title, split ? null : this::back, this::scrollToTop),
                 -1, g.dp(Screen.PAGE_HEADER));
         var block = g.box(true);
-        block.setPadding(g.dp(Screen.GUTTER), g.dp(4), g.dp(Screen.GUTTER), g.dp(12));
+        block.setPadding(g.dp(Screen.GUTTER), g.dp(4), g.dp(Screen.GUTTER), g.dp(g.wide() ? FrostedShell.CLEARANCE : 12));
         list = scroll(page, block, section.name());
         switch (section) {
             case BROWSE -> {
@@ -200,7 +214,7 @@ final class SettingsPage {
             if (label.isSelected() == selected) return;
             label.setSelected(selected);
             label.setTextColor(selected ? Screen.BLUE : Screen.INK);
-            label.setBackground(selected ? g.shape(Screen.ACTIVE, 14) : null);
+            if (selected) ((SlidingRail) label.getParent()).select(label);
         });
     }
 
@@ -215,18 +229,14 @@ final class SettingsPage {
     private void transition(View old, View page, int direction) {
         FrameLayout host = pane;
         outgoing = old;
+        // 旧页底色遮住新页文字，避免切换首帧出现两层重叠的标题。
+        old.setBackgroundColor(Screen.BG);
         host.getOverlay().add(old);
-        int sign = host.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -direction : direction;
-        var easing = new DecelerateInterpolator(1.4f);
-        // 单栏两页沿同一边界进出。双栏先淡出旧内容，再让新内容轻移入场。
-        int travel = sign * (split ? g.dp(18) : host.getWidth());
-        page.setTranslationX(travel);
-        page.setAlpha(split ? 0f : 1f);
-        page.animate().translationX(0).alpha(1).setStartDelay(split ? 75 : 0)
-                .setDuration(split ? 145 : 255).setInterpolator(easing).start();
-        old.animate().translationX(-travel).alpha(split ? 0f : 1f)
-                .setStartDelay(0).setDuration(split ? 75 : 255)
-                .setInterpolator(easing).withEndAction(() -> {
+        // 窄屏按进出方向切换，宽屏只替换右侧选项。
+        PageMotion.slide(g, page, direction, true, split);
+        old.animate().translationY(-direction * PageMotion.distance(g) * .5f)
+                .alpha(0).setDuration(split ? 155 : PageMotion.duration(g))
+                .setInterpolator(PageMotion.EASE).withEndAction(() -> {
                     host.getOverlay().remove(old);
                     if (outgoing == old) outgoing = null;
                 }).start();
@@ -245,5 +255,6 @@ final class SettingsPage {
         current.animate().setStartDelay(0);
         current.setAlpha(1);
         current.setTranslationX(0);
+        current.setTranslationY(0);
     }
 }

@@ -11,13 +11,14 @@ import jcifs.smb.SmbTreeHandleInternal;
 final class SmbUpload {
     private static final int SHARE = SmbConstants.FILE_SHARE_READ | SmbConstants.FILE_SHARE_WRITE;
 
-    static boolean copy(SmbFile file, InputStream input, TransferBytes bytes, long size) throws IOException {
+    static boolean copy(Server server, SmbFile file, InputStream input, TransferBytes bytes, long size) throws IOException {
         int lanes = bytes.uploadLanes();
+        if (server.yieldBandwidth()) lanes = Math.min(2, lanes);
         if (lanes < 2) return false;
         int block = blockSize(file);
         if (block <= 0) return false;
         long started = System.nanoTime();
-        var window = new UploadWindow(() -> open(file), bytes, block, lanes);
+        var window = new UploadWindow(server, () -> open(file), bytes, block, lanes);
         boolean copied = false;
         try (window) {
             copied = window.copy(input, size);

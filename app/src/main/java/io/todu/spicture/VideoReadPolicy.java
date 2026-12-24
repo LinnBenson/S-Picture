@@ -5,6 +5,16 @@ final class VideoReadPolicy {
     private volatile boolean urgent = true, full, constrained;
     private volatile long demand;
     private volatile boolean paused;
+    // 同一个播放器跳转后会换掉 SMB 预读器，只保留上轮稳定有效的并发提示。
+    private volatile int smbHint = 1;
+
+    void rememberSmb(int depth) {
+        if (!idle()) smbHint = Math.max(1, Math.min(3, depth));
+    }
+
+    int smbRestart() {
+        return Math.max(1, Math.min(smbHint, lanes() - 1));
+    }
     private final int fixed;
 
     VideoReadPolicy(int fixed) {

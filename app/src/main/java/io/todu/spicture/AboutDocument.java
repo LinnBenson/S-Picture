@@ -31,7 +31,11 @@ final class AboutDocument {
                         var label = g.label(heading ? section.substring(2) : section, policy ? 16 : 14, heading);
                         label.setAccessibilityHeading(heading);
                         label.setLineSpacing(g.dp(4), 1);
-                        label.setTextIsSelectable(true);
+                        if (policy && AboutPage.EMAIL.equals(section.trim())) {
+                            label.setText(AboutPage.EMAIL);
+                            label.setTextColor(Screen.BLUE);
+                            g.taps.bind(label, v -> AboutPage.contact(g));
+                        } else label.setTextIsSelectable(true);
                         label.setPadding(0, heading ? g.dp(12) : 0, 0, g.dp(10));
                         body.addView(label, -1, -2);
                     }

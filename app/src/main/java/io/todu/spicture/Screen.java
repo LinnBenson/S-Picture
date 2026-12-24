@@ -45,12 +45,11 @@ abstract class Screen extends Activity {
     final ExecutorService io = Executors.newFixedThreadPool(3);
     FrameLayout root;
     private final Paint edgePaint = new Paint();
-    private int bottomSurface, railWidth;
+    private int bottomSurface;
 
     // 只延伸背景，不让可点击内容进入手势区或刘海区。
-    void surfaces(int bottom, int rail) {
+    void surfaces(int bottom) {
         bottomSurface = bottom;
-        railWidth = rail;
         root.invalidate();
     }
 
@@ -130,10 +129,6 @@ abstract class Screen extends Activity {
                     edgePaint.setColor(bottomSurface);
                     canvas.drawRect(0, getHeight() - getPaddingBottom(), getWidth(), getHeight(), edgePaint);
                 }
-                if (railWidth > 0) {
-                    edgePaint.setColor(SURFACE);
-                    canvas.drawRect(0, 0, getPaddingLeft() + railWidth, getHeight(), edgePaint);
-                }
                 if (getChildAt(0) instanceof FrostedShell shell) shell.drawGlass(canvas);
             }
         };
@@ -170,12 +165,6 @@ abstract class Screen extends Activity {
 
     void pad(View v, int x, int y) {
         v.setPadding(dp(x), dp(y), dp(x), dp(y));
-    }
-
-    void reveal(View content) {
-        content.setAlpha(.85f);
-        content.setTranslationY(dp(5));
-        content.animate().alpha(1).translationY(0).setDuration(160).start();
     }
 
     void divider(LinearLayout parent, int inset) {

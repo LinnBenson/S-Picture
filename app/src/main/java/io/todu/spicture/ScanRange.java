@@ -34,7 +34,7 @@ final class ScanRange {
         row = g.box(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
         var label = g.label(tr(R.string.ui_scan_depth), 16, false);
-        if (key != null) g.menuIcon(label, g.menuDrawable(R.drawable.ic_folder), false);
+        g.menuIcon(label, g.menuDrawable(key == null ? R.drawable.ic_albums : R.drawable.ic_folder), false);
         g.flex(row, label);
         var value = g.label(labels[depth], 15, true);
         value.setTextColor(Screen.BLUE);

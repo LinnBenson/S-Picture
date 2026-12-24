@@ -18,9 +18,10 @@ final class TileTransition {
     private record Card(int position, Rect bounds, RenderNode node) {}
     private final Map<Key, Card> before = new LinkedHashMap<>();
     private final int size;
-    private final boolean atTop;
+    private final boolean atTop, reflow;
 
     private TileTransition(RecyclerView grid, Tiles tiles) {
+        reflow = !tiles.g.tab && (tiles.water != tiles.g.flow || tiles.timeline && tiles.level != tiles.g.level);
         size = tiles.rows.size();
         atTop = PhotoAnchor.atTop(grid);
         for (int i = 0; i < grid.getChildCount(); i++) {
@@ -32,6 +33,11 @@ final class TileTransition {
             Rect rect = new Rect();
             child.getHitRect(rect);
             if (rect.isEmpty()) continue;
+            // 切换布局时只保存坐标，不录制整屏旧卡片，也不让离屏项目在新页面上叠绘。
+            if (reflow) {
+                before.put(key, new Card(pos, rect, null));
+                continue;
+            }
             // 记录绘制命令，避免为高分辨率屏幕分配整屏位图。
             RenderNode node = new RenderNode("Tile");
             node.setPosition(0, 0, child.getWidth(), child.getHeight());
@@ -50,8 +56,7 @@ final class TileTransition {
                 || old.windowHeight != g.getResources().getConfiguration().screenHeightDp
                 || old.hiddenOnly != (g.inMore && g.album == null)
                 || old.albums != (g.tab && g.album == null)
-                || old.water != (g.tab ? g.album != null : g.flow)
-                || old.timeline && old.level != g.level) return null;
+                || g.tab && old.water != (g.album != null)) return null;
         return new TileTransition(grid, old);
     }
 
@@ -68,6 +73,10 @@ final class TileTransition {
     // 滚动后优先锚定仍存在的照片；在列表顶部则保留展示新增首项的空间。
     boolean prepare(RecyclerView grid, Tiles tiles, ViewGroup body) {
         if (before.isEmpty()) return false;
+        if (reflow) {
+            OneShotPreDrawListener.add(body, () -> play(grid, tiles, body));
+            return true;
+        }
         // 媒体替换后，行数不变时也要比较屏内内容。
         if (size == tiles.rows.size() && before.entrySet().stream().allMatch(entry ->
                 entry.getKey().equals(key(tiles, entry.getValue().position)))) return false;
@@ -101,6 +110,7 @@ final class TileTransition {
                     && from.right == child.getRight() && from.bottom == child.getBottom()) continue;
             move(child, from);
         }
+        if (reflow) return;
         // 空列表隐藏网格后，最后一张卡片在刷新容器内淡出。
         ViewGroup host = grid.isShown() ? grid
                 : grid.getParent() instanceof PullRefresh pull ? pull : body;
@@ -116,13 +126,16 @@ final class TileTransition {
                     child.getWidth() / 2f, child.getHeight() / 2f));
             set.setStartOffset(55);
         } else {
-            set.addAnimation(new ScaleAnimation((float) from.width() / child.getWidth(), 1,
-                    (float) from.height() / child.getHeight(), 1));
-            set.addAnimation(new TranslateAnimation(from.left - child.getLeft(), 0,
-                    from.top - child.getTop(), 0));
+            // 重排时新旧格子的宽高比可能不同，保持等比并对齐两个中心。
+            float scale = Math.min((float) from.width() / child.getWidth(),
+                    (float) from.height() / child.getHeight());
+            set.addAnimation(new ScaleAnimation(scale, 1, scale, 1,
+                    child.getWidth() * .5f, child.getHeight() * .5f));
+            set.addAnimation(new TranslateAnimation(from.exactCenterX() - child.getLeft() - child.getWidth() * .5f, 0,
+                    from.exactCenterY() - child.getTop() - child.getHeight() * .5f, 0));
         }
-        set.setDuration(from == null ? 160 : 230);
-        set.setInterpolator(new DecelerateInterpolator());
+        set.setDuration(from == null ? 145 : 210);
+        set.setInterpolator(PageMotion.EASE);
         child.startAnimation(set);
     }
 

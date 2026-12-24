@@ -161,6 +161,7 @@ final class Backup {
     }
 
     private static void enqueue(Gallery g, int mode) {
+        BackupRetry.now(g.prefs);
         g.prefs.edit().putInt(MODE, mode).remove(PAUSE).remove(BackupRestore.PATH).apply();
         changed(g);
     }
@@ -174,12 +175,15 @@ final class Backup {
         BackupJob.configure(context);
     }
 
+    static String timestamp() {
+        return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT)
+                .format(new java.util.Date()) + "   ";
+    }
+
     // 消息只在应用内展示，不记录地址、凭据、原始异常或文件名。
     static synchronized void message(SharedPreferences prefs, String text, boolean error) {
-        String time = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT)
-                .format(new java.util.Date());
         String old = prefs.getString(MESSAGES, "");
-        StringBuilder result = new StringBuilder(time).append("   ").append(text);
+        StringBuilder result = new StringBuilder(timestamp()).append(text);
         // 新消息排在最前，直接截取其余 99 条，避免逐条拆分再拼接。
         int end = -1;
         for (int i = 1; i < MESSAGE_LIMIT; i++) {
@@ -197,8 +201,10 @@ final class Backup {
     }
 
     static synchronized String messages(SharedPreferences prefs) {
-        String messages = prefs.getString(MESSAGES, tr(R.string.ui_no_messages));
-        prefs.edit().remove(UNREAD_ERROR).apply();
-        return messages;
+        String messages = prefs.getString(MESSAGES, "");
+        String notice = prefs.getString(BackupRetry.NOTICE, null);
+        prefs.edit().remove(UNREAD_ERROR).remove(BackupRetry.UNREAD).apply();
+        if (notice != null) return messages.isEmpty() ? notice : notice + "\n" + messages;
+        return messages.isEmpty() ? tr(R.string.ui_no_messages) : messages;
     }
 }

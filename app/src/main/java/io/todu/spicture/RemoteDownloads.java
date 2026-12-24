@@ -6,14 +6,14 @@ import androidx.exifinterface.media.ExifInterface;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** 当前原图独占前台队列，邻图最多两项并行，不占用目录队列。 */
+/** 当前原图和分享共用前台队列，邻图预取不占用目录队列。 */
 final class RemoteDownloads {
     private final Gallery gallery;
     private final Map<Media, Transfer> pending = new IdentityHashMap<>();
     private final Object priority = new Object();
     private volatile Transfer focused;
     private final ThreadPoolExecutor worker = queue(1);
-    private final ThreadPoolExecutor foreground = queue(1);
+    private final ThreadPoolExecutor foreground = queue(2);
     private final ThreadPoolExecutor prefetch = queue(2);
 
     private static ThreadPoolExecutor queue(int count) {
@@ -38,8 +38,9 @@ final class RemoteDownloads {
 
     // 当前页和邻图可能同时需要同一个文件，最后一个订阅者离开时才停止传输。
     Runnable fetch(Server server, Media media, Runnable done, Runnable failed, boolean ahead,
-            java.util.function.IntConsumer progress) {
+            java.util.function.IntConsumer progress, int width) {
         var transfer = pending.computeIfAbsent(media, item -> new Transfer(server, item));
+        transfer.width = width;
         var listener = new Listener(done, failed, progress);
         transfer.listeners.add(listener);
         if (progress != null) {
@@ -98,7 +99,7 @@ final class RemoteDownloads {
         final Media media;
         final List<Listener> listeners = new ArrayList<>();
         volatile boolean cancelled, reporting;
-        volatile int percent;
+        volatile int percent, width;
 
         // 下载和预取共用传输，只有分享面板订阅时才向主线程发送进度。
         private void report(int value, boolean checking) {
@@ -146,10 +147,11 @@ final class RemoteDownloads {
             if (active != null) active.abort();
         }
 
-        // 大图共享下载设置，邻图按需提升并发。视频和小文件仍用原来的顺序读取。
+        // 分享原件和大图共用下载设置，批量分享时为另一个文件预留通道。
         private InputStream open() throws Exception {
-            if (!media.video() && media.size >= TransferPipe.PARALLEL_MIN) {
-                parallel = new TransferRead(this::stopped, 1, new NetworkConcurrency.Transfer(gallery.prefs));
+            if ((!media.video() || reporting || width > 1) && media.size >= TransferPipe.PARALLEL_MIN) {
+                var limits = new NetworkConcurrency.Transfer(gallery.prefs);
+                parallel = new TransferRead(this::stopped, width, limits);
                 if (stopped()) throw new InterruptedIOException();
                 return parallel.open(server, media, () -> primary);
             }
@@ -215,10 +217,14 @@ final class RemoteDownloads {
                             return super.read(b, offset, length);
                         }
                     };
-                    if (primary && media.size > 524288 && media.mime.equals("image/jpeg"))
+                    if (primary && !reporting && width == 1 && media.size > 524288 && media.mime.equals("image/jpeg"))
                         in = preview(in);
-                    var bytes = new TransferBytes(media.size,
-                            server.dav != null && !WebDav.strong(media.remoteTag), this::stopped);
+                    boolean digest = server.dav != null && !WebDav.strong(media.remoteTag);
+                    var bytes = new TransferBytes(media.size, digest, this::stopped);
+                    // 只给正在查看的大图重叠读网和落盘。弱版本仍须逐块计算原件摘要。
+                    if (primary && !reporting && width == 1 && !digest && parallel != null
+                            && !media.video() && media.size >= (8L << 20) && PhotoBudget.parallelism() > 1)
+                        bytes.network(server.dav == null && !server.sftp(), false, parallel::abort);
                     bytes.report(this::report).copy(in, output);
                     if (media.transferredDigest == null) bytes.remember(media);
                 }
@@ -262,13 +268,18 @@ final class RemoteDownloads {
             byte[] header = new byte[65536];
             var input = new DataInputStream(in);
             input.readFully(header);
+            int used = header.length;
             int scan = JpegScan.start(header);
             if (primary && scan >= 0 && PhotoBudget.parallelism() > 1) {
-                int end = JpegScan.end(header, scan);
-                if (end < 0 && !stopped()) {
-                    header = Arrays.copyOf(header, 384 << 10);
-                    input.readFully(header, 65536, header.length - 65536);
-                    end = JpegScan.end(header, 65535);
+                int end = JpegScan.end(header, scan, used);
+                // 按网络短读增量识别首轮扫描。大图适当放宽上限，找到边界立即交给解码器。
+                int limit = media.size >= (8L << 20) ? 1024 << 10 : 384 << 10;
+                while (end < 0 && used < limit && !stopped()) {
+                    if (used == header.length) header = Arrays.copyOf(header, Math.min(limit, used * 2));
+                    int n = input.read(header, used, header.length - used);
+                    if (n <= 0) break;
+                    end = JpegScan.end(header, used - 1, used + n);
+                    used += n;
                 }
                 if (end > scan) {
                     byte[] frame = Arrays.copyOf(header, end + 2);
@@ -278,7 +289,7 @@ final class RemoteDownloads {
             } else if (MediaLoad.previewFile(gallery, media) == null) {
                 decodePreview(header, false);
             }
-            return new SequenceInputStream(new ByteArrayInputStream(header), in);
+            return new SequenceInputStream(new ByteArrayInputStream(header, 0, used), in);
         }
 
         private void decodePreview(byte[] data, boolean progressive) {

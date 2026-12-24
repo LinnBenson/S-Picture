@@ -89,9 +89,28 @@ final class VaultKeys {
     String deletedId(String name) throws GeneralSecurityException {
         if (name.length() != 90 || !name.endsWith(".del")) throw new GeneralSecurityException();
         byte[] data = Base64.decode(name.substring(0, 86), Base64.URL_SAFE);
+        if (!encode(data).equals(name.substring(0, 86))) throw new GeneralSecurityException();
         String uuid = new String(crypt(false, master, "delete", data), StandardCharsets.US_ASCII);
         if (!VaultStore.validId(uuid)) throw new GeneralSecurityException();
         return uuid;
+    }
+
+    // 文件名认证条数，读取前就能确定缓冲区大小。随机 nonce 让并发发布互不覆盖。
+    String indexName(int count) throws GeneralSecurityException {
+        byte[] data = ByteBuffer.allocate(4).putInt(count).array();
+        return "spidx1-" + encode(crypt(true, master, "index-name/1", data)) + ".del";
+    }
+
+    int indexCount(String name) throws GeneralSecurityException {
+        if (name.length() != 54 || !name.startsWith("spidx1-") || !name.endsWith(".del")) return 0;
+        String token = name.substring(7, 50);
+        byte[] data = Base64.decode(token, Base64.URL_SAFE);
+        if (!encode(data).equals(token)) return 0;
+        return ByteBuffer.wrap(crypt(false, master, "index-name/1", data)).getInt();
+    }
+
+    byte[] deletionIndex(boolean encrypt, String name, byte[] data) throws GeneralSecurityException {
+        return crypt(encrypt, master, "index/1/" + name, data);
     }
 
     private static byte[] crypt(boolean encrypt, SecretKey key, String purpose, byte[] input)

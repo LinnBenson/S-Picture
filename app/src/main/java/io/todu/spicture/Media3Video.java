@@ -50,10 +50,11 @@ final class Media3Video extends TextureView implements VideoControl, Player.List
             }
             handles.policy = networkBuffer.reads;
             if (server.dav != null && handles.policy.lanes() > 1 && media.size >= (1L << 20) && WebDav.strong(media.remoteTag))
-                handles.dav = new DavVideo(server.dav, media, handles.policy);
+                handles.dav = new DavVideo(server, media, handles.policy);
             handles.startup = server.startVideo(media, blocks, handles.policy, true);
             long gap = blocks.afterCached(0);
-            if (gap < media.size && gap <= VideoRanges.BLOCK && (gap == 0 || handles.startup == null))
+            if (gap < media.size && gap <= handles.streamBytes + VideoRanges.BLOCK
+                    && (gap == 0 || handles.startup == null))
                 handles.prime(server.source(media.remote, media.size, read).reuse(blocks), viewer.g.io);
         }
         // 首选解码器初始化失败时继续尝试设备提供的其他解码器。

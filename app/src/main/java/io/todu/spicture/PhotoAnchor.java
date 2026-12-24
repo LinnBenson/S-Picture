@@ -17,6 +17,7 @@ record PhotoAnchor(
         boolean atTop,
         int width,
         int height,
+        boolean waterfall,
         int columns,
         int count,
         Parcelable state) {
@@ -51,6 +52,7 @@ record PhotoAnchor(
                 atTop(grid),
                 tiles.windowWidth,
                 tiles.windowHeight,
+                tiles.water,
                 tiles.columns,
                 tiles.rows.size(),
                 grid.getLayoutManager().onSaveInstanceState());
@@ -66,6 +68,7 @@ record PhotoAnchor(
         if (state != null
                 && width == tiles.windowWidth
                 && height == tiles.windowHeight
+                && waterfall == tiles.water
                 && columns == tiles.columns
                 && count == tiles.rows.size()
                 && media == index
@@ -86,7 +89,7 @@ record PhotoAnchor(
         return Math.min(index, photos.size() - 1);
     }
 
-    private int timelinePosition(List<Tiles.Item> rows, int media) {
+    static int firstRow(List<Tiles.Item> rows, int media) {
         // 找到首个下标不小于锚点的条目。标题与组内第一张照片共享下标。
         int lo = 0, hi = rows.size();
         while (lo < hi) {
@@ -94,6 +97,11 @@ record PhotoAnchor(
             if (rows.get(mid).index() < media) lo = mid + 1;
             else hi = mid;
         }
+        return lo;
+    }
+
+    private int timelinePosition(List<Tiles.Item> rows, int media) {
+        int lo = firstRow(rows, media);
         if (lo < rows.size() && rows.get(lo).index() == media && !heading)
             return rows.get(lo).text() == null ? lo : lo + 1;
         // 分组首项变动时回到对应的日期标题。

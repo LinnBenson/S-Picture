@@ -46,7 +46,6 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     final boolean hiddenOnly;
     private Paint transparency;
-    private final RectF coverBounds = new RectF();
     private int hiddenCount;
     // 功能卡固定在可排序区之后，拖动和持久化共用这一边界。
     int movableCount;
@@ -73,13 +72,13 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         hiddenOnly = albums && g.inMore;
         water = g.tab ? g.album != null : g.flow;
         timeline = !g.tab && !g.flow;
-        contentWidth = WaterfallTile.contentWidth(windowWidth, g.wide() && g.album == null && !hiddenOnly);
+        contentWidth = WaterfallTile.contentWidth(windowWidth);
         if (albums || water) {
             boolean foldableLandscape = windowWidth >= windowHeight && windowHeight >= 600
                     && g.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE);
             columns = WaterfallTile.columns(contentWidth, foldableLandscape);
         } else {
-            columns = g.wide() ? Math.max(4, (windowWidth - 72) / 135) : 3;
+            columns = g.wide() ? Math.max(4, windowWidth / 135) : 3;
         }
         level = g.level;
         boolean remoteAlbum = g.album != null && g.album.startsWith("net:");
@@ -213,6 +212,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         animator.setAddDuration(160);
         grid.setItemAnimator(animator);
         if (albums || water) {
+            // 收起时内层暂时高于最终行框，视口仍由列表外层裁剪。
+            grid.setClipChildren(false);
             var manager = new WaterfallLayout(columns);
             registerAdapterDataObserver(manager.changes);
             if (g.album != null && g.album.startsWith("net:")) {
@@ -243,11 +244,15 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (!rows.isEmpty()) grid.scrollToPosition(Math.max(0, Math.min(g.anchor, rows.size() - 1) - 1));
             g.anchor = -1;
         } else if (!albums && g.anchor >= 0) {
-            for (int i = rows.size() - 1; i >= 0; i--)
-                if (rows.get(i).index <= g.anchor) {
-                    grid.scrollToPosition(Math.max(0, i - 1));
-                    break;
-                }
+            // 网络目录可以排在照片后面，下标不一定有序。只有时间线按媒体下标二分定位。
+            int row;
+            if (water) {
+                row = rows.size() - 1;
+                while (row >= 0 && rows.get(row).index > g.anchor) row--;
+            } else {
+                row = PhotoAnchor.firstRow(rows, g.anchor + 1) - 1;
+            }
+            if (row >= 0) grid.scrollToPosition(Math.max(0, row - 1));
             g.anchor = -1;
         }
     }
@@ -319,20 +324,13 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             super.setImageDrawable(drawable);
             if (folder != null && hadPreview != (drawable != null))
                 folder.folderBadge(drawable != null);
-            if (folder == null && !albums) return;
             if (shade != null) shade.bind(drawable);
-            if (drawable == null) {
-                setScaleType(ScaleType.FIT_CENTER);
-                return;
-            }
+            if (measuredCover == null || drawable == null) return;
             if (drawable instanceof TransitionDrawable layers && layers.getNumberOfLayers() > 0)
                 drawable = layers.getDrawable(layers.getNumberOfLayers() - 1);
             int width = drawable.getIntrinsicWidth(), height = drawable.getIntrinsicHeight();
             if (width <= 0 || height <= 0) return;
             float ratio = (float) height / width;
-            // 仅在显示时裁切长封面，缓存仍保留原始比例。
-            setScaleType(ratio > WaterfallTile.MAX_PHOTO_RATIO ? ScaleType.CENTER_CROP : ScaleType.FIT_CENTER);
-            if (measuredCover == null) return;
             // 相同封面的不同解码档位可能相差一两个像素，避免反复触发布局。
             Float previous = g.coverRatios.get(measuredCover, albums);
             if (previous != null && Math.abs(previous - ratio) <= previous * .005f) return;
@@ -360,15 +358,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (image instanceof TransitionDrawable transition && transition.getNumberOfLayers() > 0)
                 image = transition.getDrawable(transition.getNumberOfLayers() - 1);
             if (image instanceof BitmapDrawable bitmap && bitmap.getBitmap().hasAlpha()) {
-                if (albums && getScaleType() == ScaleType.FIT_CENTER) {
-                    // 封面等比居中时，棋盘格只衬在图片下方，不铺到卡片留白处。
-                    coverBounds.set(getDrawable().getBounds());
-                    getImageMatrix().mapRect(coverBounds);
-                    coverBounds.offset(getPaddingLeft(), getPaddingTop());
-                    canvas.drawRect(coverBounds, checkerboard());
-                } else {
-                    canvas.drawRect(0, 0, getWidth(), getHeight(), checkerboard());
-                }
+                canvas.drawRect(0, 0, getWidth(), getHeight(), checkerboard());
             }
             super.onDraw(canvas);
         }
@@ -539,8 +529,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (type != 1) {
 
                 image = new ThumbnailView(g);
-                // 年、月、日共用满格缩略图，居中等比裁切仅作用于网格。
-                image.setScaleType(coverCard ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+                // 图片始终铺满当前卡片。竖图从占位高度展开时保持宽度，只改变上下裁切范围。
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setBackground(g.shape(Screen.FAINT, TILE_RADIUS));
                 image.setClipToOutline(true);
                 tile.addView(image, -1, -1);
@@ -710,6 +700,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     @Override
     public void onBindViewHolder(Holder h, int pos) {
+        if (h.itemView instanceof WaterfallTile tile) tile.finishResize();
         Item item = rows.get(pos);
         if (getItemViewType(pos) == FOLDER) {
             Glide.with(g).clear(h.image);
@@ -773,7 +764,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (h.progress != null) h.progress.bind(remote ? key : null);
             Media selected = remote || utility ? null : AlbumCovers.local(g, key, list);
             Uri cover = remote ? g.net.cover(key) : selected == null ? null : selected.uri;
-            // 超宽图保留两行文字的最小高度，图片等比完整显示。
+            // 超宽封面也要为两行文字留出高度。
             h.itemView.setMinimumHeight(h.caption.getLineHeight() + h.count.getLineHeight()
                     + g.dp(cover == null ? 56 : 22));
             h.image.networkCover = remote ? cover : null;

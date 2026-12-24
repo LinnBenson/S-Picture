@@ -16,7 +16,7 @@ import android.widget.LinearLayout;
 final class AboutPage {
     private final Gallery g;
     private static final String SOURCE = "https://github.com/LinnBenson/S-Picture";
-    private static final String ISSUES = SOURCE + "/issues";
+    static final String EMAIL = "service@todu.io";
 
     AboutPage(Gallery gallery) {
         g = gallery;
@@ -33,7 +33,7 @@ final class AboutPage {
         row(info, R.drawable.ic_edit, tr(R.string.ui_terms_of_use), "",
                 () -> AboutDocument.show(g, tr(R.string.ui_terms_of_use), "about/terms.txt"));
         row(info, R.drawable.ic_file, tr(R.string.ui_third_party_licenses), "", this::licenses);
-        row(info, R.drawable.ic_backup_inbox, tr(R.string.ui_contact_developer), "GitHub Issues", () -> open(ISSUES));
+        row(info, R.drawable.ic_backup_inbox, tr(R.string.ui_contact_developer), EMAIL, () -> contact(g));
         var links = card(content);
         row(links, R.drawable.ic_code, tr(R.string.ui_source_code), "GitHub", () -> open(SOURCE));
         row(links, R.drawable.ic_file, tr(R.string.ui_license), "Apache-2.0",
@@ -101,6 +101,23 @@ final class AboutPage {
         card.addView(row, -1, -2);
     }
 
+    // 只交给邮件应用收件地址，正文和附件由用户自行决定。
+    static void contact(Gallery g) {
+        try {
+            g.startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL)));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            var dialog = g.sheet();
+            var body = g.sheetBody(dialog, tr(R.string.ui_contact_developer));
+            g.pad(body, 20, 12);
+            body.addView(g.label(tr(R.string.ui_email_unavailable), BODY, false));
+            var address = g.label(EMAIL, BODY, true);
+            address.setTextIsSelectable(true);
+            g.pad(address, 0, 14);
+            body.addView(address);
+            g.showScrollable(dialog, body);
+        }
+    }
+
     private void open(String url) {
         try {
             g.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
@@ -116,6 +133,7 @@ final class AboutPage {
         license(list, "AndroidX · Media3 · ExifInterface · RecyclerView · HeifWriter", "Apache-2.0", "apache-2.0");
         license(list, "Material Components · Tink · APNG · JXL Coder", "Apache-2.0", "apache-2.0");
         license(list, "OkHttp · Okio · Kotlin", "Apache-2.0", "apache-2.0");
+        license(list, "ZXing · ZXing Android Embedded", "Apache-2.0", "apache-2.0");
         license(list, "Glide", "BSD · Apache-2.0", "glide");
         license(list, "jcifs-ng", "LGPL-2.1", "jcifs-ng");
         license(list, "JSch · JZlib · jBCrypt", "BSD · ISC", "jsch");

@@ -4,7 +4,6 @@ import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.SftpException;
 
 import java.io.*;
-import java.util.UUID;
 
 import jcifs.smb.SmbFile;
 
@@ -112,10 +111,51 @@ final class ServerUpload {
 
     private Server.Entry put(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
             long modified, boolean replace, boolean recordVersion) throws Exception {
+        if (input == null) throw new IOException("无法读取原件");
+        server.yieldBandwidth();
+        var source = new UploadSource(input);
+        try {
+            var result = publish(item, source, verifyTarget, bytes, modified, replace, recordVersion);
+            server.published();
+            return result;
+        } catch (Exception failure) {
+            // 读取源文件失败时不能把中转目标误判为离线。
+            if (!source.failed && !(failure instanceof EOFException) && !bytes.cancelled())
+                server.transferFailed(failure);
+            throw failure;
+        }
+    }
+
+    private static final class UploadSource extends FilterInputStream {
+        volatile boolean failed;
+
+        UploadSource(InputStream input) { super(input); }
+
+        @Override public int read() throws IOException {
+            try {
+                return super.read();
+            } catch (IOException failure) {
+                failed = true;
+                throw failure;
+            }
+        }
+
+        @Override public int read(byte[] data, int offset, int length) throws IOException {
+            try {
+                return super.read(data, offset, length);
+            } catch (IOException failure) {
+                failed = true;
+                throw failure;
+            }
+        }
+    }
+
+    private Server.Entry publish(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes,
+            long modified, boolean replace, boolean recordVersion) throws Exception {
         String name = item.name;
         if (name.isEmpty() || name.startsWith(".") || name.contains("/") || unsafe(name))
             throw new IOException("文件名无效");
-        String temp = directory + ".spicture-" + UUID.randomUUID() + ".part";
+        String temp = directory + BackupParts.newName();
         if (server.dav != null) {
             server.dav.upload(item, input, verifyTarget, bytes, temp, directory, modified, this, replace);
             if (!recordVersion) return null;
@@ -170,7 +210,7 @@ final class ServerUpload {
             file.createNewFile();
             boolean published = false;
             try {
-                if (!SmbUpload.copy(file, input, bytes, item.size)) {
+                if (!SmbUpload.copy(server, file, input, bytes, item.size)) {
                     bytes.check();
                     try (var out = file.openOutputStream()) {
                         bytes.copy(input, out);

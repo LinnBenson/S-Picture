@@ -26,9 +26,9 @@ final class JpegScan {
         return -1;
     }
 
-    static int end(byte[] data, int start) {
+    static int end(byte[] data, int start, int used) {
         if (start < 0) return -1;
-        for (int i = start; i + 1 < data.length; i++) {
+        for (int i = start; i + 1 < used; i++) {
             if (data[i] != -1) continue;
             int marker = data[i + 1] & 255;
             if (marker == 0 || marker == 255 || (marker >= 0xd0 && marker <= 0xd7)) continue;

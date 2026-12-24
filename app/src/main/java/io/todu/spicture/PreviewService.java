@@ -15,11 +15,19 @@ public final class PreviewService extends Service {
     private static final String CHANNEL = "album_previews";
     private static final Set<AlbumPreviews> owners = new HashSet<>();
     private static PreviewService running;
+    private static boolean browsing;
+
+    // 多窗口共用前台优先级，避免另一个窗口的整册生成抢占当前播放。
+    static void browsing(boolean active) {
+        browsing = active;
+        for (var owner : Set.copyOf(owners)) owner.browsing(active);
+    }
 
     static boolean begin(Gallery g, AlbumPreviews owner) {
         if (!owners.add(owner)) return true;
         try {
             g.startForegroundService(new Intent(g, PreviewService.class));
+            owner.browsing(browsing);
             return true;
         } catch (IllegalStateException | SecurityException unavailable) {
             owners.remove(owner);

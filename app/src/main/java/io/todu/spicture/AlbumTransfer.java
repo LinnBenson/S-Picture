@@ -248,7 +248,8 @@ final class AlbumTransfer {
         if (network) g.net.previews.slots.transfer(true);
         try (Server owned = target) {
             ServerUpload writer = owned == null ? null : owned.uploader(destination);
-            ServerTransfer nativeTransfer = direct ? writer.direct(sourceRoot) : null;
+            // SFTP 没有服务端复制指令，直接使用可并发的中转队列。
+            ServerTransfer nativeTransfer = direct && (move || !owned.sftp()) ? writer.direct(sourceRoot) : null;
             DocumentFolder folder = null;
             while (completed < items.size() && !stopped()) {
                 var item = items.get(completed);
@@ -271,18 +272,12 @@ final class AlbumTransfer {
                         nativeTransfer = null;
                         relaying = true;
                     }
+                    // WebDAV 明确拒绝 COPY 后，余下项目也直接中转，避免逐个重复试探。
+                    if (nativeTransfer != null && nativeTransfer.unsupported()) nativeTransfer = null;
                     // 文档提供方共享目录状态，直接操作与中转不能混排。
-                    boolean parallel = network && !direct && folder == null;
-                    int width = parallel ? TransferBatch.width(items, completed) : 1;
-                    // 未知大小的分享流逐项暂存，避免多个大视频同时占用缓存。
-                    if (g instanceof ShareReceiver) {
-                        for (int slot = 0; slot < width; slot++) {
-                            if (items.get(completed + slot).size <= 0) {
-                                width = Math.max(1, slot);
-                                break;
-                            }
-                        }
-                    }
+                    boolean parallel = network && nativeTransfer == null && folder == null;
+                    boolean singleStream = !fromNetwork && writer != null && !writer.smbTarget();
+                    int width = parallel ? TransferBatch.width(items, completed, singleStream) : 1;
                     width = Math.min(width, limits.files(owned != null && owned.sftp()));
                     if (writer != null && width > 1) width = writer.prepareBatch(width);
                     copyGroup(width, writer, folder, destination);
@@ -308,24 +303,27 @@ final class AlbumTransfer {
 
     private void copyGroup(int width, ServerUpload writer, DocumentFolder folder, String destination)
             throws Exception {
-        var batch = new TransferBatch(width, limits, this::stopped, false, this::report);
+        var batch = new TransferBatch(width, limits, this::stopped, false,
+                (sum, slot, value, values) -> report(sum, slot, value));
+        if (!(g instanceof ShareReceiver)) batch.queued(TransferBatch.queueSize(items, completed, width));
         active = batch;
         try {
             batch.run(items, completed, (index, read, bytes) -> {
                 Media item = items.get(index);
                 if (item.size <= 0 && g instanceof ShareReceiver receiver) {
-                    receiver.copyStream(item, destination, writer == null ? null : writer.forSlot(index - completed),
+                    receiver.copyStream(item, destination, writer == null ? null : writer.forSlot(read.worker),
                             folder, read.signal);
                     return;
                 }
                 if (fromNetwork || writer != null || (move && destination != null))
                     bytes.network(writer != null && writer.smbTarget(), move, read::abort);
-                if (!fromNetwork && writer != null && writer.smbTarget()) bytes.localSmb(width, limits.smbUpload());
+                if (writer != null && writer.smbTarget())
+                    bytes.smbUpload(fromNetwork ? width * 2 : width, limits.smbUpload());
                 bytes.check();
                 try (var input = fromNetwork ? RemoteActions.transferInput(g, source, item, read)
                         : g.getContentResolver().openInputStream(item.uri)) {
                     if (input == null) throw new IOException("无法打开原件");
-                    if (writer != null) writer.forSlot(index - completed).put(item, input, false, bytes);
+                    if (writer != null) writer.forSlot(read.worker).put(item, input, false, bytes);
                     else if (folder != null) folder.copy(item, input, bytes);
                     else if (g instanceof ShareReceiver receiver)
                         receiver.save(item, destination, input, bytes);

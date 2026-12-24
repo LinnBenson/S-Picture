@@ -28,10 +28,10 @@ final class BackupRun implements BooleanSupplier {
         if (connection != null && pending != null) {
             // 立即停止读写，给上传线程留出删除临时文件的时间。网络阻塞时只断开本轮连接。
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                if (batch == pending && server == connection) connection.abortBackup();
+                if (batch == pending && server == connection) connection.abortBackground();
             }, 1000);
         } else if (connection != null) {
-            connection.abortBackup();
+            connection.abortBackground();
         }
         ReadCancellation.closeAsync(() -> {
             var current = batch;

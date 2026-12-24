@@ -6,6 +6,7 @@
     <string name="ui_privacy_policy">プライバシーポリシー</string>
     <string name="ui_terms_of_use">利用規約</string>
     <string name="ui_third_party_licenses">第三者ライセンス</string>
+    <string name="ui_email_unavailable">メールアプリを開けません。下のアドレスを長押ししてコピーしてください。</string>
     <string name="ui_contact_developer">開発者に連絡</string>
     <string name="ui_source_code">ソースコード</string>
     <string name="ui_license">オープンソースライセンス</string>
@@ -857,4 +858,17 @@
     <string name="ui_app_theme">アプリのテーマ</string>
     <string name="ui_light">ライト</string>
     <string name="ui_dark">ダーク</string>
+    <string name="qr_share">QR コードを共有</string>
+    <string name="qr_scan">アルバムの QR コードをスキャン</string>
+    <string name="qr_hint">S Picture でスキャンして追加</string>
+    <string name="qr_password">ログインパスワードを含みます。信頼できる人にのみ見せてください。</string>
+    <string name="qr_key">秘密鍵とパスフレーズは含まれません。受信側で秘密鍵を選択してください。</string>
+    <string name="qr_too_large">設定が長すぎて QR コードを作成できません</string>
+    <string name="qr_camera">カメラを使用できません。権限を確認してください</string>
+    <string name="qr_invalid">無効なネットワークアルバムの QR コードです</string>
+    <string name="qr_added">「%1$s」を追加しました</string>
+    <string name="retry_missing">バックアップフォルダが見つかりません。パスを確認してください</string>
+    <string name="retry_denied">バックアップフォルダの読み取り権限を確認してください</string>
+    <string name="retry_fingerprint">ネットワークアルバムを開いてサーバーの指紋を確認してください</string>
+    <string name="retry_count">%1$d 回連続で失敗</string>
 </resources>

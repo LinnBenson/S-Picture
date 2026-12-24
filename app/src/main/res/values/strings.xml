@@ -6,6 +6,7 @@
     <string name="ui_privacy_policy">隐私政策</string>
     <string name="ui_terms_of_use">用户协议</string>
     <string name="ui_third_party_licenses">第三方许可</string>
+    <string name="ui_email_unavailable">无法打开邮件应用。长按下方地址即可复制。</string>
     <string name="ui_contact_developer">联系开发者</string>
     <string name="ui_source_code">项目源码</string>
     <string name="ui_license">开源协议</string>
@@ -857,4 +858,17 @@
     <string name="ui_app_theme">应用主题</string>
     <string name="ui_light">浅色</string>
     <string name="ui_dark">深色</string>
+    <string name="qr_share">分享二维码</string>
+    <string name="qr_scan">扫描相册二维码</string>
+    <string name="qr_hint">用 S Picture 扫码添加相册</string>
+    <string name="qr_password">二维码含登录密码，仅向可信的人展示</string>
+    <string name="qr_key">不含私钥和口令，请在接收设备上选择私钥</string>
+    <string name="qr_too_large">配置过长，无法生成二维码</string>
+    <string name="qr_camera">无法使用相机，请检查相机权限</string>
+    <string name="qr_invalid">无效的网络相册二维码</string>
+    <string name="qr_added">已添加相册「%1$s」</string>
+    <string name="retry_missing">找不到备份目录，请检查路径</string>
+    <string name="retry_denied">无权读取备份目录，请检查账号权限</string>
+    <string name="retry_fingerprint">请打开网络相册核对服务器指纹</string>
+    <string name="retry_count">连续失败 %1$d 次</string>
 </resources>

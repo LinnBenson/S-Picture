@@ -32,11 +32,14 @@ final class AlbumSource {
         try {
             var before = new JSONArray(original.data());
             var after = new JSONArray(data);
+            var endpoints = AddressList.read(after);
+            // 只改封面或目录时继续使用已选地址，调整地址顺序才需要重新选址。
+            if (!original.endpoints().equals(endpoints)) AddressRoutes.forget(original.endpoints());
             if (original.ssh() == after.getBoolean(0)
                     && original.user().equals(after.getString(2))
                     && original.literal() == after.optBoolean(5, false)
                     && before.getString(3).equals(after.getString(3))
-                    && !Collections.disjoint(original.endpoints(), AddressList.read(after))) {
+                    && !Collections.disjoint(original.endpoints(), endpoints)) {
                 edit.putString(vaultKey(key), vault(g, key, original.data()));
                 if (before.optString(4).equals(after.optString(4))) {
                     edit.putString(cacheKey(key), scope(g, key));

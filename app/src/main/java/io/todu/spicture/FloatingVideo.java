@@ -145,6 +145,7 @@ final class FloatingVideo {
         if (!active()) return;
         if (viewer.g.floatingViewer == viewer) {
             viewer.g.floatingViewer = null;
+            viewer.g.updateReadPriority();
             viewer.g.updates.resume();
             Server server = viewer.videoServer;
             if (server != null && server != viewer.g.net.server) new Thread(server::close).start();

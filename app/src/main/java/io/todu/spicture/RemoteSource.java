@@ -34,7 +34,14 @@ final class RemoteSource extends MediaDataSource {
 
     private int transferRequests;
 
-    void transfer(SmbStartup parallel, int requests) {
+    private SftpWindow.Sample sample;
+    private long readNanos;
+
+    void transfer(SmbStartup parallel, int requests, int width) {
+        if (session != null && requests == 0) {
+            sample = server.sftpWindow.sample(length, width);
+            requests = sample != null ? sample.requests() : length < (1L << 20) ? 8 : 64 / width;
+        }
         transferRequests = requests;
         transferring = true;
         transferAhead = parallel;
@@ -75,7 +82,7 @@ final class RemoteSource extends MediaDataSource {
     synchronized void prime() {
         if (closed || claimed || cancelled.getAsBoolean()) return;
         long gap = ranges.afterCached(0);
-        if (gap >= length || gap > VideoRanges.BLOCK) return;
+        if (gap >= length || gap > VideoRanges.BLOCK + ahead.streamBytes) return;
         try {
             // 避免在未确认支持 Range 时请求缓存之后的数据。
             if (gap == 0 || server.dav == null || ranges.davPartial) refill(gap);
@@ -208,6 +215,8 @@ final class RemoteSource extends MediaDataSource {
             if (playback && cancelled instanceof ReadCancellation signal && signal.startup != null)
                 signal.startup.block(position, n, reused);
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
+            if ((playback || transferring) && (position >>> 20) != ((position + n) >>> 20))
+                server.yieldBandwidth();
             if (budget != null) budget.record(n);
             if (ranges != null) ranges.remember(position, buffer, n);
             if (ahead != null && ahead.index != null && position < VideoRanges.BLOCK)
@@ -215,6 +224,7 @@ final class RemoteSource extends MediaDataSource {
             start = position;
             count = n;
         } catch (Exception e) {
+            if (!cancelled.getAsBoolean()) server.transferFailed(e);
             throw new IOException(e);
         }
     }
@@ -305,11 +315,12 @@ final class RemoteSource extends MediaDataSource {
             if (preview) channel.setBulkRequests(4);
             else if (transferring) {
                 // 独立下载通道在握手前设置流水线深度，不改变浏览、缩略图和播放的通道。
-                int count = transferRequests > 0 ? transferRequests
-                        : length >= (8L << 20) ? 64 : length >= (1L << 20) ? 32 : 8;
+                int count = transferRequests;
                 var vm = Runtime.getRuntime();
-                if (vm.maxMemory() - vm.totalMemory() + vm.freeMemory() < (24L << 20))
+                if (vm.maxMemory() - vm.totalMemory() + vm.freeMemory() < (24L << 20)) {
                     count = Math.min(count, 8);
+                    sample = null;
+                }
                 channel.setBulkRequests(count);
             } else if (ranges != null) {
                 int count = server.playbackRequests();
@@ -328,7 +339,13 @@ final class RemoteSource extends MediaDataSource {
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             stream = videoStream(channel.get(SftpFiles.literal(path), null, position));
         }
-        return stream.read(buffer, 0, limit);
+        if (sample == null) return stream.read(buffer, 0, limit);
+        long before = System.nanoTime();
+        int n = stream.read(buffer, 0, limit);
+        readNanos += System.nanoTime() - before;
+        if (n > 0 && position + n == length && !cancelled.getAsBoolean())
+            sample.record(transferRequests, (double) length / Math.max(1, readNanos));
+        return n;
     }
 
     InputStream input() {

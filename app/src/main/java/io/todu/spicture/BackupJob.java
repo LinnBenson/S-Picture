@@ -27,6 +27,7 @@ public final class BackupJob extends JobService {
     static void browsing(Gallery gallery, boolean visible) {
         if (visible) {
             if (!readers.add(gallery)) return;
+            if (readers.size() == 1) PreviewService.browsing(true);
             if (resume != null) MAIN.removeCallbacks(resume);
             held = true;
             if (running) {
@@ -35,6 +36,7 @@ public final class BackupJob extends JobService {
                 deferred = true;
             }
         } else if (readers.remove(gallery) && readers.isEmpty()) {
+            PreviewService.browsing(false);
             Context app = gallery.getApplicationContext();
             resume = () -> {
                 held = false;
@@ -105,6 +107,7 @@ public final class BackupJob extends JobService {
 
     static void configure(Context context) {
         generation++;
+        BackupRetry.checkTarget(Backup.prefs(context));
         if (active != null) active.cancel();
         var scheduler = context.getSystemService(JobScheduler.class);
         if (!Backup.enabled(Backup.prefs(context))) {
@@ -157,8 +160,11 @@ public final class BackupJob extends JobService {
         else job.setRequiredNetwork(new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                 .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build());
-        // 用户点击时优先申请加急调度。配额不足时沿用同一网络条件提交普通任务。
-        if (Build.VERSION.SDK_INT >= 31 && prefs.getInt(Backup.MODE, Backup.AUTO) != Backup.AUTO) {
+        // 媒体变更和后台重试共用原截止时间，不因连续拍照提早连接或延长等待。
+        int mode = prefs.getInt(Backup.MODE, Backup.AUTO);
+        long delay = mode == Backup.RESTORE ? 0 : BackupRetry.remaining(prefs);
+        if (delay > 0) job.setMinimumLatency(delay);
+        else if (Build.VERSION.SDK_INT >= 31 && mode != Backup.AUTO) {
             try {
                 if (context.getSystemService(JobScheduler.class).schedule(job.setExpedited(true).build())
                         == JobScheduler.RESULT_SUCCESS) return;
@@ -203,7 +209,9 @@ public final class BackupJob extends JobService {
             deferred = true;
             return false;
         }
-        boolean probe = pollOnly;
+        boolean probe = pollOnly && prefs.getInt(Backup.MODE, Backup.AUTO) == Backup.AUTO
+                && !prefs.contains(BackupRetry.COUNT);
+        boolean manual = prefs.getInt(Backup.MODE, Backup.AUTO) != Backup.AUTO && BackupRetry.explicit(prefs);
         pollOnly = false;
         running = true;
         again = false;
@@ -213,8 +221,10 @@ public final class BackupJob extends JobService {
         WORKER.execute(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             boolean retry = false;
+            BackupSync sync = null;
             try {
-                retry = new BackupSync(getApplicationContext(), run).run(probe);
+                sync = new BackupSync(getApplicationContext(), run);
+                retry = sync.run(probe);
             } catch (Exception failure) {
                 if (!held && !cancel.get() && token == generation) {
                     Backup.message(prefs, tr(R.string.ui_backup_interrupted_try_again_later), true);
@@ -222,15 +232,22 @@ public final class BackupJob extends JobService {
                 }
             }
             boolean reschedule = retry;
+            var problem = sync == null ? null : sync.connectionProblem();
+            boolean connected = sync != null && sync.connected();
             MAIN.post(() -> {
                 if (cancel.get()) return;
                 active = null;
                 running = false;
                 Backup.progress = null;
                 waiting(this);
-                jobFinished(params, reschedule && !again);
+                // 取消、切换目标或浏览打断后，旧任务不能修改新目标的提醒或重试时间。
+                boolean valid = token == generation && !held && Backup.enabled(prefs);
+                boolean delayed = valid && reschedule && problem != null;
+                if (valid && problem != null) BackupRetry.failed(prefs, problem, manual);
+                else if (valid && connected) BackupRetry.clear(prefs);
+                jobFinished(params, reschedule && !again && !delayed && valid);
                 if (!Backup.enabled(prefs)) configure(this);
-                else if (again) request(this);
+                else if (again || delayed) request(this);
             });
         });
         return true;

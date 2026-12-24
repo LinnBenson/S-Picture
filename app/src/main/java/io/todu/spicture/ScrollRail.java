@@ -14,6 +14,8 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
     private final ScrollIndex index;
     private final Gallery g;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.Path clip = new android.graphics.Path();
+    private FrostedShell glass;
     private final ValueAnimator fade = ValueAnimator.ofFloat(1, 0);
     private final Runnable hide = fade::start;
     private final String[] letters = new String[27];
@@ -109,11 +111,10 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         canvas.translate(0, grid.getPaddingTop());
         int code = index.names ? index.letter(row) : index.month(row);
         if (!dragging) fraction = index.fraction(row);
-        float x = grid.getWidth() - railWidth / 2;
+        float x = grid.getWidth() - railWidth / 2 - g.dp(5);
         float y = margin + length * fraction;
-        color(AppTheme.color(0xeaffffff, 0xea1c2530));
-        canvas.drawRoundRect(x - railWidth / 2, margin / 2, grid.getWidth(),
-                viewportHeight() - margin / 2, g.dp(12), g.dp(12), paint);
+        capsule(canvas, false, x - railWidth / 2, margin / 2,
+                x + railWidth / 2, viewportHeight() - margin / 2);
         if (index.names) alphabet(canvas, x, length);
         else years(canvas, x, length);
         if (code != lastCode) {
@@ -137,9 +138,35 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         float right = x - railWidth / 2 - g.dp(4);
         float width = paint.measureText(caption) + g.dp(16);
         float half = g.dp(13);
-        canvas.drawRoundRect(right - width, y - half, right, y + half, half, half, paint);
-        color(Screen.ON_ACCENT);
+        capsule(canvas, true, right - width, y - half, right, y + half);
+        color(Screen.INK);
         canvas.drawText(caption, right - width / 2, y + g.dp(4), paint);
+        canvas.restoreToCount(save);
+    }
+
+    private void capsule(Canvas canvas, boolean label, float l, float t, float r, float b) {
+        if (glass == null) {
+            for (var parent = grid.getParent(); parent != null; parent = parent.getParent()) {
+                if (parent instanceof FrostedShell shell) {
+                    glass = shell;
+                    break;
+                }
+            }
+        }
+        float radius = Math.min(r - l, b - t) / 2;
+        int save = opacity < 1 ? canvas.saveLayerAlpha(l, t, r, b, Math.round(255 * opacity)) : canvas.save();
+        clip.rewind();
+        clip.addRoundRect(l, t, r, b, radius, radius, android.graphics.Path.Direction.CW);
+        canvas.clipPath(clip);
+        boolean blurred = glass != null && glass.drawIndex(canvas, grid, label, (int) l, (int) t,
+                (int) Math.ceil(r), (int) Math.ceil(b));
+        canvas.drawColor(blurred ? AppTheme.color(0x70ffffff, 0x501c2530)
+                : AppTheme.color(0xebf8fbff, 0xeb1c2530));
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(g.dp(1));
+        paint.setColor(AppTheme.color(0x400f2740, 0x50ffffff));
+        canvas.drawPath(clip, paint);
+        paint.setStyle(Paint.Style.FILL);
         canvas.restoreToCount(save);
     }
 

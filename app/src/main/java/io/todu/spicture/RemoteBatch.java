@@ -11,7 +11,7 @@ import androidx.core.content.FileProvider;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 串行获取选中的原件。仅授予分享目标只读权限。 */
+/** 提前准备下一份原件，按选择顺序交付。仅授予分享目标只读权限。 */
 final class RemoteBatch {
     private final Gallery g;
     private final List<Media> items;
@@ -21,7 +21,8 @@ final class RemoteBatch {
     private final Media single;
     private final ArrayList<Uri> files = new ArrayList<>();
     private final List<java.io.File> held = new ArrayList<>();
-    private Runnable cancel;
+    private Runnable cancel, cancelNext;
+    private final boolean parallel;
     private int index;
 
     RemoteBatch(Gallery g) {
@@ -32,6 +33,7 @@ final class RemoteBatch {
         this.g = g;
         this.single = single;
         items = single == null ? g.selection.snapshot() : List.of(single);
+        parallel = items.size() > 1 && new NetworkConcurrency.Transfer(g.prefs).files(false) > 1;
         dialog = g.sheet();
         status = g.label("", 16, false);
         status.setSingleLine();
@@ -52,6 +54,7 @@ final class RemoteBatch {
         body.addView(phase, -1, -2);
         dialog.setOnDismissListener(d -> {
             if (cancel != null) cancel.run();
+            if (cancelNext != null) cancelNext.run();
             for (var file : held) DownloadCache.release(g, file);
             held.clear();
             g.net.previews.pause(this, false);
@@ -82,13 +85,27 @@ final class RemoteBatch {
         }
         var item = items.get(index);
         status.setText(item.name);
+        // 先订阅当前文件，再解除预取订阅，避免切换时取消仍在下载的原件。
+        boolean ahead = parallel && TransferBatch.width(items, index) > 1;
+        Runnable previous = cancelNext;
+        cancelNext = null;
         var local = DownloadCache.acquire(g, item);
         if (local != null) {
             phase.setText(tr(R.string.ui_completed) + index + " / " + items.size());
             ready(item, local);
         } else cancel = g.net.fetch(item, () -> {
             if (active()) ready(item, DownloadCache.acquire(g, item));
-        }, this::failed, false, this::report);
+        }, this::failed, false, this::report, ahead ? 2 : 1);
+        if (previous != null) previous.run();
+        if (!ahead || !active()) return;
+        var upcoming = items.get(index + 1);
+        var cached = DownloadCache.acquire(g, upcoming);
+        if (cached != null) held.add(cached);
+        else cancelNext = g.net.fetch(upcoming, () -> {
+            if (!active()) return;
+            var file = DownloadCache.acquire(g, upcoming);
+            if (file != null) held.add(file);
+        }, () -> {}, false, null, 2);
     }
 
     private void ready(Media item, java.io.File file) {

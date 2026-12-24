@@ -101,7 +101,11 @@ final class Actions {
 
     private void select(AppSheet dialog, int action) {
         dialog.dismiss();
-        if (g.viewer != null && g.viewer.m == m) perform(action);
+        if (g.viewer != null && g.viewer.m == m) {
+            // 展开菜单不碰播放器，真正执行文件操作时再暂停。
+            if (m.video()) g.viewer.pause();
+            perform(action);
+        }
     }
 
     void perform(int action) {

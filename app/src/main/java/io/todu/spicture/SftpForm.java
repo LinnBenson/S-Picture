@@ -17,11 +17,11 @@ final class SftpForm {
     private SftpIdentity identity;
     private int revision;
 
-    SftpForm(Network network, LinearLayout parent) {
+    SftpForm(Network network, NetworkFormScroll.Fields fields, LinearLayout parent) {
         net = network;
         g = net.g;
         remember = new CheckBox(g);
-        mode = net.link(parent, tr(R.string.ui_authentication), R.drawable.ic_chevron, () -> {
+        mode = net.link(fields.options, tr(R.string.ui_authentication), R.drawable.ic_chevron, () -> {
             if (!net.ssh) return;
             g.sortSheet(tr(R.string.ui_authentication), new String[]{tr(R.string.ui_password), tr(R.string.ui_private_key)},
                     index -> index == 0 ? R.drawable.ic_lock : R.drawable.ic_key, useKey ? 1 : 0, i -> {
@@ -32,9 +32,9 @@ final class SftpForm {
                 }
             });
         });
-        file = net.link(parent, tr(R.string.ui_choose_private_key), R.drawable.ic_file, this::pick);
+        file = net.link(fields.options, tr(R.string.ui_choose_private_key), R.drawable.ic_file, this::pick);
         label = g.label(tr(R.string.ui_password), 14, true);
-        net.password = net.field(parent, label);
+        net.password = net.field(fields.second, label);
         remember.setText(tr(R.string.ui_save_credentials));
         remember.setTextColor(Screen.INK);
         remember.setChecked(true);

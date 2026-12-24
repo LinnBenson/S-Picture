@@ -41,6 +41,17 @@ final class BackupSync {
         network = context.getSystemService(ConnectivityManager.class);
     }
 
+    // 只把建立连接、首次列出根目录的失败交给统一退避，传输和校验错误仍独立报告。
+    BackupRetry.Problem connectionProblem() {
+        if (missingLogin) return new BackupRetry.Problem(tr(R.string.ui_check_the_destination_and_save_your), false);
+        if (target == null || mode == Backup.RESTORE || target.connectionFailure() == null) return null;
+        return BackupRetry.describe(target.connectionFailure());
+    }
+
+    boolean connected() {
+        return target != null && target.connected();
+    }
+
     private boolean stopped() {
         return cancelled.getAsBoolean() || !Objects.equals(target.data, prefs.getString(target.key, null));
     }
@@ -70,7 +81,7 @@ final class BackupSync {
 
     private static final String LAST_SCAN = "backupLastScan";
     private final Map<String, String> completed = new HashMap<>();
-    private boolean scan;
+    private boolean scan, missingLogin;
 
     static boolean due(SharedPreferences prefs) {
         long elapsed = System.currentTimeMillis() - prefs.getLong(LAST_SCAN, 0);
@@ -112,8 +123,15 @@ final class BackupSync {
             vault = false;
             if (!Backup.enabled(prefs)) return false;
         }
-        if (!prefs.contains(key) || !prefs.contains(AlbumPasswords.slot(key))
-                || !mediaAccess && (!vault || mode == Backup.RESTORE)) {
+        boolean noLogin = !prefs.contains(key) || !prefs.contains(AlbumPasswords.slot(key));
+        if (noLogin && mode != Backup.RESTORE) {
+            // 登录信息缺失时不反复唤醒或尝试登录，等待用户保存凭据。
+            prefs.edit().remove(Backup.MODE).apply();
+            missingLogin = Backup.enabled(prefs);
+            if (!missingLogin) Backup.message(prefs, tr(R.string.ui_check_the_destination_and_save_your), true);
+            return false;
+        }
+        if (noLogin || !mediaAccess && (!vault || mode == Backup.RESTORE)) {
             var edit = prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH);
             if (vault && mode != Backup.RESTORE) edit.putInt(VaultBackup.STATUS, Backup.ERROR);
             if (mode == Backup.RESTORE) albums = Set.of(prefs.getString(BackupRestore.PATH, ""));
@@ -136,10 +154,21 @@ final class BackupSync {
             target = remote;
             if (mode == Backup.RESTORE) return restoreReleased();
             if (stopped()) return false;
+            // CHECK 对应“立即备份”，与自动备份、同步共用清理逻辑。恢复流程已在上方返回。
+            target.enableCleanup();
+            // 重试时即使媒体没有新变化，也必须实际读到目标才能解除连接提醒。
+            if (prefs.contains(BackupRetry.COUNT)) {
+                try {
+                    target.directories();
+                } catch (Exception unavailable) {
+                    return !stopped();
+                }
+            }
             if (vault && (scan || prefs.contains(VaultBackup.DIRTY)
                     || prefs.getInt(VaultBackup.STATUS, Backup.WAIT) != Backup.DONE)) {
                 syncVault();
                 if (stopped()) return false;
+                if (target.connectionFailure() != null) return true;
             }
             if (!mediaAccess) {
                 if (!albums.isEmpty() || mode == Backup.MERGE) {
@@ -154,6 +183,7 @@ final class BackupSync {
                 else if (scan && !albums.isEmpty()) target.directories();
             } catch (Exception unavailable) {
                 if (stopped()) return false;
+                if (target.connectionFailure() != null) return true;
                 var edit = prefs.edit();
                 for (String path : albums) edit.putInt(Backup.STATUS + path, Backup.ERROR);
                 edit.apply();
@@ -196,6 +226,7 @@ final class BackupSync {
                     if (before == failed + unknown && (scan || touched))
                         completed.put(source, name);
                 } catch (Exception unavailable) {
+                    if (target.connectionFailure() != null) return !stopped();
                     errors.add(tr(R.string.ui_folder_or_connection_error));
                     failed++;
                 }
@@ -253,7 +284,7 @@ final class BackupSync {
                 failed += vault.failed;
             }
         } catch (Exception error) {
-            if (stopped()) return;
+            if (stopped() || target.connectionFailure() != null) return;
             failed++;
             errors.add(tr(R.string.ui_encrypted_backup_failed_check_the_connection));
         }
@@ -292,7 +323,8 @@ final class BackupSync {
             }
         } catch (Exception failure) {
             if (stopped()) return false;
-            errors.add(Objects.requireNonNullElse(downloadError(failure), stage));
+            errors.add(target.connectionFailure() == null ? Objects.requireNonNullElse(downloadError(failure), stage)
+                    : BackupRetry.describe(target.connectionFailure()).hint());
             failed++;
         }
         if (stopped()) return false;
@@ -341,9 +373,10 @@ final class BackupSync {
 
     // 仅检查已关联且仍同名的原件。增删与改名继续沿用原来的同步流程。
     private boolean checkRemoteEdits(String path, String source, String name) throws Exception {
-        if (!index.hasCopies(source) || stopped()) return false;
+        if (stopped()) return false;
         if (!permitted()) throw new InterruptedIOException();
         var folder = target.open(name, false);
+        if (!index.hasCopies(source)) return false;
         var copies = index.read(source, folder);
         if (copies.isEmpty() || stopped()) return false;
         var items = Media.read(context.getContentResolver(), "external", null, path, cancelled);
@@ -475,7 +508,10 @@ final class BackupSync {
 
     // 仅独立文件并行。改名会修改远端目录清单，必须等前一组的读写全部结束。
     private int width(BackupTarget.Folder folder, List<Media> items, int first, BackupChanges plan) {
-        int count = Math.min(TransferBatch.width(items, first), transfers.limits.files(plan != null && folder.sftp()));
+        boolean upload = plan != null;
+        int count = Math.min(TransferBatch.width(items, first, upload && !folder.writer.smbTarget()),
+                transfers.limits.files(upload && folder.sftp()));
+        if (folder.yielding()) return 1;
         if (plan == null) return count;
         for (int i = 0; i < count; i++) {
             var item = items.get(first + i);
@@ -499,11 +535,23 @@ final class BackupSync {
         for (int start = 0; start < items.size();) {
             if (interrupted()) throw new InterruptedIOException();
             int first = start;
-            int count = width(folder, items, first, plan);
+            int width = width(folder, items, first, plan);
+            int count = TransferBatch.queueSize(items, first, width);
+            // 改名会占用旧路径，不能跨过它预先调度后面的文件。
+            if (upload) {
+                for (int i = width; i < count; i++) {
+                    var candidate = items.get(first + i);
+                    var old = plan.originals().get(candidate.uri.toString());
+                    if (old != null && !old.name().equals(candidate.name)) {
+                        count = i;
+                        break;
+                    }
+                }
+            }
             var failures = new String[count];
             var denied = new boolean[count];
             var moved = new boolean[count];
-            transfers.run(items, first, count, offset, total, upload ? folder.writer : null, (i, read, bytes) -> {
+            transfers.run(items, first, width, count, offset, total, upload ? folder.writer : null, (i, read, bytes) -> {
                 int slot = i - first;
                 Media item = items.get(i);
                 if (!upload) bytes.network(false, false, read::abort);
@@ -512,7 +560,7 @@ final class BackupSync {
                     if (item.size <= 0) throw new IOException();
                     if (upload) {
                         var old = plan.originals().get(item.uri.toString());
-                        moved[slot] = publish(folder, item, old, plan.live(), bytes, slot, source);
+                        moved[slot] = publish(folder, item, old, plan.live(), bytes, read.worker, source);
                     } else {
                         Media local = replacements.get(item);
                         String disk = local == null ? volume : MediaStore.getVolumeName(local.uri);
