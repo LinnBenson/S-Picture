@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
@@ -31,7 +33,7 @@ final class SftpPicker {
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQUEST);
         } catch (android.content.ActivityNotFoundException unavailable) {
             pending = null;
-            g.toast("未找到文件选择器");
+            g.toast(tr(R.string.ui_no_file_picker_found));
         }
     }
 
@@ -42,7 +44,7 @@ final class SftpPicker {
         Uri uri = data == null ? null : data.getData();
         if (action == null || code != Activity.RESULT_OK || uri == null) return true;
         if (!"content".equals(uri.getScheme())) {
-            g.toast("请选择可读取的私钥文件");
+            g.toast(tr(R.string.ui_choose_a_readable_private_key_file));
             return true;
         }
         int token = revision;
@@ -53,7 +55,7 @@ final class SftpPicker {
                     if (token == revision && !g.isDestroyed() && g.foreground()) action.accept(imported);
                 });
             } catch (Exception error) {
-                String message = error instanceof SftpIdentity.Invalid ? error.getMessage() : "无法读取私钥文件";
+                String message = error instanceof SftpIdentity.Invalid ? error.getMessage() : tr(R.string.ui_cannot_read_private_key);
                 g.runOnUiThread(() -> {
                     if (token == revision && !g.isDestroyed()) g.toast(message);
                 });
@@ -69,7 +71,7 @@ final class SftpPicker {
         } catch (RuntimeException ignored) {
             // 文档提供方可以只提供文件流。
         }
-        return "已选择私钥";
+        return tr(R.string.ui_private_key_selected);
     }
 
     // 重新登录、传输和后台任务共用同一个入口，私钥模式不会退回密码认证。
@@ -89,10 +91,10 @@ final class SftpPicker {
         input.setInputType(129);
         input.setSaveEnabled(false);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        input.setHint(identity == null ? "密码" : "私钥口令");
+        input.setHint(identity == null ? tr(R.string.ui_password) : tr(R.string.ui_key_passphrase));
         g.prompt(title, input, button, () -> {
             if (identity != null && input.length() == 0) {
-                input.setError("请输入私钥口令");
+                input.setError(tr(R.string.ui_enter_key_passphrase));
                 return false;
             }
             var login = new NetworkLogin(input.getText().toString(), identity, NetworkLogin.remember(g, key));

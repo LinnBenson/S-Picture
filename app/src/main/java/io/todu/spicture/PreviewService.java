@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.*;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -33,13 +35,13 @@ public final class PreviewService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         var manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(
-                CHANNEL, "生成缩略图", NotificationManager.IMPORTANCE_LOW));
+                CHANNEL, tr(R.string.ui_generate_thumbnails), NotificationManager.IMPORTANCE_LOW));
         var open = new Intent(this, Gallery.class).addFlags(
                 Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         var notification = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_cloud)
-                .setContentTitle("正在生成缩略图")
-                .setContentText("长按网络相册可停止")
+                .setContentTitle(tr(R.string.ui_generating_status))
+                .setContentText(tr(R.string.ui_hold_the_network_album_to_stop))
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true).build();
         startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);

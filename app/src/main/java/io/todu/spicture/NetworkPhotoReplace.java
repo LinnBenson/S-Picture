@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.io.*;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -56,7 +58,7 @@ final class NetworkPhotoReplace {
     }
 
     void write(ReplacementFiles files, BooleanSupplier stopped) throws Exception {
-        files.failure = "无法核实服务器原片";
+        files.failure = tr(R.string.ui_cannot_verify_server_original);
         server.checkPath(item, root);
         server.discard(item);
         // 先确认原件版本，过期的编辑不上传。正式改名前服务器还会再次检查。
@@ -66,7 +68,7 @@ final class NetworkPhotoReplace {
         long size = files.result.length();
         String name = id + ".part";
         Media temp = new Media(null, name, item.path, files.outputMime, 0, size, files.width, files.height, false, false);
-        files.failure = "上传或回读校验失败";
+        files.failure = tr(R.string.ui_upload_or_verification_failed);
         synchronized (server) {
             try (var input = new FileInputStream(files.result)) {
                 // 先完整校验临时文件，失败时原件仍在原路径。
@@ -76,7 +78,7 @@ final class NetworkPhotoReplace {
         Media staged = entry(name, size, files.width, files.height, files.outputMime);
         Media verified = staged;
         try {
-            files.failure = "服务器原片已更改或无法改名";
+            files.failure = tr(R.string.ui_server_original_changed_or_rename_failed);
             if (stopped.getAsBoolean()) throw new InterruptedIOException();
             backup = id + ".bak";
             uncertain = true;
@@ -85,7 +87,7 @@ final class NetworkPhotoReplace {
             try {
                 verify(old, files.original, stopped);
                 if (stopped.getAsBoolean()) throw new InterruptedIOException();
-                files.failure = "无法替换服务器原片";
+                files.failure = tr(R.string.ui_cannot_replace_server_original);
                 server.renameFile(staged, root, files.outputName);
                 staged = null;
             } catch (Exception failure) {
@@ -95,7 +97,7 @@ final class NetworkPhotoReplace {
                 throw failure;
             }
             saved = entry(files.outputName, size, files.width, files.height, files.outputMime);
-            files.failure = "新照片校验失败";
+            files.failure = tr(R.string.ui_new_photo_verification_failed);
             // 同目录改名不改变内容。版本缺失或变化时仍完整核对，成功后才删除备份。
             if (!sameVersion(verified, saved)) verify(saved, files.result, () -> false);
             uncertain = false;
@@ -131,7 +133,7 @@ final class NetworkPhotoReplace {
     }
 
     String warning() {
-        return uncertain ? "请检查服务器原片和同目录下的备份 " + backup : null;
+        return uncertain ? tr(R.string.ui_check_the_original_and_its_backup) + backup : null;
     }
 
     void publish() {
@@ -141,6 +143,6 @@ final class NetworkPhotoReplace {
             list.set(index, saved);
             g.albums.put(album, list);
         }
-        if (backup != null) g.toast("服务器保留了原片备份 " + backup);
+        if (backup != null) g.toast(tr(R.string.ui_server_kept_an_original_backup) + backup);
     }
 }

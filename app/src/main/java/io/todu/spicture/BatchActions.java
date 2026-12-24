@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.Activity;
 import android.content.*;
 import android.net.Uri;
@@ -47,12 +49,12 @@ final class BatchActions {
         for (int i = 1; i < files.size(); i++) data.addItem(new ClipData.Item(files.get(i)));
         intent.setClipData(data);
         try {
-            g.startActivity(Intent.createChooser(intent, "分享"));
+            g.startActivity(Intent.createChooser(intent, tr(R.string.ui_share)));
             if (items.get(0).remote != null) DownloadCache.shared(g, items);
         } catch (ActivityNotFoundException e) {
-            g.toast("未找到可分享的应用");
+            g.toast(tr(R.string.ui_no_app_available_for_sharing));
         } catch (RuntimeException e) {
-            g.toast("无法分享，请检查权限或分批分享");
+            g.toast(tr(R.string.ui_cannot_share_check_permissions_or_share));
         }
     }
 
@@ -70,7 +72,7 @@ final class BatchActions {
         if (busy() || g.selection.size() == 0) return;
         var selected = g.selection.snapshot();
         if (selected.size() > 2000) {
-            g.toast("每次最多选 2000 项");
+            g.toast(tr(R.string.ui_select_up_to_2_000_items));
             return;
         }
         if (restore) send(selected, true);
@@ -87,10 +89,10 @@ final class BatchActions {
             if (!restore) trashing = selected;
         } catch (SecurityException e) {
             restoring = null;
-            g.toast("无法访问所选内容，请检查相册权限");
+            g.toast(tr(R.string.ui_cannot_access_selection_check_album_permissions));
         } catch (IntentSender.SendIntentException | RuntimeException e) {
             restoring = null;
-            g.toast("提交失败，请分批重试");
+            g.toast(tr(R.string.ui_submission_failed_try_smaller_batches));
         }
     }
 
@@ -100,7 +102,7 @@ final class BatchActions {
         if (trashed.isEmpty() && restoring == null) return;
         if (code != Activity.RESULT_OK) {
             restoring = null;
-            g.toast("操作未确认，已保留选择");
+            g.toast(tr(R.string.ui_not_confirmed_selection_kept));
             return;
         }
         if (restoring != null) {
@@ -136,7 +138,7 @@ final class BatchActions {
     boolean restoreReadFailed() {
         if (restoring == null) return false;
         restoring = null;
-        g.toast("恢复结果未知，请检查权限并刷新");
+        g.toast(tr(R.string.ui_restore_status_unknown_check_permissions_and));
         return true;
     }
 
@@ -154,9 +156,9 @@ final class BatchActions {
             else if (retry) g.selection.toggle(m);
         }
         int failed = total - restored - pending.size();
-        String result = "已恢复 " + restored + " 项";
-        if (failed > 0) result += "，" + failed + " 项未恢复";
-        if (!pending.isEmpty()) result += "，" + pending.size() + " 项无法核实，请检查权限";
+        String result = tr(R.string.ui_restored) + restored + tr(R.string.ui_item_unit);
+        if (failed > 0) result += "，" + failed + tr(R.string.ui_not_restored);
+        if (!pending.isEmpty()) result += "，" + pending.size() + tr(R.string.ui_could_not_be_verified_check_permissions);
         g.toast(result);
     }
 }

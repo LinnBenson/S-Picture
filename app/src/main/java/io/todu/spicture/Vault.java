@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.io.IOException;
 import java.util.List;
 
@@ -47,11 +49,11 @@ final class Vault {
                     VaultProvider.unlock(result.items());
                     g.albums.put(VaultStore.TITLE, result.items());
                     g.render();
-                    if (result.errors() > 0) g.toast(result.errors() + " 项无法解密，已保留密文");
+                    if (result.errors() > 0) g.toast(result.errors() + tr(R.string.ui_could_not_be_decrypted_encrypted_copies));
                 });
             } catch (IOException failure) {
                 g.runOnUiThread(() -> {
-                    if (token == request && open() && !g.isDestroyed()) g.toast("无法读取加密相册");
+                    if (token == request && open() && !g.isDestroyed()) g.toast(tr(R.string.ui_cannot_read_encrypted_album));
                 });
             }
         });
@@ -79,8 +81,8 @@ final class Vault {
     void delete(List<Media> items) {
         if (!open() || busy || items.isEmpty()) return;
         var selected = List.copyOf(items);
-        String note = VaultBackup.enabled(g.prefs) ? "服务器和其他设备上的加密副本也会删除。" : "删除后无法恢复。";
-        g.prompt("彻底删除 " + selected.size() + " 项？", g.label(note, 16, false), "删除", () -> {
+        String note = VaultBackup.enabled(g.prefs) ? tr(R.string.ui_encrypted_copies_on_the_server_and) : tr(R.string.ui_this_cannot_be_undone);
+        g.prompt(tr(R.string.ui_delete_vault_prefix) + selected.size() + tr(R.string.ui_item_question), g.label(note, 16, false), tr(R.string.ui_delete), () -> {
             if (open() && !busy && g.security.enabled()) {
                 busy = true;
                 g.io.execute(() -> erase(selected));
@@ -108,7 +110,7 @@ final class Vault {
             if (g.viewer != null) g.viewer.close();
             g.selection.clear();
             refresh();
-            if (removed < selected.size()) g.toast("部分文件未能删除");
+            if (removed < selected.size()) g.toast(tr(R.string.ui_some_files_could_not_be_deleted));
         });
     }
 
@@ -123,8 +125,8 @@ final class Vault {
             new VaultTransfer(g, List.copyOf(items), false).start();
             return;
         }
-        String detail = "原目录不可用时，保存到本机 " + VaultStore.FALLBACK;
-        g.prompt("解密并还原？", g.label(detail, 16, false), "还原", () -> {
+        String detail = tr(R.string.ui_if_the_original_folder_is_unavailable) + VaultStore.FALLBACK;
+        g.prompt(tr(R.string.ui_decrypt_question), g.label(detail, 16, false), tr(R.string.ui_restore_action), () -> {
             if (!busy && open() && g.security.enabled())
                 new VaultTransfer(g, List.copyOf(items), true).start();
             return true;

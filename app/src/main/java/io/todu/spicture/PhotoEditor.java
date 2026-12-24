@@ -1,9 +1,9 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.view.View;
 import android.widget.*;
 
@@ -48,10 +48,11 @@ final class PhotoEditor {
         page.setBackgroundColor(Screen.BG);
         var layout = g.box(true);
         page.addView(layout);
-        var header = g.bar("编辑", this::back);
-        reset = g.button(R.drawable.ic_edit_reset, "重置", this::reset);
+        var header = g.bar(tr(R.string.ui_edit), this::back);
+        reset = g.button(R.drawable.ic_edit_reset, tr(R.string.ui_reset), this::reset);
         header.addView(reset, g.dp(48), g.dp(48));
-        save = g.button(R.drawable.ic_check, "保存", this::onSave);
+        save = g.button(R.drawable.ic_check, tr(R.string.ui_save), this::onSave);
+        g.tint(save, Screen.ON_ACCENT);
         save.setBackground(g.shape(Screen.BLUE, 20));
         g.pad(save, 9, 9);
         var lp = new LinearLayout.LayoutParams(g.dp(40), g.dp(40));
@@ -62,17 +63,17 @@ final class PhotoEditor {
         stage.changed = this::buttons;
         g.flex(layout, stage);
         var panel = g.box(true);
-        panel.setBackground(g.shape(Color.WHITE, 22));
+        panel.setBackground(g.shape(Screen.SURFACE, 22));
         panel.setGravity(CENTER);
         options = g.box(false);
         panel.addView(options, -1, g.dp(60));
         g.divider(panel, 14);
         var row = g.box(false);
-        tools[ROTATE] = tool(row, R.drawable.ic_turn_left, "旋转", () -> select(ROTATE));
-        tools[CORRECT] = tool(row, R.drawable.ic_keystone_y, "校正", () -> select(CORRECT));
-        tools[CROP] = tool(row, R.drawable.ic_crop, "裁切", () -> select(CROP));
-        tools[BLUR] = tool(row, R.drawable.ic_blur, "高斯模糊", () -> select(BLUR));
-        tools[PEN] = tool(row, R.drawable.ic_edit, "标记笔", () -> select(PEN));
+        tools[ROTATE] = tool(row, R.drawable.ic_turn_left, tr(R.string.ui_rotate), () -> select(ROTATE));
+        tools[CORRECT] = tool(row, R.drawable.ic_keystone_y, tr(R.string.ui_perspective), () -> select(CORRECT));
+        tools[CROP] = tool(row, R.drawable.ic_crop, tr(R.string.ui_crop), () -> select(CROP));
+        tools[BLUR] = tool(row, R.drawable.ic_blur, tr(R.string.ui_blur), () -> select(BLUR));
+        tools[PEN] = tool(row, R.drawable.ic_edit, tr(R.string.ui_marker), () -> select(PEN));
         panel.addView(row, -1, g.dp(62));
         // 展开屏保持操作区居中，防止两侧按钮相距过远。
         var bottom = new FrameLayout(g) {
@@ -117,7 +118,7 @@ final class PhotoEditor {
                 }
                 if (bitmap == null) {
                     close();
-                    g.toast("无法编辑这张图片");
+                    g.toast(tr(R.string.ui_cannot_edit_this_image));
                     return;
                 }
                 preview = bitmap;
@@ -156,7 +157,7 @@ final class PhotoEditor {
         stage.blur = mode == BLUR && !global;
         stage.brushSize = mode == PEN ? penSize / 400f : blurSize / 100f;
         stage.setEnabled(!saving && (mode != BLUR || !global && localApplied > 0));
-        stage.setContentDescription(mode == PEN ? "标记笔" : mode == BLUR ? "高斯模糊" : "裁切区域");
+        stage.setContentDescription(mode == PEN ? tr(R.string.ui_marker) : mode == BLUR ? tr(R.string.ui_blur) : tr(R.string.ui_crop_area));
         stage.invalidate();
         options.getLayoutParams().height = g.dp(stage.blur ? 92 : 60);
         for (int i = 0; i < tools.length; i++) {
@@ -171,20 +172,20 @@ final class PhotoEditor {
         switch (mode) {
             case CROP -> ratios();
             case ROTATE -> {
-                options.addView(g.button(R.drawable.ic_turn_left, "向左旋转 90 度", () -> rotate(-1)),
+                options.addView(g.button(R.drawable.ic_turn_left, tr(R.string.ui_rotate_left_90), () -> rotate(-1)),
                         g.dp(48), g.dp(48));
                 g.flex(options, new RotationDial(g, stage));
-                options.addView(g.button(R.drawable.ic_turn_right, "向右旋转 90 度", () -> rotate(1)),
+                options.addView(g.button(R.drawable.ic_turn_right, tr(R.string.ui_rotate_right_90), () -> rotate(1)),
                         g.dp(48), g.dp(48));
             }
             case CORRECT -> {
-                axis(true, R.drawable.ic_keystone_y, "上下校正");
-                axis(false, R.drawable.ic_keystone_x, "左右校正");
+                axis(true, R.drawable.ic_keystone_y, tr(R.string.ui_vertical));
+                axis(false, R.drawable.ic_keystone_x, tr(R.string.ui_horizontal));
                 slider();
             }
             case BLUR -> {
-                scope(false, "局部");
-                scope(true, "全图");
+                scope(false, tr(R.string.ui_area));
+                scope(true, tr(R.string.ui_entire_image));
                 var sliders = g.box(true);
                 g.flex(options, sliders);
                 brushSlider(sliders, true);
@@ -197,15 +198,15 @@ final class PhotoEditor {
             case PEN -> {
                 var palette = g.label("●", 27, true);
                 palette.setGravity(CENTER);
-                palette.setContentDescription("画笔颜色");
-                palette.setBackground(g.shape(0xffd9e2ee, 22));
+                palette.setContentDescription(tr(R.string.ui_brush_color));
+                palette.setBackground(g.shape(AppTheme.color(0xffd9e2ee, 0xff334252), 22));
                 palette.setTextColor(stage.color);
                 options.addView(palette, g.dp(44), g.dp(44));
                 g.taps.bind(palette, v -> {
                     if (saving) return;
-                    g.choose("画笔颜色", new String[]{"红色", "黄色", "绿色", "蓝色", "黑色", "白色"}, index -> {
+                    g.choose(tr(R.string.ui_brush_color), new String[]{tr(R.string.ui_red), tr(R.string.ui_yellow), tr(R.string.ui_green), tr(R.string.ui_blue), tr(R.string.ui_black), tr(R.string.ui_white)}, index -> {
                         var swatch = g.shape(COLORS[index], 11);
-                        swatch.setStroke(g.dp(1), 0x26000000);
+                        swatch.setStroke(g.dp(1), AppTheme.color(0x26000000, 0x66ffffff));
                         return swatch;
                     }, i -> {
                         stage.color = COLORS[i];
@@ -247,7 +248,7 @@ final class PhotoEditor {
     }
 
     private void undo() {
-        options.addView(g.button(R.drawable.ic_undo_stroke, "撤销上一笔", () -> {
+        options.addView(g.button(R.drawable.ic_undo_stroke, tr(R.string.ui_undo_last_stroke), () -> {
             if (saving) return;
             stage.edit.marks.undo();
             stage.invalidate();
@@ -261,12 +262,12 @@ final class PhotoEditor {
         var row = pen ? parent : g.box(false);
         if (!pen) {
             g.flex(parent, row);
-            var title = g.label(intensity ? "强度" : "大小", 13, false);
+            var title = g.label(intensity ? tr(R.string.ui_strength) : tr(R.string.ui_size), 13, false);
             title.setGravity(CENTER);
             row.addView(title, g.dp(36), -1);
         }
         var bar = new SeekBar(g);
-        bar.setContentDescription(intensity ? "模糊强度" : "笔刷大小");
+        bar.setContentDescription(intensity ? tr(R.string.ui_blur_strength) : tr(R.string.ui_brush_size));
         bar.setMax(pen ? 40 : 100);
         bar.setMin(full ? 0 : 1);
         bar.setProgress(full ? strength : intensity ? localStrength : pen ? penSize : blurSize);
@@ -345,7 +346,7 @@ final class PhotoEditor {
                 if (bitmap == null) {
                     strength = applied;
                     localStrength = localApplied > 0 ? localApplied : 16;
-                    g.toast("无法生成模糊效果");
+                    g.toast(tr(R.string.ui_cannot_apply_blur));
                     select(CROP);
                     buttons();
                     return;
@@ -392,7 +393,7 @@ final class PhotoEditor {
         value.setTextColor(Screen.BLUE);
         value.setGravity(CENTER);
         var seek = new SeekBar(g);
-        seek.setContentDescription(vertical ? "上下校正" : "左右校正");
+        seek.setContentDescription(vertical ? tr(R.string.ui_vertical) : tr(R.string.ui_horizontal));
         seek.setMax(200);
         int initial = vertical ? stage.edit.vertical : stage.edit.horizontal;
         seek.setProgress(initial + 100);
@@ -425,7 +426,7 @@ final class PhotoEditor {
         for (int i = 0; i < RATIOS.length; i++) {
             int index = i;
             int[] pair = RATIOS[i];
-            String title = i == 0 ? "自由" : i == 1 ? "原图"
+            String title = i == 0 ? tr(R.string.ui_free) : i == 1 ? tr(R.string.ui_original)
                     : pair[portrait ? 1 : 0] + ":" + pair[portrait ? 0 : 1];
             var chip = g.label(title, 14, i == ratio);
             g.pad(chip, 13, 0);
@@ -443,7 +444,7 @@ final class PhotoEditor {
             });
             list.addView(chip, -2, g.dp(38));
         }
-        var swap = g.button(R.drawable.ic_ratio_swap, "切换横竖比例", () -> {
+        var swap = g.button(R.drawable.ic_ratio_swap, tr(R.string.ui_switch_orientation), () -> {
             if (preview == null || saving) return;
             portrait = !portrait;
             applyRatio();
@@ -477,22 +478,22 @@ final class PhotoEditor {
         if (closed || saving || !stage.edit.changed()) return;
         boolean replace = canReplace();
         String dest = EditedPhoto.destination(item);
-        String copy = item.live() ? "另存为静态图片" : "保存副本";
+        String copy = item.live() ? tr(R.string.ui_save_as_still_image) : tr(R.string.ui_save_a_copy);
         var choices = new java.util.ArrayList<String>();
         choices.add(copy);
-        if (replace) choices.add("覆盖原片");
-        else choices.add("强制覆盖");
+        if (replace) choices.add(tr(R.string.ui_replace_original));
+        else choices.add(tr(R.string.ui_force_replace));
         String note = EditedHdr.gain(preview) && stage.edit.marks.global != null
-                ? "全局模糊后，图片将以普通亮度保存" : "";
+                ? tr(R.string.ui_full_image_blur_saves_the_image) : "";
         if (replace && localMotion() && (stage.edit.tenths != 0 || stage.edit.vertical != 0
                 || stage.edit.horizontal != 0))
-            note = "微调旋转和透视校正仅应用于照片";
+            note = tr(R.string.ui_fine_rotation_and_perspective_apply_to);
         if (item.remote != null || !dest.equals(item.path))
-            note += (note.isEmpty() ? "" : "\n") + "副本保存到本机 " + dest;
+            note += (note.isEmpty() ? "" : "\n") + tr(R.string.ui_save_copy_on_device_in) + dest;
         if (g.security.locked(g.album) && !g.security.locked(dest))
-            note += (note.isEmpty() ? "" : "\n") + "副本不受当前相册锁保护";
+            note += (note.isEmpty() ? "" : "\n") + tr(R.string.ui_the_album_lock_will_not_protect);
         if (!replace) note = forceWarning() + (note.isEmpty() ? "" : "\n" + note);
-        g.choose("保存图片", choices.toArray(String[]::new),
+        g.choose(tr(R.string.ui_save_image), choices.toArray(String[]::new),
                 g.menuIcons(R.drawable.ic_copy, R.drawable.ic_edit),
                 note.isEmpty() ? null : g.label(note, 15, false), 0, 1, index -> {
             if (index == 0) saveChanges(SaveMode.COPY);
@@ -502,10 +503,10 @@ final class PhotoEditor {
     }
 
     private String forceWarning() {
-        String target = item.remote == null ? "原片" : "服务器原片";
+        String target = item.remote == null ? tr(R.string.ui_original_file) : tr(R.string.ui_server_original);
         return ReplacementFiles.staticFormat(item)
-                ? "强制覆盖会将" + target + "转为静态图片，可能丢失动态片段、HDR 和部分拍摄信息。"
-                : "强制覆盖会将" + target + "转为静态 PNG，丢失动画、图层、RAW 数据和部分拍摄信息。";
+                ? tr(R.string.ui_replacing) + target + tr(R.string.ui_creates_a_still_image_and_may)
+                : tr(R.string.ui_replacing) + target + tr(R.string.ui_creates_a_static_png_and_removes);
     }
 
     private void saveChanges(SaveMode mode) {
@@ -536,11 +537,11 @@ final class PhotoEditor {
             try {
                 EditedPhoto.save(g, item, snapshot, () -> closed);
             } catch (EditedPhoto.ImageTooLarge tooLarge) {
-                error = "原图尺寸过大";
+                error = tr(R.string.ui_image_too_large);
             } catch (OutOfMemoryError exhausted) {
-                error = "内存不足，无法保存";
+                error = tr(R.string.ui_not_enough_memory_to_save);
             } catch (Exception failure) {
-                error = "保存失败，请检查空间和相册权限";
+                error = tr(R.string.ui_save_failed_check_storage_and_album);
             }
             String message = error;
             g.runOnUiThread(() -> {
@@ -548,7 +549,7 @@ final class PhotoEditor {
                 saving = false;
                 if (message == null) {
                     close();
-                    g.toast("已保存副本");
+                    g.toast(tr(R.string.ui_copy_saved));
                     g.reload();
                 } else {
                     failed(message);
@@ -559,7 +560,7 @@ final class PhotoEditor {
 
     void locationResult(boolean allowed) {
         if (allowed) saveChanges(saveMode);
-        else g.toast("未授权读取原始位置，更改未保存");
+        else g.toast(tr(R.string.ui_original_location_access_denied_changes_not));
     }
 
     void permission(int result) {
@@ -575,8 +576,8 @@ final class PhotoEditor {
         }
         replaceFailed = true;
         resumeEditing();
-        g.prompt("强制覆盖原片？", g.label(reason + "。\n" + forceWarning(), 16, false),
-                "强制覆盖", () -> {
+        g.dangerPrompt(tr(R.string.ui_force_replace_original), g.label(reason + "\n" + forceWarning(), 16, false),
+                tr(R.string.ui_force_replace), () -> {
                     saveChanges(SaveMode.STATIC_REPLACE);
                     return true;
                 }, null);
@@ -602,8 +603,8 @@ final class PhotoEditor {
         detach();
         g.recent.clear();
         viewer.close();
-        g.toast(saveMode == SaveMode.STATIC_REPLACE ? "已覆盖为静态图片"
-                : localMotion() ? "已保存实况照片" : "已保存原片");
+        g.toast(saveMode == SaveMode.STATIC_REPLACE ? tr(R.string.ui_replaced_with_still_image)
+                : localMotion() ? tr(R.string.ui_motion_photo_saved) : tr(R.string.ui_original_saved));
         if (item.remote == null) g.reload();
         else g.render();
     }
@@ -611,7 +612,7 @@ final class PhotoEditor {
     void back() {
         if (saving) return;
         if (!stage.edit.changed()) close();
-        else g.prompt("放弃编辑？", g.label("更改尚未保存", 16, false), "放弃", () -> {
+        else g.dangerPrompt(tr(R.string.ui_discard_edits), g.label(tr(R.string.ui_changes_have_not_been_saved), 16, false), tr(R.string.ui_discard), () -> {
             close();
             return true;
         }, null);

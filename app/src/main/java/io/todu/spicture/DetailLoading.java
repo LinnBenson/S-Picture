@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Handler;
@@ -33,7 +35,7 @@ final class DetailLoading {
         Gallery g = viewer.g;
         if (!viewer.ownsPlayback() || g.isDestroyed()) return;
         spinner = new ProgressBar(g);
-        spinner.setContentDescription(viewer.m.video() ? "正在加载视频" : "正在加载原图");
+        spinner.setContentDescription(viewer.m.video() ? tr(R.string.ui_loading_video) : tr(R.string.ui_loading_original));
         position();
         if (viewer.m.video()) main.postDelayed(timeout, 30000);
     }
@@ -50,7 +52,7 @@ final class DetailLoading {
         if (spinner.getParent() instanceof android.view.ViewGroup old) old.removeView(spinner);
         if (bar != null) bar.showLoading(inline);
         int size = g.dp(inline ? 20 : 52);
-        spinner.setIndeterminateTintList(ColorStateList.valueOf(inline ? 0xff174b81 : Color.WHITE));
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(inline ? AppTheme.color(0xff174b81, 0xff9dcdff) : Color.WHITE));
         spinner.setBackground(inline ? null : g.shape(0x99000000, 26));
         int inset = inline ? 0 : 12;
         g.pad(spinner, inset, inset);

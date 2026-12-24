@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.net.Uri;
 import android.widget.TextView;
 import android.widget.ProgressBar;
@@ -41,7 +43,7 @@ final class RemoteBatch {
 
     void start() {
         if (items.isEmpty()) return;
-        var body = g.sheetBody(dialog, "准备分享");
+        var body = g.sheetBody(dialog, tr(R.string.ui_prepare_to_share));
         g.pad(status, 20, 12);
         body.addView(status, -1, -2);
         g.pad(progress, 20, 0);
@@ -68,7 +70,7 @@ final class RemoteBatch {
         if (!active()) return;
         // 每个文件占一份，进度条同时反映当前文件已下载的比例。
         progress.setProgress((int) ((index * 100L + percent) * 10 / items.size()));
-        phase.setText("已完成 " + index + " / " + items.size() + "    下载 " + percent + "%");
+        phase.setText(tr(R.string.ui_completed) + index + " / " + items.size() + tr(R.string.ui_download) + percent + "%");
     }
 
     private void next() {
@@ -82,7 +84,7 @@ final class RemoteBatch {
         status.setText(item.name);
         var local = DownloadCache.acquire(g, item);
         if (local != null) {
-            phase.setText("已完成 " + index + " / " + items.size());
+            phase.setText(tr(R.string.ui_completed) + index + " / " + items.size());
             ready(item, local);
         } else cancel = g.net.fetch(item, () -> {
             if (active()) ready(item, DownloadCache.acquire(g, item));
@@ -121,6 +123,6 @@ final class RemoteBatch {
     private void failed() {
         if (!active()) return;
         dialog.dismiss();
-        g.toast("无法获取所选文件");
+        g.toast(tr(R.string.ui_cannot_access_selected_files));
     }
 }

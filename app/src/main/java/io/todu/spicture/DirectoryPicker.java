@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.CENTER;
 
 import android.text.TextUtils;
@@ -37,7 +38,7 @@ final class DirectoryPicker {
         this.select = select;
         sheet = g.sheet();
         sheet.setOnCancelListener(d -> cancel.run());
-        var body = g.sheetBody(sheet, "选择目录");
+        var body = g.sheetBody(sheet, tr(R.string.ui_choose_folder));
         var frame = new FrameLayout(g);
         content = g.box(true);
         g.pad(content, 16, 0);
@@ -45,9 +46,9 @@ final class DirectoryPicker {
         mask = g.box(true);
         mask.setGravity(CENTER);
         mask.setClickable(true);
-        mask.setBackgroundColor(0xeef6f8fb);
+        mask.setBackgroundColor(androidx.core.graphics.ColorUtils.setAlphaComponent(Screen.BG, 0xee));
         mask.addView(new ProgressBar(g), g.dp(32), g.dp(32));
-        status = g.label("正在连接", 15, false);
+        status = g.label(tr(R.string.ui_connecting_status), 15, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         mask.addView(status, -2, g.dp(48));
         frame.addView(mask);
@@ -83,16 +84,16 @@ final class DirectoryPicker {
         var row = g.box(false);
         if (!path.equals(root) && !path.equals("/")) {
             String parent = path.substring(0, path.lastIndexOf('/', path.length() - 2) + 1);
-            row.addView(g.button(R.drawable.ic_back, "上一级", () -> load.accept(parent)),
+            row.addView(g.button(R.drawable.ic_back, tr(R.string.ui_up_one_level), () -> load.accept(parent)),
                     g.dp(48), g.dp(48));
         }
-        var location = g.label(shares ? "共享文件夹" : path, 15, true);
+        var location = g.label(shares ? tr(R.string.ui_shared_folders) : path, 15, true);
         location.setSingleLine();
         location.setEllipsize(TextUtils.TruncateAt.START);
         location.setTextColor(Screen.BLUE);
         g.flex(row, location);
         if (!shares && create != null)
-            row.addView(g.button(R.drawable.ic_add, "新建文件夹", () -> create.accept(path)),
+            row.addView(g.button(R.drawable.ic_add, tr(R.string.ui_new_folder), () -> create.accept(path)),
                     g.dp(48), g.dp(48));
         content.addView(row, -1, g.dp(48));
         String[] names = entries.stream().filter(Server.Entry::directory)
@@ -100,7 +101,7 @@ final class DirectoryPicker {
                 .filter(name -> shares || !VaultBackup.FOLDER.equalsIgnoreCase(name))
                 .sorted().toArray(String[]::new);
         if (names.length == 0) {
-            var empty = g.label(shares ? "未列出共享，请在地址后加 /共享名" : "没有子目录", 15, false);
+            var empty = g.label(shares ? tr(R.string.ui_no_shares_listed_append_share_to) : tr(R.string.ui_no_subfolders), 15, false);
             empty.setGravity(CENTER);
             empty.setTextColor(Screen.MUTED);
             g.flex(content, empty);
@@ -108,7 +109,7 @@ final class DirectoryPicker {
             g.flex(content, folders(path, names));
         }
         if (!shares) {
-            var confirm = SheetMenu.button(g, "选择此目录", true, false);
+            var confirm = SheetMenu.button(g, tr(R.string.ui_select_this_folder), true, false);
             g.taps.bind(confirm, v -> select.accept(path));
             content.addView(confirm, -1, -2);
         }
@@ -130,6 +131,7 @@ final class DirectoryPicker {
                     text.setSingleLine();
                     text.setEllipsize(TextUtils.TruncateAt.MIDDLE);
                     text.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0);
+                    if (AppTheme.dark) text.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Screen.BLUE));
                     text.setCompoundDrawablePadding(g.dp(12));
                     g.pad(text, 8, 0);
                 }

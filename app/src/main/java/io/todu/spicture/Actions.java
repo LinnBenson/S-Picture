@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.*;
 import android.content.*;
 import android.net.Uri;
@@ -44,11 +46,12 @@ final class Actions {
         filename.setEllipsize(android.text.TextUtils.TruncateAt.END);
         facts.addView(filename);
         if (m.video() && m.vault == null) {
-            detail(facts, R.drawable.ic_date, android.text.format.DateFormat
-                    .format("yyyy.MM.dd · HH:mm:ss", m.time).toString());
+            detail(facts, R.drawable.ic_date, java.time.format.DateTimeFormatter
+                    .ofPattern("yyyy.MM.dd · HH:mm:ss", AppLanguage.locale())
+                    .format(java.time.Instant.ofEpochMilli(m.time).atZone(java.time.ZoneId.systemDefault())));
         } else viewer.details.load(viewer, this, facts);
         g.divider(facts, 6);
-        String size = android.text.format.Formatter.formatFileSize(g, m.size);
+        String size = android.text.format.Formatter.formatFileSize(AppLanguage.context(), m.size);
         String format = m.mime.substring(m.mime.lastIndexOf('/') + 1).toUpperCase(Locale.ROOT);
         if (m.live()) format += m.pairedVideo == null ? " + MP4" : " + MOV";
         detail(facts, R.drawable.ic_file, format + "  ·  " + size);
@@ -61,31 +64,31 @@ final class Actions {
         var dialog = g.sheet();
         var body = g.sheetBody(dialog, m.name);
         if (m.vault != null) {
-            menuRow(dialog, SheetMenu.group(g, body), 9, "解密并还原", R.drawable.ic_restore);
-            menuRow(dialog, SheetMenu.group(g, body), 7, "彻底删除", R.drawable.ic_trash);
+            menuRow(dialog, SheetMenu.group(g, body), 9, tr(R.string.ui_decrypt_and_restore), R.drawable.ic_restore);
+            menuRow(dialog, SheetMenu.group(g, body), 7, tr(R.string.ui_delete_permanently), R.drawable.ic_trash);
         } else if (m.trash && m.remote == null) {
-            menuRow(dialog, SheetMenu.group(g, body), 6, "恢复", R.drawable.ic_restore);
-            menuRow(dialog, SheetMenu.group(g, body), 7, "彻底删除", R.drawable.ic_trash);
+            menuRow(dialog, SheetMenu.group(g, body), 6, tr(R.string.ui_restore), R.drawable.ic_restore);
+            menuRow(dialog, SheetMenu.group(g, body), 7, tr(R.string.ui_delete_permanently), R.drawable.ic_trash);
         } else {
             var quick = new SheetMenu.Shortcuts(g);
-            quick.add("分享", g.menuDrawable(R.drawable.ic_share), () -> select(dialog, 0));
+            quick.add(tr(R.string.ui_share), g.menuDrawable(R.drawable.ic_share), () -> select(dialog, 0));
             if (m.remote == null) {
                 var heart = g.menuDrawable(m.favorite ? R.drawable.ic_favorite : R.drawable.ic_heart);
-                if (m.favorite) heart.setTint(0xffbf3654);
-                quick.add(m.favorite ? "取消收藏" : "收藏", heart, () -> select(dialog, 4));
+                if (m.favorite) heart.setTint(AppTheme.color(0xffbf3654, 0xffff8ba3));
+                quick.add(m.favorite ? tr(R.string.ui_remove_from_favorites) : tr(R.string.ui_favorite), heart, () -> select(dialog, 4));
             }
-            quick.add("复制到", g.menuDrawable(R.drawable.ic_copy), () -> select(dialog, 1));
-            quick.add("移动到", g.menuDrawable(R.drawable.ic_move), () -> select(dialog, 2));
+            quick.add(tr(R.string.ui_copy_to), g.menuDrawable(R.drawable.ic_copy), () -> select(dialog, 1));
+            quick.add(tr(R.string.ui_move_to), g.menuDrawable(R.drawable.ic_move), () -> select(dialog, 2));
             body.addView(quick, -1, -2);
             var tools = SheetMenu.group(g, body);
-            menuRow(dialog, tools, 3, "重命名", R.drawable.ic_edit);
-            if (m.live() && m.uri != null) menuRow(dialog, tools, 10, "提取实况视频", R.drawable.ic_live);
-            if (g.security.enabled()) menuRow(dialog, tools, 9, "加入加密相册", R.drawable.ic_lock);
+            menuRow(dialog, tools, 3, tr(R.string.ui_rename), R.drawable.ic_edit);
+            if (m.live() && m.uri != null) menuRow(dialog, tools, 10, tr(R.string.ui_extract_motion_video), R.drawable.ic_live);
+            if (g.security.enabled()) menuRow(dialog, tools, 9, tr(R.string.ui_add_to_encrypted_album), R.drawable.ic_lock);
             if (m.remote != null && FolderPreview.canChoose(g, m))
-                menuRow(dialog, tools, 11, "设为目录封面", R.drawable.ic_folder);
-            String cover = m.remote != null && g.net.folders.inside() ? "设为顶级相册封面" : "设为相册封面";
+                menuRow(dialog, tools, 11, tr(R.string.ui_set_as_folder_cover), R.drawable.ic_folder);
+            String cover = m.remote != null && g.net.folders.inside() ? tr(R.string.ui_set_as_main_album_cover) : tr(R.string.ui_set_as_album_cover);
             menuRow(dialog, tools, 8, cover, R.drawable.ic_photos);
-            menuRow(dialog, SheetMenu.group(g, body), 5, "删除", R.drawable.ic_trash);
+            menuRow(dialog, SheetMenu.group(g, body), 5, tr(R.string.ui_delete), R.drawable.ic_trash);
         }
         g.showScrollable(dialog, body);
     }
@@ -145,8 +148,8 @@ final class Actions {
                                             .setType(m.mime)
                                             .putExtra(Intent.EXTRA_STREAM, m.uri)
                                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                                    "分享"));
-            case 3 -> input("重命名", m.name, name -> write("_display_name", name));
+                                    tr(R.string.ui_share)));
+            case 3 -> input(tr(R.string.ui_rename), m.name, name -> write("_display_name", name));
             case 4 -> {
                 boolean value = !m.favorite;
                 confirm(
@@ -179,11 +182,11 @@ final class Actions {
         field.setSingleLine();
         field.setText(stem);
         field.selectAll();
-        g.prompt(suffix.isEmpty() ? "重命名" : "重命名（" + suffix + "）", field, "保存", () -> {
+        g.prompt(suffix.isEmpty() ? tr(R.string.ui_rename) : tr(R.string.ui_rename_with_extension, suffix), field, tr(R.string.ui_save), () -> {
             String value = field.getText().toString().trim();
             if (value.isEmpty() || value.startsWith(".") || value.contains("/")
                     || value.contains("\\") || value.chars().anyMatch(Character::isISOControl)) {
-                field.setError("名称无效");
+                field.setError(tr(R.string.ui_invalid_name));
                 return false;
             }
             // 粘贴完整文件名时不重复追加扩展名。
@@ -205,13 +208,13 @@ final class Actions {
             paths.add(path);
         }
         var labels = new ArrayList<String>();
-        labels.add("本机文件夹");
-        if (!networks.isEmpty()) labels.add("浏览服务器");
+        labels.add(tr(R.string.ui_local_folder));
+        if (!networks.isEmpty()) labels.add(tr(R.string.ui_browse_server));
         int shortcuts = labels.size();
         // 显示名称与相册页一致，实际传输仍使用原始相册标识。
         for (var connection : networks) labels.add(connection.label(g));
         for (String path : paths) labels.add(g.title(path));
-        g.choose(move ? "移动到" : "复制到", labels.toArray(String[]::new),
+        g.choose(move ? tr(R.string.ui_move_to) : tr(R.string.ui_copy_to), labels.toArray(String[]::new),
                 index -> g.menuDrawable(index == 0 || index >= shortcuts + networks.size()
                         ? R.drawable.ic_folder : R.drawable.ic_cloud), i -> {
             if (i == 0) {
@@ -219,7 +222,7 @@ final class Actions {
             } else if (i < shortcuts) {
                 String[] names = networks.stream().map(n -> n.label(g) + " · " + n.endpoint().host())
                         .toArray(String[]::new);
-                g.choose("选择服务器", names, index -> g.menuDrawable(R.drawable.ic_cloud),
+                g.choose(tr(R.string.ui_select_server), names, index -> g.menuDrawable(R.drawable.ic_cloud),
                         j -> upload(items, move, networks.get(j), true));
             } else if (i - shortcuts < networks.size()) {
                 upload(items, move, networks.get(i - shortcuts), false);
@@ -239,11 +242,11 @@ final class Actions {
         g.prompt(
                 title,
                 text,
-                "保存",
+                tr(R.string.ui_save),
                 () -> {
                     String name = text.getText().toString().trim();
                     if (name.isEmpty() || name.contains("/") || name.startsWith(".")) {
-                        text.setError("名称无效");
+                        text.setError(tr(R.string.ui_invalid_name));
                         return false;
                     }
                     done.accept(name);
@@ -258,7 +261,7 @@ final class Actions {
             g.startIntentSenderForResult(intent.getIntentSender(), 2, null, 0, 0, 0);
         } catch (Exception e) {
             g.approved = null;
-            g.toast("无法请求授权");
+            g.toast(tr(R.string.ui_could_not_request_access));
         }
     }
 
@@ -304,7 +307,7 @@ final class Actions {
                 confirm(MediaStore.createWriteRequest(resolver, uris),
                         () -> transfer.moveLocal(path, this::refresh));
             } catch (IllegalArgumentException invalid) {
-                g.toast("请少选几项再试");
+                g.toast(tr(R.string.ui_try_selecting_fewer_items));
             }
         } else transfer.toLocal(path);
     }
@@ -334,7 +337,7 @@ final class Actions {
                 : m.video() ? MediaStore.Video.Media.getContentUri(volume)
                 : MediaStore.Images.Media.getContentUri(volume);
         Uri dest = resolver.insert(collection, values);
-        if (dest == null || dest.equals(m.uri)) throw new IllegalStateException("未创建副本");
+        if (dest == null || dest.equals(m.uri)) throw new IllegalStateException(tr(R.string.ui_could_not_create_copy));
         // 写入、关闭、发布任一步失败都只回滚本次插入的目标记录。
         try {
             var file = resolver.openFileDescriptor(dest, "w");
@@ -357,7 +360,7 @@ final class Actions {
         } catch (Exception failure) {
             try {
                 if (resolver.delete(dest, null, null) != 1)
-                    failure.addSuppressed(new IOException("未能清理副本"));
+                    failure.addSuppressed(new IOException(tr(R.string.ui_could_not_remove_copy)));
             } catch (RuntimeException cleanup) {
                 failure.addSuppressed(cleanup);
             }

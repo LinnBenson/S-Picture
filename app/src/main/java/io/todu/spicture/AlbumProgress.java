@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -35,7 +37,7 @@ final class AlbumProgress extends View {
         percent = gallery.generating.progress(key);
         setVisibility(percent < -1 ? GONE : VISIBLE);
         if (percent < -1) return;
-        setContentDescription(percent < 0 ? "等待或扫描中" : "生成缩略图 " + percent + "%");
+        setContentDescription(percent < 0 ? tr(R.string.ui_waiting_or_scanning) : tr(R.string.ui_generating_thumbnails) + percent + "%");
         invalidate();
     }
 

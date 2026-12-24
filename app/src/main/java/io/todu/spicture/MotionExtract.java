@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.provider.MediaStore;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -11,7 +13,7 @@ final class MotionExtract {
     static void start(Gallery g, Media item) {
         if (!item.live() || item.uri == null || item.trash || item.vault != null) return;
         if (!busy.compareAndSet(false, true)) {
-            g.toast("正在提取实况视频");
+            g.toast(tr(R.string.ui_extracting_motion_video));
             return;
         }
         Server server = item.remote == null ? null : g.net.server;
@@ -20,9 +22,9 @@ final class MotionExtract {
             String notice;
             try {
                 save(g, item, server, root);
-                notice = "视频已保存到原目录";
+                notice = tr(R.string.ui_video_saved_to_the_original_folder);
             } catch (Exception failure) {
-                notice = "提取失败，请检查原片和写入权限";
+                notice = tr(R.string.ui_extraction_failed_check_the_original_and);
             } finally {
                 busy.set(false);
             }
@@ -37,7 +39,7 @@ final class MotionExtract {
         int dot = item.name.lastIndexOf('.');
         Media paired = item.pairedVideo;
         String name = (dot > 0 ? item.name.substring(0, dot) : item.name)
-                + (paired == null ? "_实况.mp4" : "_实况.mov");
+                + tr(R.string.ui_motion_suffix) + (paired == null ? ".mp4" : ".mov");
         var video = new Media(null, name, item.path, paired == null ? "video/mp4" : "video/quicktime",
                 item.time, paired == null ? item.motion : paired.size, 0, 0, false, false);
         if (paired != null) {

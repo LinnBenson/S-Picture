@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.*;
 import java.util.ArrayList;
 
@@ -127,7 +129,7 @@ final class PhotoMarks {
             int last = strokes.size() - 1;
             // 仅在硬件预览中记录已完成的笔迹，当前路径仍实时绘制。
             if (canvas.isHardwareAccelerated() && last >= 4) {
-                if (history == null) history = new RenderNode("历史笔迹");
+                if (history == null) history = new RenderNode(tr(R.string.ui_previous_strokes));
                 if (recorded != last || !history.hasDisplayList()) {
                     history.setPosition(0, 0, width, height);
                     Canvas recording = history.beginRecording();

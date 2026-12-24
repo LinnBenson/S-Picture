@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashSet;
@@ -42,24 +44,24 @@ final class AlbumPreviewRun {
     String generate(NetworkLogin entered) {
         try (server) {
             NetworkLogin secret = entered == null ? album.login(g) : entered;
-            if (secret == null) return "请重新登录网络相册";
+            if (secret == null) return tr(R.string.ui_sign_in_to_the_network_album);
             connecting = true;
-            if (stopped()) return "已停止生成缩略图";
+            if (stopped()) return tr(R.string.ui_thumbnail_generation_stopped);
             server.connect(g, album.ssh(), album.user(), secret);
-            if (stopped()) return "已停止生成缩略图";
+            if (stopped()) return tr(R.string.ui_thumbnail_generation_stopped);
             g.thumbnails.open();
             var missing = scan(new org.json.JSONArray(album.data()).getString(3));
-            if (stopped()) return "已停止生成缩略图";
-            if (missing.isEmpty() && skipped == 0) return "无需生成缩略图";
+            if (stopped()) return tr(R.string.ui_thumbnail_generation_stopped);
+            if (missing.isEmpty() && skipped == 0) return tr(R.string.ui_no_thumbnails_needed);
             var batch = new PreviewBatch(g, server, width, this::stopped);
             int failed = batch.generate(missing, this::update);
-            if (stopped()) return "已停止生成缩略图";
-            String message = "已生成 " + (missing.size() - failed) + " 张缩略图";
-            if (failed > 0) message += "，" + failed + " 项失败";
-            if (skipped > 0) message += "，" + skipped + " 个目录未读取";
+            if (stopped()) return tr(R.string.ui_thumbnail_generation_stopped);
+            String message = tr(R.string.ui_generated) + (missing.size() - failed) + tr(R.string.ui_thumbnails);
+            if (failed > 0) message += "，" + failed + tr(R.string.ui_failed);
+            if (skipped > 0) message += "，" + skipped + tr(R.string.ui_folders_unread);
             return message;
         } catch (Exception failure) {
-            return stopped() ? "已停止生成缩略图" : "生成失败，请检查网络和目录权限";
+            return stopped() ? tr(R.string.ui_thumbnail_generation_stopped) : tr(R.string.ui_check_the_connection_and_folder_permissions);
         }
     }
 

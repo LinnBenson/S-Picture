@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.Activity;
 import android.content.IntentSender;
 import android.net.Uri;
@@ -28,7 +30,7 @@ final class TrashDeletion {
     }
 
     String clearLabel() {
-        return g.access() == MediaAccess.FULL ? "清空回收站" : "清空可访问项";
+        return g.access() == MediaAccess.FULL ? tr(R.string.ui_empty_trash) : tr(R.string.ui_empty_accessible_items);
     }
 
     void clear() {
@@ -50,7 +52,7 @@ final class TrashDeletion {
         if (busy || !"已删除".equals(g.album)) return false;
         access = g.access();
         if (access == MediaAccess.NONE) {
-            g.toast("没有媒体访问权限");
+            g.toast(tr(R.string.ui_no_media_access));
             return false;
         }
         busy = true;
@@ -60,7 +62,7 @@ final class TrashDeletion {
 
     private void confirm(List<Media> items, boolean all) {
         if (items.isEmpty()) {
-            finish("没有可删除的内容");
+            finish(tr(R.string.ui_nothing_to_delete));
             return;
         }
         Set<Uri> unique = new HashSet<>();
@@ -70,19 +72,19 @@ final class TrashDeletion {
                     || m.uri == null
                     || !"media".equals(m.uri.getAuthority())
                     || !unique.add(m.uri)) {
-                finish("内容已更改，请刷新后重试");
+                finish(tr(R.string.ui_content_changed_refresh_and_try_again));
                 return;
             }
         }
         targets = List.copyOf(items);
         int total = targets.size();
-        String text = "永久删除 " + total + " 项，无法恢复。";
-        if (all && access != MediaAccess.FULL) text += "\n未授权的内容会保留。";
-        if (total > LIMIT) text += "\n需分 " + ((total - 1) / LIMIT + 1) + " 批确认。";
-        g.prompt(
-                all ? clearLabel() : "彻底删除？",
+        String text = tr(R.string.ui_permanently_delete) + total + tr(R.string.ui_items_this_cannot_be_undone);
+        if (all && access != MediaAccess.FULL) text += tr(R.string.ui_trash_access_note);
+        if (total > LIMIT) text += tr(R.string.ui_trash_batch_prefix) + ((total - 1) / LIMIT + 1) + tr(R.string.ui_batches);
+        g.dangerPrompt(
+                all ? clearLabel() : tr(R.string.ui_delete_permanently_question),
                 g.label(text, 16, false),
-                "彻底删除",
+                tr(R.string.ui_delete_permanently),
                 () -> {
                     verifyNext();
                     return true;
@@ -102,7 +104,7 @@ final class TrashDeletion {
                                 || original.size != now.size
                                 || original.time != now.time
                                 || !original.name.equals(now.name)) {
-                            finish("内容已更改，已停止删除");
+                            finish(tr(R.string.ui_content_changed_deletion_stopped));
                             return;
                         }
                         files.add(original.uri);
@@ -113,9 +115,9 @@ final class TrashDeletion {
                         g.startIntentSenderForResult(
                                 request.getIntentSender(), REQUEST, null, 0, 0, 0);
                     } catch (SecurityException denied) {
-                        finish("没有删除权限");
+                        finish(tr(R.string.ui_no_permission_to_delete));
                     } catch (IntentSender.SendIntentException | RuntimeException failure) {
-                        finish("无法提交删除请求");
+                        finish(tr(R.string.ui_could_not_request_deletion));
                     }
                 });
     }
@@ -136,7 +138,7 @@ final class TrashDeletion {
                                 if (result == null
                                         || g.access() != access
                                         || viewer != g.viewer
-                                        || !"已删除".equals(g.album)) finish("无法确认删除范围，已停止删除");
+                                        || !"已删除".equals(g.album)) finish(tr(R.string.ui_cannot_verify_selection_deletion_stopped));
                                 else next.accept(result);
                             });
                 });
@@ -145,7 +147,7 @@ final class TrashDeletion {
     void result(int code) {
         if (!busy || submitted == 0) return;
         if (code != Activity.RESULT_OK) {
-            finish("已取消删除");
+            finish(tr(R.string.ui_delete_canceled));
             return;
         }
         approved += submitted;
@@ -176,7 +178,7 @@ final class TrashDeletion {
     void failedRead() {
         if (!checking()) return;
         reset();
-        g.toast("删除结果未知，请刷新回收站");
+        g.toast(tr(R.string.ui_delete_status_unknown_refresh_trash));
     }
 
     void reconcile(List<Media> library) {
@@ -198,10 +200,10 @@ final class TrashDeletion {
         g.discardLocal(deleted);
         String result =
                 access == MediaAccess.FULL && g.access() == access
-                        ? "已删除 " + (approved - remaining) + " 项"
-                        : "已获准 " + approved + " 项，权限受限，无法完全核实";
-        if (remaining > 0) result += "，" + remaining + " 项未删除";
-        if (approved < targets.size()) result += "，" + (targets.size() - approved) + " 项未提交";
+                        ? tr(R.string.ui_deleted) + (approved - remaining) + tr(R.string.ui_item_unit)
+                        : tr(R.string.ui_approved) + approved + tr(R.string.ui_items_limited_access_prevented_full_verification);
+        if (remaining > 0) result += "，" + remaining + tr(R.string.ui_not_deleted);
+        if (approved < targets.size()) result += "，" + (targets.size() - approved) + tr(R.string.ui_not_submitted);
         reset();
         g.toast(result);
     }

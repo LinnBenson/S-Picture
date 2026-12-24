@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.net.Uri;
@@ -49,7 +51,7 @@ final class FloatingVideo {
                     Uri.parse("package:" + g.getPackageName())), REQUEST);
         } catch (RuntimeException e) {
             requesting = false;
-            g.toast("请在系统设置中开启悬浮窗权限");
+            g.toast(tr(R.string.ui_allow_display_over_other_apps_in));
         }
     }
 
@@ -69,7 +71,7 @@ final class FloatingVideo {
             requesting = false;
             if (Settings.canDrawOverlays(viewer.g)) open();
             else {
-                viewer.g.toast("未开启悬浮窗权限");
+                viewer.g.toast(tr(R.string.ui_overlay_permission_not_granted));
                 viewer.switchWindow(time, playing);
             }
         }
@@ -92,7 +94,7 @@ final class FloatingVideo {
             g.getWindowManager().addView(window, params);
         } catch (RuntimeException e) {
             remove();
-            g.toast("无法打开悬浮窗");
+            g.toast(tr(R.string.ui_cannot_open_floating_window));
             if (playing && viewer.playback != null && !viewer.playback.playing())
                 viewer.playback.toggle();
             return;

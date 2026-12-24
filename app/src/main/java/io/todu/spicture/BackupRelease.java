@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.PendingIntent;
 import android.net.Uri;
 import android.provider.MediaStore;
@@ -43,7 +45,7 @@ final class BackupRelease {
 
     void start() {
         if (!current() || BackupJob.releasing != null) {
-            g.toast("请等当前任务结束后再试");
+            g.toast(tr(R.string.ui_wait_for_the_current_task_to));
             return;
         }
         if (!Backup.allowManual(g)) return;
@@ -54,8 +56,8 @@ final class BackupRelease {
             return;
         }
         var dialog = g.sheet();
-        var body = g.sheetBody(dialog, "核对服务器副本");
-        var status = g.label("正在连接…", 15, false);
+        var body = g.sheetBody(dialog, tr(R.string.ui_check_server_copies));
+        var status = g.label(tr(R.string.ui_connecting), 15, false);
         g.pad(status, 18, 16);
         body.addView(status);
         dialog.setOnCancelListener(d -> finish());
@@ -72,8 +74,8 @@ final class BackupRelease {
             g.runOnUiThread(() -> {
                 if (cancelled) return;
                 dialog.dismiss();
-                if (!checked || !current()) fail("无法核对备份，未删除本机文件");
-                else if (verified.isEmpty()) fail("没有可释放的已备份文件");
+                if (!checked || !current()) fail(tr(R.string.ui_could_not_verify_backup_local_files));
+                else if (verified.isEmpty()) fail(tr(R.string.ui_no_backed_up_files_to_remove));
                 else confirm();
             });
         });
@@ -107,7 +109,7 @@ final class BackupRelease {
                 if (!matches(copy, item) || !copy.volumeVersion().equals(versions.get(MediaStore.getVolumeName(item.uri)))
                         || entry == null || entry.directory() || entry.size() != item.size) continue;
                 if (System.nanoTime() >= next) {
-                    String text = "正在核对 " + (i + 1) + " / " + items.size();
+                    String text = tr(R.string.ui_checking) + (i + 1) + " / " + items.size();
                     g.runOnUiThread(() -> status.setText(text));
                     next = System.nanoTime() + 250_000_000L;
                 }
@@ -150,11 +152,10 @@ final class BackupRelease {
 
     private void confirm() {
         long bytes = verified.stream().mapToLong(BackupIndex.Copy::size).sum();
-        String text = "「" + name + "」已核对 " + verified.size() + " 项，约 "
-                + Formatter.formatFileSize(g, bytes) + "。\n永久删除本机文件，保留服务器副本。";
-        if (verified.size() == LIMIT) text += "\n每次最多释放 2000 项。";
-        g.prompt("释放已备份空间？", g.label(text, 16, false), "彻底删除", () -> {
-            if (!current() || BackupJob.releasing != null) fail("相册状态已变化，请重试");
+        String text = tr(R.string.ui_checked, name, verified.size(), Formatter.formatFileSize(AppLanguage.context(), bytes));
+        if (verified.size() == LIMIT) text += tr(R.string.ui_release_batch_limit);
+        g.dangerPrompt(tr(R.string.ui_free_up_backed_up_space), g.label(text, 16, false), tr(R.string.ui_delete_permanently), () -> {
+            if (!current() || BackupJob.releasing != null) fail(tr(R.string.ui_album_status_changed_try_again));
             else {
                 reserved = true;
                 BackupJob.reserve(path, this::prepare);
@@ -186,7 +187,7 @@ final class BackupRelease {
             db.release(source, verified, checkedEntries);
             g.runOnUiThread(() -> submit(request));
         } catch (Exception failure) {
-            g.runOnUiThread(() -> fail("无法确认本机文件，请重试"));
+            g.runOnUiThread(() -> fail(tr(R.string.ui_cannot_confirm_local_files_try_again)));
         }
     }
 
@@ -197,7 +198,7 @@ final class BackupRelease {
             g.startIntentSenderForResult(request.getIntentSender(), REQUEST, null, 0, 0, 0);
         } catch (Exception failure) {
             BackupJob.cancelRelease(g, source, verified);
-            fail("无法提交删除请求");
+            fail(tr(R.string.ui_could_not_request_deletion));
         }
     }
 

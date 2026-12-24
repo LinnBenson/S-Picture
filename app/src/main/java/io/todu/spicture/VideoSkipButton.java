@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -18,7 +20,7 @@ final class VideoSkipButton extends View {
     VideoSkipButton(Gallery g, boolean forward, int seconds, Runnable click) {
         super(g);
         this.forward = forward;
-        setContentDescription((forward ? "快进 " : "快退 ") + seconds + " 秒");
+        setContentDescription((forward ? tr(R.string.ui_forward) : tr(R.string.ui_back)) + seconds + tr(R.string.ui_seconds_unit));
         g.feedback(this, 24, Screen.BLUE);
         g.taps.bind(this, v -> click.run());
         setEnabled(false);

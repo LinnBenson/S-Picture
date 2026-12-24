@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.ContentValues;
 import android.graphics.*;
 import android.net.Uri;
@@ -133,7 +135,7 @@ final class EditedPhoto {
         var values = new ContentValues();
         String name = m.name;
         if (name.lastIndexOf('.') > 0) name = name.substring(0, name.lastIndexOf('.'));
-        values.put("_display_name", name + "_编辑" + (png ? ".png" : ".jpg"));
+        values.put("_display_name", name + tr(R.string.ui_edited_suffix) + (png ? ".png" : ".jpg"));
         values.put("relative_path", destination(m));
         values.put("mime_type", png ? "image/png" : "image/jpeg");
         if (taken > 0) values.put(MediaStore.Images.Media.DATE_TAKEN, taken);

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.*;
 import android.view.MotionEvent;
 import android.view.View;
@@ -35,7 +37,7 @@ final class CropCanvas extends View {
         this.g = g;
         viewport = new CropViewport(this, g.dp(18));
         slop = android.view.ViewConfiguration.get(g).getScaledTouchSlop();
-        setContentDescription("裁切区域");
+        setContentDescription(tr(R.string.ui_crop_area));
     }
 
     void setImage(Bitmap bitmap) {

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.animation.ValueAnimator;
 import android.graphics.*;
 import android.view.*;
@@ -38,7 +40,7 @@ final class ViewModes extends LinearLayout {
             var icon =
                     g.button(
                             flow ? R.drawable.ic_flow : R.drawable.ic_grid,
-                            flow ? "瀑布流" : "时间线",
+                            flow ? tr(R.string.ui_waterfall) : tr(R.string.ui_timeline),
                             () -> {
                                 if (g.flow == flow) return;
                                 g.flow = flow;
@@ -55,7 +57,7 @@ final class ViewModes extends LinearLayout {
         g.previousLevel = g.level;
         for (int i = 0; i < 3; i++) {
             int level = i;
-            var text = g.label(new String[] {"年", "月", "日"}[i], 15, i == g.level);
+            var text = g.label(new String[] {tr(R.string.ui_year), tr(R.string.ui_month), tr(R.string.ui_day)}[i], 15, i == g.level);
             text.setTextColor(i == g.level ? Screen.BLUE : Screen.MUTED);
             text.setGravity(Gravity.CENTER);
             g.feedback(text);
@@ -107,9 +109,9 @@ final class ViewModes extends LinearLayout {
         // 复用标题栏已有的磨砂底色，轨道只做半透明叠色。
         int inset = g.dp(6), gap = g.dp(3);
         float radius = (getHeight() - 2f * inset) / 2;
-        paint.setColor(0x70b6c9dc);
+        paint.setColor(AppTheme.color(0x70b6c9dc, 0x99101924));
         c.drawRoundRect(0, inset, getWidth(), getHeight() - inset, radius, radius, paint);
-        paint.setColor(0xdfffffff);
+        paint.setColor(AppTheme.color(0xdfffffff, 0xdf283645));
         c.drawRoundRect(x + gap, inset + gap, x + step - gap, getHeight() - inset - gap,
                 radius - gap, radius - gap, paint);
     }

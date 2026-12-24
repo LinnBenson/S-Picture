@@ -2,17 +2,17 @@ package io.todu.spicture;
 
 /** 根据系统实际授权区分整库、单一类型和用户选定的部分媒体。 */
 enum MediaAccess {
-    FULL("可访问全部照片和视频"),
-    IMAGES("仅可访问照片"),
-    VIDEOS("仅可访问视频"),
-    IMAGES_SELECTED("可访问全部照片和部分视频"),
-    VIDEOS_SELECTED("可访问全部视频和部分照片"),
-    SELECTED("仅可访问选定的照片和视频"),
-    NONE("未允许访问");
+    FULL(R.string.ui_full_photo_and_video_access),
+    IMAGES(R.string.ui_photo_access_only),
+    VIDEOS(R.string.ui_video_access_only),
+    IMAGES_SELECTED(R.string.ui_all_photos_and_selected_videos),
+    VIDEOS_SELECTED(R.string.ui_all_videos_and_selected_photos),
+    SELECTED(R.string.ui_selected_photos_and_videos_only),
+    NONE(R.string.ui_access_denied);
 
-    final String label;
+    final int label;
 
-    MediaAccess(String label) {
+    MediaAccess(int label) {
         this.label = label;
     }
 

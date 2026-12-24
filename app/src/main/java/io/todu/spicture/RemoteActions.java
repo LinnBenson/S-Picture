@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.*;
 
 import androidx.core.content.FileProvider;
@@ -62,7 +64,7 @@ final class RemoteActions {
     static void share(Gallery g, Media item) {
         File file = localFile(g, item);
         if (file == null || !file.isFile()) {
-            g.toast("文件加载中，请稍后再试");
+            g.toast(tr(R.string.ui_file_loading_try_again_later));
             return;
         }
         try {
@@ -73,23 +75,23 @@ final class RemoteActions {
                             .putExtra(Intent.EXTRA_STREAM, uri)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(ClipData.newRawUri(item.name, uri));
-            g.startActivity(Intent.createChooser(send, "分享"));
+            g.startActivity(Intent.createChooser(send, tr(R.string.ui_share)));
             DownloadCache.shared(g, java.util.List.of(item));
             if (g.viewer != null) g.viewer.originals.keepShared(item);
         } catch (RuntimeException failure) {
-            g.toast("无法分享此文件");
+            g.toast(tr(R.string.ui_cannot_share_this_file));
         }
     }
 
     static String failure(Exception error) {
-        if (error instanceof WebDav.MissingVersion) return "无法确认 WebDAV 文件版本，已保留原件";
+        if (error instanceof WebDav.MissingVersion) return tr(R.string.ui_cannot_verify_webdav_version_original_kept);
         if (error instanceof WebDav.Failure) return error.getMessage();
-        if (error instanceof Changed) return "文件已更改或无法安全删除，请重开相册";
+        if (error instanceof Changed) return tr(R.string.ui_file_changed_or_cannot_be_deleted);
         if (error instanceof SftpException e && e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED
                 || error instanceof jcifs.smb.SmbException smb
                         && smb.getNtStatus() == jcifs.smb.NtStatus.NT_STATUS_ACCESS_DENIED)
-            return "无权删除此服务器文件";
-        return "删除结果未知，请重新打开相册";
+            return tr(R.string.ui_no_permission_to_delete_this_server);
+        return tr(R.string.ui_delete_status_unknown_reopen_the_album);
     }
 
     static final class Changed extends IOException {}

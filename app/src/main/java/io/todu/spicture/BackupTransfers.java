@@ -47,6 +47,6 @@ final class BackupTransfers {
         double bytes = transferred + size * (sum / (100d * count));
         double rate = bytes * 1000d / Math.max(1, now - started) / 1048576;
         Backup.progress = new Backup.Progress((int) ((100L * base + sum) / total),
-                String.format(Locale.CHINA, "%d / %d  ·  %.1f MB/s", base + slot + 1, total, rate));
+                String.format(Locale.ROOT, "%d / %d  ·  %.1f MB/s", base + slot + 1, total, rate));
     }
 }

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.view.*;
 
 import androidx.recyclerview.widget.*;
@@ -67,8 +69,8 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
         if (pos < 0 || pos >= tiles.movableCount) return;
         String key = tiles.rows.get(pos).key();
         tiles.g.choose(
-                "移动相册",
-                new String[] {"移到最前", "移到最后"},
+                tr(R.string.ui_move_album),
+                new String[] {tr(R.string.ui_move_first), tr(R.string.ui_move_last)},
                 tiles.g.menuIcons(R.drawable.ic_sort, R.drawable.ic_arrow_down),
                 choice -> {
                     int target = choice == 0 ? 0 : tiles.movableCount - 1;

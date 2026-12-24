@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.graphics.Color;
@@ -49,14 +50,14 @@ final class Playback implements SeekController.Output {
     Playback(Viewer viewer) {
         this.viewer = viewer;
         g = viewer.g;
-        toggle = g.button(R.drawable.ic_play, "播放", this::toggle);
+        toggle = g.button(R.drawable.ic_play, tr(R.string.ui_play), this::toggle);
         g.pad(toggle, 13, 13);
-        g.tint(toggle, 0xff174b81);
+        g.tint(toggle, AppTheme.color(0xff174b81, 0xff9dcdff));
         g.feedback(toggle, 24, Screen.BLUE);
         playSlot = new FrameLayout(g);
         // 加载和播放共用同一圆底，只切换中间的图标。
         playSlot.setBackground(new android.graphics.drawable.InsetDrawable(
-                g.shape(0xffdeebfb, 20), g.dp(4)));
+                g.shape(AppTheme.color(0xffdeebfb, 0xff263f59), 20), g.dp(4)));
         playSlot.setPadding(0, 0, 0, 0);
         playSlot.addView(toggle);
         toggle.setEnabled(false);
@@ -110,7 +111,7 @@ final class Playback implements SeekController.Output {
         sound =
                 g.button(
                         R.drawable.ic_volume,
-                        "静音",
+                        tr(R.string.ui_mute),
                         () -> {
                             viewer.muted = !viewer.muted;
                             viewer.volume();
@@ -119,10 +120,10 @@ final class Playback implements SeekController.Output {
         int setting = g.prefs.getInt(SKIP_KEY, DEFAULT_SKIP);
         // 关闭双击手势时仍保留独立的十秒跳转键。
         int seconds = setting > 0 ? setting : 10;
-        floating = g.button(R.drawable.ic_floating, "悬浮播放", viewer.floating::request);
+        floating = g.button(R.drawable.ic_floating, tr(R.string.ui_floating_player), viewer.floating::request);
         floating.setEnabled(false);
         balance = new Space(g);
-        zoom = g.button(R.drawable.ic_video_fill, "居中铺满", viewer.gestures::toggleVideoFill);
+        zoom = g.button(R.drawable.ic_video_fill, tr(R.string.ui_fill_screen), viewer.gestures::toggleVideoFill);
         g.tint(zoom, Color.WHITE);
         zoom.setEnabled(false);
         backward = skipButton(false, seconds);
@@ -301,7 +302,7 @@ final class Playback implements SeekController.Output {
 
     private void soundState() {
         g.icon(sound, viewer.muted ? R.drawable.ic_mute : R.drawable.ic_volume);
-        sound.setContentDescription(viewer.muted ? "取消静音" : "静音");
+        sound.setContentDescription(viewer.muted ? tr(R.string.ui_unmute) : tr(R.string.ui_mute));
     }
 
     void showLoading(boolean active) {
@@ -310,7 +311,7 @@ final class Playback implements SeekController.Output {
 
     void reflect() {
         boolean playing = position.playing();
-        String action = position.ended() ? "重播" : playing ? "暂停" : "播放";
+        String action = position.ended() ? tr(R.string.ui_replay) : playing ? tr(R.string.ui_pause) : tr(R.string.ui_play);
         toggle.setContentDescription(action);
 
         g.icon(
@@ -370,10 +371,10 @@ final class Playback implements SeekController.Output {
         skipForward = forward;
         skippedMillis += distance;
         if (skippedMillis == 0) {
-            skipLabel.setText(forward ? "已到片尾" : "已到片头");
+            skipLabel.setText(forward ? tr(R.string.ui_end_of_video) : tr(R.string.ui_start_of_video));
         } else {
-            String seconds = skippedMillis < 1000 ? "不足 1" : Long.toString(skippedMillis / 1000);
-            skipLabel.setText((forward ? "快进 " : "快退 ") + seconds + " 秒");
+            String seconds = skippedMillis < 1000 ? tr(R.string.ui_under_1) : Long.toString(skippedMillis / 1000);
+            skipLabel.setText((forward ? tr(R.string.ui_forward) : tr(R.string.ui_back)) + seconds + tr(R.string.ui_seconds_unit));
         }
         skipLabel.removeCallbacks(hideSkip);
         skipLabel.postDelayed(hideSkip, 1200);
@@ -422,7 +423,7 @@ final class Playback implements SeekController.Output {
         seek.setProgress(next);
         String time = Media.clock(next);
         showTime(scanTarget);
-        scanLabel.setText((next == swipeStart ? "" : next > swipeStart ? "快进  " : "快退  ") + time);
+        scanLabel.setText((next == swipeStart ? "" : next > swipeStart ? tr(R.string.ui_seek_forward_hint) : tr(R.string.ui_seek_backward_hint)) + time);
     }
 
     void finishSwipe(boolean cancel) {
@@ -437,7 +438,7 @@ final class Playback implements SeekController.Output {
         seek.setProgress(scanTarget);
         String time = Media.clock(scanTarget);
         showTime(scanTarget);
-        scanLabel.setText((scanStep > 0 ? "快进  " : "快退  ") + time);
+        scanLabel.setText((scanStep > 0 ? tr(R.string.ui_seek_forward_hint) : tr(R.string.ui_seek_backward_hint)) + time);
         // 网络视频降低预览频率，避免反复取消尚未完成的分段读取。
         if (viewer.m.remote == null || scanCount++ % 4 == 0) position.preview(scanTarget);
         if (scanStep > 0 ? scanTarget < last : scanTarget > 0)
@@ -591,7 +592,7 @@ final class Playback implements SeekController.Output {
         if (zoom.isSelected() == enlarged) return;
         zoom.setSelected(enlarged);
         g.icon(zoom, enlarged ? R.drawable.ic_video_fit : R.drawable.ic_video_fill);
-        zoom.setContentDescription(enlarged ? "完整显示" : "居中铺满");
+        zoom.setContentDescription(enlarged ? tr(R.string.ui_fit_to_screen) : tr(R.string.ui_fill_screen));
     }
 
     void release() {

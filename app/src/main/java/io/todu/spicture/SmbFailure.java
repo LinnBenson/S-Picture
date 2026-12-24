@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static jcifs.smb.NtStatus.*;
 
 import jcifs.smb.*;
@@ -24,26 +25,26 @@ record SmbFailure(String code, String hint) {
                                         ? "RPC"
                                         : String.format(
                                                 java.util.Locale.ROOT, "RPC_0x%08X", status),
-                                "共享请求失败，可填写“服务器/共享名”");
+                                tr(R.string.ui_share_request_failed_try_server_share));
             }
             if (t instanceof jcifs.dcerpc.ndr.NdrException || t instanceof ProtocolException)
-                return new SmbFailure("RPC_DATA", "共享列表响应格式异常");
+                return new SmbFailure("RPC_DATA", tr(R.string.ui_unexpected_share_list_response));
             if (t instanceof jcifs.smb.SmbUnsupportedOperationException)
                 return new SmbFailure(
-                        "UNSUPPORTED", root ? "无法列出共享，可填写“服务器/共享名”" : "不支持此 SMB 操作");
-            if (t instanceof SecurityException) return new SmbFailure("SECURITY", "系统拒绝了网络请求");
-            if (t instanceof UnknownHostException) return new SmbFailure("DNS", "无法解析服务器地址");
-            if (t instanceof NoRouteToHostException) return new SmbFailure("ROUTE", "服务器网络不可达");
-            if (t instanceof ConnectException) return new SmbFailure("CONNECT", "连接失败，请检查地址和端口");
+                        "UNSUPPORTED", root ? tr(R.string.ui_cannot_list_shares_try_server_share) : tr(R.string.ui_unsupported_smb_operation));
+            if (t instanceof SecurityException) return new SmbFailure("SECURITY", tr(R.string.ui_network_request_denied_by_system));
+            if (t instanceof UnknownHostException) return new SmbFailure("DNS", tr(R.string.ui_cannot_resolve_server_address));
+            if (t instanceof NoRouteToHostException) return new SmbFailure("ROUTE", tr(R.string.ui_server_unreachable));
+            if (t instanceof ConnectException) return new SmbFailure("CONNECT", tr(R.string.ui_connection_failed_check_address_and_port));
             if (t instanceof SocketTimeoutException
                     || t instanceof jcifs.util.transport.ConnectionTimeoutException
                     || t instanceof jcifs.util.transport.RequestTimeoutException)
-                return new SmbFailure("TIMEOUT", "服务器响应超时");
+                return new SmbFailure("TIMEOUT", tr(R.string.ui_server_timed_out));
             if (t instanceof SMBProtocolDowngradeException
                     || t instanceof SMBSignatureValidationException)
-                return new SmbFailure("SIGNATURE", "SMB 协议或签名校验失败");
+                return new SmbFailure("SIGNATURE", tr(R.string.ui_smb_protocol_or_signature_error));
             if (t instanceof jcifs.internal.SMBProtocolDecodingException)
-                return new SmbFailure("PROTOCOL", "无法解析 SMB 响应，请检查协议和端口");
+                return new SmbFailure("PROTOCOL", tr(R.string.ui_cannot_read_smb_response_check_protocol));
             if (t instanceof SmbException smb) {
                 int status = smb.getNtStatus();
                 String code = String.format(java.util.Locale.ROOT, "0x%08X", status);
@@ -53,38 +54,38 @@ record SmbFailure(String code, String hint) {
                                     NT_STATUS_OBJECT_PATH_NOT_FOUND,
                                     NT_STATUS_OBJECT_PATH_INVALID,
                                     NT_STATUS_NOT_FOUND ->
-                                    "找不到共享目录，请检查路径";
-                            case NT_STATUS_BAD_NETWORK_NAME -> "找不到该共享";
+                                    tr(R.string.ui_share_directory_not_found_check_the);
+                            case NT_STATUS_BAD_NETWORK_NAME -> tr(R.string.ui_share_not_found);
                             case NT_STATUS_ACCESS_DENIED, NT_STATUS_NETWORK_ACCESS_DENIED ->
-                                    root ? "无权列出共享，可填写“服务器/共享名”" : "访问被拒绝，请检查账号和共享权限";
+                                    root ? tr(R.string.ui_shares_permission_denied) : tr(R.string.ui_access_denied_check_account_and_share);
                             case NT_STATUS_LOGON_FAILURE,
                                     NT_STATUS_WRONG_PASSWORD,
                                     NT_STATUS_NO_SUCH_USER ->
-                                    "登录失败，请检查账号、域和密码";
+                                    tr(R.string.ui_sign_in_failed_check_account_domain);
                             case NT_STATUS_PASSWORD_EXPIRED, NT_STATUS_PASSWORD_MUST_CHANGE ->
-                                    "密码已过期或需更新";
-                            case NT_STATUS_ACCOUNT_LOCKED_OUT -> "账号已锁定";
-                            case NT_STATUS_CONNECTION_REFUSED -> "服务器拒绝连接，请检查端口";
+                                    tr(R.string.ui_password_expired_or_needs_updating);
+                            case NT_STATUS_ACCOUNT_LOCKED_OUT -> tr(R.string.ui_account_locked);
+                            case NT_STATUS_CONNECTION_REFUSED -> tr(R.string.ui_connection_refused_check_the_port);
                             default -> null;
                         };
                 if (hint != null) return new SmbFailure(code, hint);
                 if (t instanceof SmbAuthException)
-                    fallback = new SmbFailure("AUTH", "登录失败，请检查账号、域和密码");
+                    fallback = new SmbFailure("AUTH", tr(R.string.ui_sign_in_failed_check_account_domain));
                 else if (status != NT_STATUS_UNSUCCESSFUL && status != 0 && fallback == null)
-                    fallback = new SmbFailure(code, "服务器返回 SMB 错误");
+                    fallback = new SmbFailure(code, tr(R.string.ui_smb_server_error));
             }
             if ("This client is not compatible with the server.".equals(t.getMessage())
                     || "Server does not support SMB2".equals(t.getMessage()))
-                return new SmbFailure("NEGOTIATE", "协商失败，请确认服务器支持 SMB 2 或 3");
+                return new SmbFailure("NEGOTIATE", tr(R.string.ui_negotiation_failed_check_smb_2_or));
             if (t instanceof java.io.EOFException || t instanceof SocketException)
-                fallback = new SmbFailure("DISCONNECTED", "连接中断，响应不完整");
+                fallback = new SmbFailure("DISCONNECTED", tr(R.string.ui_connection_interrupted_incomplete_response));
         }
         if (fallback != null) return fallback;
         String category =
                 error instanceof jcifs.CIFSException
                         ? "CIFS"
                         : error instanceof java.io.IOException ? "IO" : "CLIENT";
-        return new SmbFailure(category, root ? "无法列出共享，可填写“服务器/共享名”" : "SMB 请求失败");
+        return new SmbFailure(category, root ? tr(R.string.ui_cannot_list_shares_try_server_share) : tr(R.string.ui_smb_request_failed));
     }
 
     // 只保留已知库及系统异常类型，绝不输出异常消息、地址、路径和凭据。

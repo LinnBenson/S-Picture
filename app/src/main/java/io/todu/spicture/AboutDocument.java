@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -11,12 +13,12 @@ final class AboutDocument {
         var dialog = g.sheet();
         var body = g.sheetBody(dialog, title);
         g.pad(body, 20, 12);
-        var loading = g.label("正在加载…", Screen.BODY, false);
+        var loading = g.label(tr(R.string.ui_loading), Screen.BODY, false);
         body.addView(loading);
         g.showScrollable(dialog, body);
         g.io.execute(() -> {
             try (var reader = new BufferedReader(new InputStreamReader(
-                    g.getAssets().open(asset), StandardCharsets.UTF_8))) {
+                    g.getAssets().open(AppLanguage.document(asset)), StandardCharsets.UTF_8))) {
                 var text = new StringBuilder();
                 for (String line; (line = reader.readLine()) != null;) text.append(line).append('\n');
                 boolean policy = asset.startsWith("about/");
@@ -36,7 +38,7 @@ final class AboutDocument {
                 });
             } catch (IOException failure) {
                 g.runOnUiThread(() -> {
-                    if (dialog.isShowing()) loading.setText("文档读取失败");
+                    if (dialog.isShowing()) loading.setText(tr(R.string.ui_could_not_load_document));
                 });
             }
         });

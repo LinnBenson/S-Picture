@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 import static io.todu.spicture.AlbumOrder.*;
 
@@ -15,7 +16,7 @@ final class SortMenu {
 
     static ImageView button(Gallery g) {
         var order = AlbumOrder.current(g, g.album);
-        String label = order.title + (order == MANUAL ? "" : order.ascending ? "，升序" : "，降序");
+        String label = tr(order.title) + (order == MANUAL ? "" : order.ascending ? tr(R.string.ui_ascending) : tr(R.string.ui_descending));
         return g.button(order.icon, label, () -> show(g, g.album));
     }
 
@@ -31,7 +32,7 @@ final class SortMenu {
     }
 
     private void present() {
-        var panel = g.sheetBody(dialog, album == null ? "相册排序" : "排序方式");
+        var panel = g.sheetBody(dialog, album == null ? tr(R.string.ui_album_order) : tr(R.string.ui_sort_by));
         var body = SheetMenu.group(g, panel);
         row(body, OLDEST, NEWEST, NEWEST);
         row(body, NAME_ASC, NAME_DESC, NAME_ASC);
@@ -47,7 +48,7 @@ final class SortMenu {
         line.setSelected(active);
         g.feedback(line);
         g.taps.bind(line, v -> select(MANUAL));
-        var label = g.label(MANUAL.title, Screen.BODY, active);
+        var label = g.label(tr(MANUAL.title), Screen.BODY, active);
         g.menuIcon(label, g.menuDrawable(MANUAL.icon), false);
         label.setGravity(CENTER_VERTICAL);
         if (active) label.setTextColor(Screen.BLUE);
@@ -67,7 +68,7 @@ final class SortMenu {
         g.pad(line, 16, 4);
         line.setGravity(CENTER_VERTICAL);
         boolean active = current == up || current == down;
-        var label = g.label(up.title, Screen.BODY, active);
+        var label = g.label(tr(up.title), Screen.BODY, active);
         g.menuIcon(label, g.menuDrawable(up == OLDEST ? R.drawable.ic_date : R.drawable.ic_file), false);
         label.setMinHeight(g.dp(48));
         label.setGravity(CENTER_VERTICAL);
@@ -76,7 +77,7 @@ final class SortMenu {
         g.flex(line, label);
         for (var option : new AlbumOrder[]{up, down}) {
             var arrow = g.button(R.drawable.ic_sort,
-                    option.title + (option.ascending ? "，升序" : "，降序"), () -> select(option));
+                    tr(option.title) + (option.ascending ? tr(R.string.ui_ascending) : tr(R.string.ui_descending)), () -> select(option));
             arrow.setRotation(option.ascending ? 0 : 180);
             arrow.setSelected(current == option);
             g.tint(arrow, current == option ? Screen.BLUE : Screen.MUTED);

@@ -1,19 +1,21 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.SharedPreferences;
 import java.util.Arrays;
 
 /** 保存实际并发数，0 表示自动。各协议的播放和传输设置互相独立。 */
 enum NetworkConcurrency {
-    SMB_PLAY("SMB 播放并发", Unit.SMB),
-    SFTP_PLAY("SFTP 播放请求", Unit.REQUEST),
-    DAV_PLAY("WebDAV 播放并发", Unit.DAV),
-    SMB_UPLOAD("SMB 上传并发", Unit.SMB),
-    SMB_DOWNLOAD("SMB 下载并发", Unit.SMB),
-    SFTP_UPLOAD("SFTP 批量上传", Unit.FILES),
-    SFTP_DOWNLOAD("SFTP 下载请求", Unit.REQUEST),
-    DAV_DOWNLOAD("WebDAV 下载并发", Unit.DAV),
-    BATCH("批量传输并发", Unit.FILES);
+    SMB_PLAY(R.string.ui_smb_playback_streams, Unit.SMB),
+    SFTP_PLAY(R.string.ui_sftp_playback_requests, Unit.REQUEST),
+    DAV_PLAY(R.string.ui_webdav_playback_streams, Unit.DAV),
+    SMB_UPLOAD(R.string.ui_smb_upload_streams, Unit.SMB),
+    SMB_DOWNLOAD(R.string.ui_smb_download_streams, Unit.SMB),
+    SFTP_UPLOAD(R.string.ui_sftp_batch_uploads, Unit.FILES),
+    SFTP_DOWNLOAD(R.string.ui_sftp_download_requests, Unit.REQUEST),
+    DAV_DOWNLOAD(R.string.ui_webdav_download_streams, Unit.DAV),
+    BATCH(R.string.ui_parallel_transfers, Unit.FILES);
 
     static final int SMB_MAX = 16;
 
@@ -26,25 +28,25 @@ enum NetworkConcurrency {
     }
 
     private enum Unit {
-        SMB(" 路", 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, SMB_MAX),
-        REQUEST(" 个", 0, 8, 16, 32, 48, 64),
-        DAV(" 路", 0, 1, 2, 3, 4),
-        FILES(" 个文件", 0, 1, 2, 3, 4);
+        SMB(R.string.ui_streams, 0, 1, 2, 3, 4, 5, 6, 7, 8, 12, SMB_MAX),
+        REQUEST(R.string.ui_requests, 0, 8, 16, 32, 48, 64),
+        DAV(R.string.ui_streams, 0, 1, 2, 3, 4),
+        FILES(R.string.ui_files, 0, 1, 2, 3, 4);
 
-        final String suffix;
+        final int suffix;
         final int[] choices;
 
-        Unit(String suffix, int... choices) {
+        Unit(int suffix, int... choices) {
             this.suffix = suffix;
             this.choices = choices;
         }
     }
 
-    final String title;
+    final int title;
     private final Unit unit;
     private final String key;
 
-    NetworkConcurrency(String title, Unit unit) {
+    NetworkConcurrency(int title, Unit unit) {
         this.title = title;
         this.unit = unit;
         key = "concurrency." + name();
@@ -52,8 +54,8 @@ enum NetworkConcurrency {
 
     String[] labels() {
         String[] labels = new String[unit.choices.length];
-        labels[0] = "自动";
-        for (int i = 1; i < labels.length; i++) labels[i] = unit.choices[i] + unit.suffix;
+        labels[0] = tr(R.string.ui_auto);
+        for (int i = 1; i < labels.length; i++) labels[i] = unit.choices[i] + tr(unit.suffix);
         return labels;
     }
 

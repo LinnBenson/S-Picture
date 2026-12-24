@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.KeyPair;
 
@@ -38,7 +40,7 @@ final class SftpIdentity {
                 if (n < 0) break;
                 size += n;
             }
-            if (size == buffer.length) throw new Invalid("私钥文件过大");
+            if (size == buffer.length) throw new Invalid(tr(R.string.ui_private_key_file_too_large));
             return parse(Arrays.copyOf(buffer, size));
         } finally {
             Arrays.fill(buffer, (byte) 0);
@@ -53,7 +55,7 @@ final class SftpIdentity {
             if (pair == null) throw new IllegalArgumentException();
             return new SftpIdentity(encoded, pair.isEncrypted());
         } catch (Exception failure) {
-            throw new Invalid("无法识别私钥，请选择 OpenSSH 或 PEM 文件");
+            throw new Invalid(tr(R.string.ui_unknown_key_choose_openssh_or_pem));
         } finally {
             if (pair != null) pair.dispose();
             Arrays.fill(copy, (byte) 0);
@@ -63,7 +65,7 @@ final class SftpIdentity {
     byte[] copy() { return encoded.clone(); }
 
     void install(JSch client, String passphrase) throws Invalid {
-        if (encrypted && passphrase.isEmpty()) throw new Invalid("请输入私钥口令");
+        if (encrypted && passphrase.isEmpty()) throw new Invalid(tr(R.string.ui_enter_key_passphrase));
         byte[] bytes = copy();
         byte[] pass = encrypted ? passphrase.getBytes(StandardCharsets.UTF_8) : null;
         try {
@@ -72,7 +74,7 @@ final class SftpIdentity {
             if (identities.size() != 1 || identities.get(0).isEncrypted()
                     || identities.get(0).getPublicKeyBlob() == null) throw new IllegalArgumentException();
         } catch (Exception failure) {
-            throw new Invalid(encrypted ? "私钥口令错误或不支持此加密格式" : "私钥无效或格式不受支持");
+            throw new Invalid(encrypted ? tr(R.string.ui_incorrect_passphrase_or_unsupported_encryption) : tr(R.string.ui_invalid_or_unsupported_private_key));
         } finally {
             Arrays.fill(bytes, (byte) 0);
             if (pass != null) Arrays.fill(pass, (byte) 0);

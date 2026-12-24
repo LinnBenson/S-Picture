@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.widget.EditText;
 
 /** 目录卡片的操作只作用于选中的子目录，不修改网络相册根路径。 */
@@ -9,13 +11,13 @@ final class FolderActions {
         String name = AlbumFolders.name(path);
         String album = g.album;
         int token = g.net.generation;
-        g.choose(name, new String[]{"还原封面", "重命名", "清除缩略图"},
+        g.choose(name, new String[]{tr(R.string.ui_restore_cover), tr(R.string.ui_rename), tr(R.string.ui_clear_thumbnails)},
                 g.menuIcons(R.drawable.ic_restore, R.drawable.ic_edit, R.drawable.ic_trash), index -> {
             if (token != g.net.generation || !album.equals(g.album)) return;
             if (index == 0) {
                 g.net.folderPreview.resetCover(g, path);
                 if (g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, null);
-                g.toast("已重置目录封面");
+                g.toast(tr(R.string.ui_folder_cover_reset));
                 return;
             }
             if (index == 2) {
@@ -26,7 +28,7 @@ final class FolderActions {
             field.setSingleLine();
             field.setText(name);
             field.selectAll();
-            g.prompt("重命名目录", field, "保存", () -> {
+            g.prompt(tr(R.string.ui_rename_folder), field, tr(R.string.ui_save), () -> {
                 if (token != g.net.generation || !album.equals(g.album)) return true;
                 String next = field.getText().toString().trim();
                 if (next.equals(name)) return true;
@@ -35,7 +37,7 @@ final class FolderActions {
                         || next.chars().anyMatch(Character::isISOControl)
                         || next.equalsIgnoreCase("System Volume Information")
                         || next.equalsIgnoreCase("$RECYCLE.BIN")) {
-                    field.setError("目录名称无效");
+                    field.setError(tr(R.string.ui_invalid_folder_name));
                     return false;
                 }
                 g.net.renameFolder(path, next);

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
@@ -19,11 +21,11 @@ final class LocalTrash {
 
     record Result(List<Media> moved, int failed, int unknown) {
         String message() {
-            if (failed == 0 && unknown == 0) return "已移入回收站";
+            if (failed == 0 && unknown == 0) return tr(R.string.ui_moved_to_trash);
             var parts = new ArrayList<String>();
-            if (!moved.isEmpty()) parts.add("已移入回收站 " + moved.size() + " 项");
-            if (failed > 0) parts.add(failed + " 项未移入回收站");
-            if (unknown > 0) parts.add(unknown + " 项无法核实");
+            if (!moved.isEmpty()) parts.add(tr(R.string.ui_trash_moved_prefix) + moved.size() + tr(R.string.ui_item_unit));
+            if (failed > 0) parts.add(failed + tr(R.string.ui_not_moved_to_trash));
+            if (unknown > 0) parts.add(unknown + tr(R.string.ui_could_not_be_verified));
             return String.join("，", parts);
         }
     }

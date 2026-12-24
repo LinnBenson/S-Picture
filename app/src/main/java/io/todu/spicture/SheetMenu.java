@@ -1,6 +1,6 @@
 package io.todu.spicture;
 
-import android.graphics.Color;
+
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -9,7 +9,6 @@ import android.widget.TextView;
 
 /** 底部菜单的快捷操作、列表分组和确认按钮共用触控尺寸。 */
 final class SheetMenu {
-    private static final int WARNING = 0xffffeff0;
 
     static LinearLayout group(Screen screen, LinearLayout body) {
         var group = screen.box(true);
@@ -25,7 +24,7 @@ final class SheetMenu {
         if (danger) {
             icon.setTint(Screen.DANGER);
             item.setTextColor(Screen.DANGER);
-            item.setBackground(screen.shape(WARNING, 16));
+            item.setBackground(screen.shape(AppTheme.color(0xffffeff0, 0xff48272e), 16));
         }
         screen.menuIcon(item, icon, false);
         screen.styleMenuItem(item);
@@ -47,7 +46,7 @@ final class SheetMenu {
         button.setGravity(Gravity.CENTER);
         screen.pad(button, 6, 10);
         int accent = danger ? Screen.DANGER : Screen.BLUE;
-        button.setTextColor(primary ? Color.WHITE : Screen.BLUE);
+        button.setTextColor(primary ? Screen.ON_ACCENT : Screen.BLUE);
         button.setBackground(screen.shape(primary ? accent : Screen.ACTIVE, 16));
         screen.feedback(button, 16, primary ? Screen.INK : Screen.BLUE);
         screen.selectable(button);
@@ -55,10 +54,10 @@ final class SheetMenu {
     }
 
     static void addButton(Screen screen, LinearLayout bar, String name, boolean primary, Runnable action) {
-        boolean danger = switch (name) {
-            case "彻底删除", "强制覆盖", "移入回收站", "放弃", "清除", "全部清除", "关闭保护" -> true;
-            default -> false;
-        };
+        addButton(screen, bar, name, primary, false, action);
+    }
+
+    static void addButton(Screen screen, LinearLayout bar, String name, boolean primary, boolean danger, Runnable action) {
         var button = button(screen, name, primary, danger);
         screen.taps.bind(button, v -> action.run());
         var params = new LinearLayout.LayoutParams(0, -2, 1);
@@ -88,7 +87,7 @@ final class SheetMenu {
             item.setGravity(Gravity.CENTER);
             item.setMinHeight(screen.dp(76));
             screen.pad(item, 2, 11);
-            item.setBackground(screen.shape(0xffeaf1fa, 16));
+            item.setBackground(screen.shape(AppTheme.color(0xffeaf1fa, 0xff26384d), 16));
             screen.feedback(item);
             screen.selectable(item);
             screen.taps.bind(item, v -> action.run());

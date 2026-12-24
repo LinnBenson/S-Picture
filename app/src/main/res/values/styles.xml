@@ -8,4 +8,14 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
     </style>
+    <style name="GalleryDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:navigationBarDividerColor">@android:color/transparent</item>
+        <item name="android:colorControlHighlight">@android:color/transparent</item>
+        <item name="android:colorAccent">#9DCDFF</item>
+        <item name="android:windowBackground">#10151C</item>
+    </style>
+    <style name="ShareDark" parent="GalleryDark">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.ContentResolver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -29,7 +31,7 @@ final class ReplacementFiles {
     private boolean keepOriginal;
     boolean originalUnverified;
     // 异常只向界面传递操作阶段，不显示包含文件名或位置的底层错误。
-    String failure = "读取原片失败";
+    String failure = tr(R.string.ui_cannot_read_original);
 
     ReplacementFiles(Gallery g, Media item, boolean staticOnly, boolean transformVideo) throws IOException {
         this.staticOnly = staticOnly;
@@ -72,7 +74,7 @@ final class ReplacementFiles {
             new TransferBytes(item.size, false, stopped).copy(in, out);
             out.getFD().sync();
         }
-        failure = "原片格式不支持覆盖";
+        failure = tr(R.string.ui_format_cannot_be_overwritten);
         if (staticOnly) {
             if (item.vault != null || item.trash)
                 throw new IOException();
@@ -82,7 +84,7 @@ final class ReplacementFiles {
             StaticPhoto.check(original, item.mime);
             return;
         }
-        failure = "提取实况视频失败";
+        failure = tr(R.string.ui_motion_video_extraction_failed);
         try (var in = new FileInputStream(original); var out = new FileOutputStream(video)) {
             if (in.read() != 255 || in.read() != 216 || item.motion <= 0 || item.motion >= item.size)
                 throw new IOException();
@@ -111,16 +113,16 @@ final class ReplacementFiles {
         boolean live = !staticOnly && item.motion > 0;
         if (live) checkVideo();
         if (stopped.getAsBoolean()) throw new InterruptedIOException();
-        failure = "原图解码或裁切失败";
+        failure = tr(R.string.ui_decoding_or_cropping_failed);
         var bitmap = EditedPhoto.renderOriginal(g, Uri.fromFile(original), transform, staticOnly, stopped);
         width = bitmap.getWidth();
         height = bitmap.getHeight();
         boolean jpeg = item.mime.equals("image/jpeg");
-        failure = "照片编码失败";
+        failure = tr(R.string.ui_photo_encoding_failed);
         boolean hdr = EditedHdr.gain(bitmap);
         try {
             if (staticOnly && HeicPhoto.supports(item)) {
-                failure = "设备无法编码这张 HEIC 图片";
+                failure = tr(R.string.ui_heic_encoding_unavailable);
                 HeicPhoto.encode(original, photo, result, bitmap, item.time);
             } else if (staticOnly && !jpeg) {
                 var format = "image/png".equals(outputMime) ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.WEBP_LOSSLESS;
@@ -143,16 +145,16 @@ final class ReplacementFiles {
         } finally {
             bitmap.recycle();
         }
-        failure = "照片元数据写入失败";
+        failure = tr(R.string.ui_cannot_write_photo_metadata);
         if (jpeg) assembleJpeg(width, height, live, hdr);
         if (staticOnly) verifyStill(width, height);
         if (hdr && jpeg) {
-            failure = "HDR 增益图校验失败";
+            failure = tr(R.string.ui_hdr_gain_map_verification_failed);
             try (var in = new FileInputStream(result)) {
                 EditedHdr.verify(in);
             }
         }
-        failure = "裁切后图片尺寸校验失败";
+        failure = tr(R.string.ui_cropped_size_mismatch);
         var opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(result.getPath(), opts);
@@ -167,7 +169,7 @@ final class ReplacementFiles {
             // 从新编码的静态底图开始，只写拍摄字段，不复制实况 XMP、SEF 或旧视频。
             PhotoMetadata.write(metadata, new ExifInterface(photo), item.time);
             if (!photo.renameTo(result)) throw new IOException();
-            failure = "静态图片校验失败";
+            failure = tr(R.string.ui_static_verification_failed);
             StaticPhoto.check(result, item.mime);
             return;
         }
@@ -175,7 +177,7 @@ final class ReplacementFiles {
             // 三星原片的分数、时区和厂商字段直接按原始字节保留，避免字符串往返丢失精度。
             byte[] exif = null;
             if (live && item.samsungOffset >= 0 && metadata.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) != null) {
-                failure = "原片拍摄信息解析失败";
+                failure = tr(R.string.ui_cannot_read_photo_metadata);
                 exif = JpegMetadata.croppedExif(original, width, height);
             } else {
                 PhotoMetadata.write(metadata, new ExifInterface(photo), item.time);
@@ -183,12 +185,12 @@ final class ReplacementFiles {
             if (!live) {
                 if (!photo.renameTo(result)) throw new IOException();
             } else {
-                failure = "实况索引写入或校验失败";
+                failure = tr(R.string.ui_cannot_write_or_verify_motion_index);
                 MotionJpegWriter.assemble(photo, outputVideo, result, item.samsungOffset >= 0, exif);
-                failure = "三星实况片段无法解码";
+                failure = tr(R.string.ui_cannot_decode_samsung_motion_clip);
                 if (item.samsungOffset >= 0) verifySamsungResult(width, height);
             }
-            failure = "拍摄信息校验失败";
+            failure = tr(R.string.ui_metadata_verification_failed);
             PhotoMetadata.verify(metadata, new ExifInterface(result), item.time);
             return;
         }
@@ -252,7 +254,7 @@ final class ReplacementFiles {
     }
 
     private void checkVideo() throws Exception {
-        failure = "实况视频读取失败";
+        failure = tr(R.string.ui_cannot_read_motion_video);
         try (var before = new MediaMetadataRetriever(); var after = new MediaMetadataRetriever()) {
             before.setDataSource(video.getPath());
             if (outputVideo == video) {
@@ -261,33 +263,33 @@ final class ReplacementFiles {
                 return;
             }
             after.setDataSource(outputVideo.getPath());
-            failure = "实况视频定位信息不一致";
+            failure = tr(R.string.ui_motion_video_location_mismatch);
             String location = before.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION);
             if (location != null && !sameLocation(location,
                     after.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)))
                 throw new IOException();
-            failure = "实况视频时长异常";
+            failure = tr(R.string.ui_unexpected_motion_video_duration);
             int duration = MediaMetadataRetriever.METADATA_KEY_DURATION;
             int audio = MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO;
             long old = Long.parseLong(before.extractMetadata(duration));
             long now = Long.parseLong(after.extractMetadata(duration));
             if (now <= 0 || Math.abs(now - old) > 200) throw new IOException();
-            failure = "实况视频音轨丢失";
+            failure = tr(R.string.ui_motion_video_audio_missing);
             if (before.extractMetadata(audio) != null && after.extractMetadata(audio) == null)
                 throw new IOException();
-            failure = "实况视频画面无法解码";
+            failure = tr(R.string.ui_cannot_decode_motion_frames);
             if (item.samsungOffset < 0) checkFrame(after);
         }
     }
 
     // 在系统授权后再次核对原件，写入后逐块读回，失败时保留回滚所需的备份。
     void replace() throws IOException {
-        failure = "原片已变化或无法读取";
+        failure = tr(R.string.ui_original_changed_or_unreadable);
         // 原片版本不一致时不能以新内容为底图直接重试。
         originalUnverified = true;
         verify(original);
         originalUnverified = false;
-        failure = "可用存储空间不足";
+        failure = tr(R.string.ui_insufficient_storage);
         if (directory.getUsableSpace() < result.length() + (4L << 20)) throw new IOException();
         long modified = PhotoTimes.modified(resolver, item);
         boolean renamed = false, writing = false;
@@ -298,7 +300,7 @@ final class ReplacementFiles {
         keepOriginal = true;
         try {
             if (convert) {
-                failure = "无法将原片改为 PNG 格式";
+                failure = tr(R.string.ui_cannot_convert_original_to_png);
                 rename(outputName, outputMime);
                 renamed = true;
                 // 部分媒体提供方会忽略改名请求，写入前确认扩展名已生效。
@@ -309,10 +311,10 @@ final class ReplacementFiles {
                         throw new IOException();
                 }
             }
-            failure = "原片写入失败";
+            failure = tr(R.string.ui_cannot_write_original);
             writing = true;
             write(result, modified);
-            failure = "写入后校验失败";
+            failure = tr(R.string.ui_verification_failed_after_writing);
             verify(result);
             PhotoTimes.recheck(resolver, item.uri, modified);
             keepOriginal = false;

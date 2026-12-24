@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.SharedPreferences;
 import android.view.View;
 import android.widget.TextView;
@@ -32,18 +34,18 @@ final class BackupCaption implements SharedPreferences.OnSharedPreferenceChangeL
     private void refresh() {
         boolean paused = prefs.getBoolean(Backup.PAUSE, false);
         int status = paused ? Backup.WAIT : prefs.getInt(key, Backup.WAIT);
-        String state = paused ? "已暂停" : switch (status) {
-                    case Backup.DONE -> "备份完成";
-                    case Backup.BUSY -> "备份中";
-                    case Backup.ERROR -> "备份出错";
-                    case Backup.ACCESS -> "等待写入授权";
-                    default -> "等待备份";
+        String state = paused ? tr(R.string.ui_paused) : switch (status) {
+                    case Backup.DONE -> tr(R.string.ui_backup_complete);
+                    case Backup.BUSY -> tr(R.string.ui_backing_up);
+                    case Backup.ERROR -> tr(R.string.ui_backup_error);
+                    case Backup.ACCESS -> tr(R.string.ui_waiting_for_write_access);
+                    default -> tr(R.string.ui_waiting_for_backup);
                 };
         // 管理列表单独显示状态，首页仍将状态与数量合并。
         if (summary.isEmpty()) {
             if (state.contentEquals(count.getText())) return;
             int color = status == Backup.ERROR ? Screen.DANGER : status == Backup.DONE
-                    ? 0xff23765e : status == Backup.BUSY ? Screen.BLUE : Screen.MUTED;
+                    ? AppTheme.color(0xff23765e, 0xff86dabc) : status == Backup.BUSY ? Screen.BLUE : Screen.MUTED;
             int icon = switch (status) {
                 case Backup.DONE -> R.drawable.ic_backup_done;
                 case Backup.ERROR -> R.drawable.ic_backup_error;

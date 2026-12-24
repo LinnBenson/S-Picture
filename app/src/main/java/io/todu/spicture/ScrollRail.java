@@ -111,7 +111,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         if (!dragging) fraction = index.fraction(row);
         float x = grid.getWidth() - railWidth / 2;
         float y = margin + length * fraction;
-        color(0xeaffffff);
+        color(AppTheme.color(0xeaffffff, 0xea1c2530));
         canvas.drawRoundRect(x - railWidth / 2, margin / 2, grid.getWidth(),
                 viewportHeight() - margin / 2, g.dp(12), g.dp(12), paint);
         if (index.names) alphabet(canvas, x, length);
@@ -129,7 +129,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         color(Screen.BLUE);
         canvas.drawCircle(x, y, g.dp(7), paint);
         if (index.names) {
-            color(0xffffffff);
+            color(Screen.ON_ACCENT);
             canvas.drawText(letters[code], x, y + g.dp(3), paint);
             color(Screen.BLUE);
         }
@@ -138,7 +138,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         float width = paint.measureText(caption) + g.dp(16);
         float half = g.dp(13);
         canvas.drawRoundRect(right - width, y - half, right, y + half, half, half, paint);
-        color(0xffffffff);
+        color(Screen.ON_ACCENT);
         canvas.drawText(caption, right - width / 2, y + g.dp(4), paint);
         canvas.restoreToCount(save);
     }
@@ -153,7 +153,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         int stride = Math.max(1, (int) Math.ceil(g.dp(13) / step));
         paint.setTextSize(g.dp(9));
         for (int i = 0; i <= 26; i++) {
-            color(index.available(i) ? Screen.INK : 0xffb5c1cf);
+            color(index.available(i) ? Screen.INK : AppTheme.color(0xffb5c1cf, 0xff627486));
             float y = margin + i * step;
             if (i % stride == 0) canvas.drawText(letters[index.slot(i)], x, y + g.dp(3), paint);
             else canvas.drawCircle(x, y, g.dp(1), paint);
@@ -178,7 +178,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
                 last = y;
                 previous = year;
             } else {
-                color(0xffbac8d7);
+                color(AppTheme.color(0xffbac8d7, 0xff627486));
                 canvas.drawCircle(x, y, g.dp(1.5f), paint);
             }
         }

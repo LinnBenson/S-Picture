@@ -1,0 +1,31 @@
+Todu.io maintains S Picture. You do not need an app account. The app does not send your media, sign-in details or activity to the developer. It has no ads or third-party behavioral analytics.
+
+# Photos and videos on your device
+
+With your permission, the app reads media, folders, dates, favorites and file details for browsing, sorting, editing and backup. You can limit access to selected photos. If you grant access to original media locations, the app can read existing location tags. Sharing or backing up originals may include these tags.
+
+# Permissions and authentication
+
+Media management lets the app edit or move media. You can grant access to specific folders for copying, moving, syncing or restoring files. The app keeps these system grants for later use. Permission to display over other apps enables floating video playback. Android verifies biometrics for album locks and only returns the result to the app. Revoking permissions in system settings will affect features that depend on them.
+
+# Network connections
+
+The app stores your album settings. If you save credentials, the app encrypts passwords and private keys on your device. When you configure multiple addresses, the app checks whether their ports are reachable. When you open an album, generate thumbnails or sync, the server you choose receives connection details, authentication requests and file operations. The server may log your IP address and activity.
+
+New WebDAV addresses require HTTPS. Older HTTP connections may expose credentials and files. Switch to HTTPS. SMB encryption depends on the connection settings. Use trusted networks and servers and verify SFTP host fingerprints.
+
+# Backup and sync
+
+When backup is on, the app can send selected albums and related information to your server in the background. Regular backups keep the original files and names. Encrypted album backup is optional. It encrypts content and associated metadata, but the server can still see file sizes and update times. Encrypted deletion records sync deletions across devices. Turning off encrypted backup removes the backup key from this device and keeps existing copies.
+
+# Storage and deletion
+
+The app stores thumbnails, folder indexes and temporary downloads on your device and clears them based on usage and storage space. You can clear them under Settings → Storage and cache. Files in use or recently shared may be kept temporarily. Clearing the cache preserves backup messages, records of files removed to free space and original photos.
+
+Clear saved connections and credentials under Settings → Other settings. Clearing app data or uninstalling removes private app data, including the local encrypted album. Make sure you can restore your backups first. Uninstalling keeps regular media and server copies. You and your server administrator control server retention and backups.
+
+# Sharing and contact
+
+When you use system sharing, your chosen app receives the shared content. External websites handle visits to their links. For privacy questions or issues, open GitHub Issues under About S Picture → Contact developer. Reports are public. Do not include private photos, account details, passwords, private keys or server addresses.
+
+https://github.com/LinnBenson/S-Picture/issues

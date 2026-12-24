@@ -5,18 +5,18 @@ import java.util.*;
 
 /** 相册和相册内的排序分别保存。旧的数量排序改用最近更新时间。 */
 enum AlbumOrder {
-    NEWEST("以时间排序", false, R.drawable.ic_time_down),
-    OLDEST("以时间排序", true, R.drawable.ic_time_up),
-    NAME_ASC("以文件名排序", true, R.drawable.ic_name_up),
-    NAME_DESC("以文件名排序", false, R.drawable.ic_name_down),
-    MANUAL("手动排序", false, R.drawable.ic_drag);
+    NEWEST(R.string.ui_date, false, R.drawable.ic_time_down),
+    OLDEST(R.string.ui_date, true, R.drawable.ic_time_up),
+    NAME_ASC(R.string.ui_file_name, true, R.drawable.ic_name_up),
+    NAME_DESC(R.string.ui_file_name, false, R.drawable.ic_name_down),
+    MANUAL(R.string.ui_manual_order, false, R.drawable.ic_drag);
 
     private static final int MANUAL_VALUE = 3;
-    final String title;
+    final int title;
     final boolean ascending;
     final int icon;
 
-    AlbumOrder(String title, boolean ascending, int icon) {
+    AlbumOrder(int title, boolean ascending, int icon) {
         this.title = title;
         this.ascending = ascending;
         this.icon = icon;

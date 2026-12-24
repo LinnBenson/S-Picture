@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.graphics.Bitmap;
@@ -358,7 +359,7 @@ final class Viewer {
     void style(boolean deferHide) {
         boolean hidden = dark;
         boolean movie = m.video();
-        int color = dark ? Color.BLACK : movie ? Color.WHITE : Screen.BG;
+        int color = dark ? Color.BLACK : movie ? Screen.SURFACE : Screen.BG;
         g.surfaces(0, 0);
         g.background(color);
         if (movie && !dark) {
@@ -437,7 +438,7 @@ final class Viewer {
         mediaLayer.addView(image);
         state = g.label("", 15, true);
         state.setGravity(CENTER);
-        state.setTextColor(Color.WHITE);
+        state.setTextColor(Screen.ON_ACCENT);
         state.setBackground(g.shape(Screen.BLUE, 18));
         g.pad(state, 22, 14);
         canvas.addView(state, new FrameLayout.LayoutParams(-2, -2, CENTER));
@@ -554,7 +555,8 @@ final class Viewer {
             layer.removeView(liveBadge);
             liveBadge.setBackground(null);
             g.pad(liveBadge, 12, 12);
-            liveBadge.setImageTintList(null);
+            if (AppTheme.dark) g.tint(liveBadge, Screen.INK);
+            else liveBadge.setImageTintList(null);
             top.addView(liveBadge, top.getChildCount() - 1,
                     new LinearLayout.LayoutParams(g.dp(48), g.dp(48)));
         }
@@ -582,7 +584,7 @@ final class Viewer {
         }
         top = stage.bar(true);
         g.pad(top, Screen.GUTTER - 8, 0);
-        top.addView(g.button(R.drawable.ic_back, "返回", transition::back), g.dp(48), g.dp(48));
+        top.addView(g.button(R.drawable.ic_back, tr(R.string.ui_navigate_back), transition::back), g.dp(48), g.dp(48));
         // 实况标识出现时，左侧同步留出等宽位置，避免文件名跳动。
         View balance = new View(g);
         balance.setVisibility(m.video() ? View.VISIBLE : View.GONE);
@@ -602,7 +604,7 @@ final class Viewer {
         heading.addView(count, -2, -2);
         counter = count;
         g.flex(top, heading);
-        liveBadge = g.button(R.drawable.ic_live, "循环播放实况", () -> {
+        liveBadge = g.button(R.drawable.ic_live, tr(R.string.ui_loop_motion_photo), () -> {
             if (motion == null) live(true);
             else endLive();
         });
@@ -621,8 +623,8 @@ final class Viewer {
         liveBadge.setVisibility(View.GONE);
         top.addView(liveBadge, g.dp(48), g.dp(48));
         if (m.video())
-            top.addView(g.button(R.drawable.ic_info, "信息", this::showInfo), g.dp(48), g.dp(48));
-        top.addView(g.button(R.drawable.ic_more, "更多", this::more), g.dp(48), g.dp(48));
+            top.addView(g.button(R.drawable.ic_info, tr(R.string.ui_info), this::showInfo), g.dp(48), g.dp(48));
+        top.addView(g.button(R.drawable.ic_more, tr(R.string.ui_more), this::more), g.dp(48), g.dp(48));
         layer.addView(top, new FrameLayout.LayoutParams(-1, g.dp(56), TOP));
         controls = m.video() ? g.box(true) : stage.bar(false);
         controls.setGravity(CENTER);
@@ -638,23 +640,23 @@ final class Viewer {
         }
         shortcuts = g.box(false);
         if (m.vault != null) {
-            shortcut(R.drawable.ic_restore, "解除加密并还原", 9);
-            g.tint(shortcut(R.drawable.ic_trash, "彻底删除", 7), Screen.DANGER);
-            g.iconAction(shortcuts, R.drawable.ic_info, "信息", this::showInfo);
+            shortcut(R.drawable.ic_restore, tr(R.string.ui_decrypt_selection), 9);
+            g.tint(shortcut(R.drawable.ic_trash, tr(R.string.ui_delete_permanently), 7), Screen.DANGER);
+            g.iconAction(shortcuts, R.drawable.ic_info, tr(R.string.ui_info), this::showInfo);
             controls.addView(shortcuts, -1, g.dp(60));
             return;
         }
         boolean local = m.remote == null && !m.trash;
         if (m.remote != null && !m.trash && g.security.enabled())
-            shortcut(R.drawable.ic_lock, "添加到加密相册", 9);
-        if (m.trash) shortcut(R.drawable.ic_restore, "恢复", 6);
-        else shortcut(R.drawable.ic_share, "分享", 0);
+            shortcut(R.drawable.ic_lock, tr(R.string.ui_encrypt_selection), 9);
+        if (m.trash) shortcut(R.drawable.ic_restore, tr(R.string.ui_restore), 6);
+        else shortcut(R.drawable.ic_share, tr(R.string.ui_share), 0);
         if (local) {
-            favorite = shortcut(R.drawable.ic_heart, "收藏", 4);
+            favorite = shortcut(R.drawable.ic_heart, tr(R.string.ui_favorite), 4);
         }
-        if (!m.trash) g.iconAction(shortcuts, R.drawable.ic_edit, "编辑", this::editPhoto);
-        g.iconAction(shortcuts, R.drawable.ic_info, "信息", this::showInfo);
-        var remove = shortcut(R.drawable.ic_trash, m.trash ? "彻底删除" : "删除", m.trash ? 7 : 5);
+        if (!m.trash) g.iconAction(shortcuts, R.drawable.ic_edit, tr(R.string.ui_edit), this::editPhoto);
+        g.iconAction(shortcuts, R.drawable.ic_info, tr(R.string.ui_info), this::showInfo);
+        var remove = shortcut(R.drawable.ic_trash, m.trash ? tr(R.string.ui_delete_permanently) : tr(R.string.ui_delete), m.trash ? 7 : 5);
         if (!local) g.tint(remove, Screen.DANGER);
         controls.addView(shortcuts, -1, g.dp(60));
         updateFavorite();
@@ -678,7 +680,7 @@ final class Viewer {
             g.bindFavorite(favorite, m.favorite);
         }
         if (counter == null) return;
-        counter.setStateDescription(m.favorite ? "已收藏" : null);
+        counter.setStateDescription(m.favorite ? tr(R.string.ui_favorited) : null);
     }
 
     boolean animatedPhoto() {
@@ -691,11 +693,11 @@ final class Viewer {
         if (MediaFormats.previewOnly(m) || animatedPhoto()
                 || (image.getDrawable() instanceof android.graphics.drawable.Animatable
                     && ("image/png".equals(m.mime) || "image/avif".equals(m.mime)))) {
-            g.toast("此格式内容无法编辑");
+            g.toast(tr(R.string.ui_editing_unavailable_for_this_format));
             return;
         }
         if (m.uri == null) {
-            g.toast("原图加载中，请稍后再试");
+            g.toast(tr(R.string.ui_original_loading_try_again_later));
             return;
         }
         gestures.cancel();
@@ -705,7 +707,7 @@ final class Viewer {
 
     private void more() {
         if (m.uri == null && m.remote == null) {
-            g.toast("请先加载媒体");
+            g.toast(tr(R.string.ui_load_media_first));
             return;
         }
         pause();
@@ -721,7 +723,7 @@ final class Viewer {
         dialog.setOnDismissListener(closed -> {
             if (info == dialog) info = null;
         });
-        var body = g.sheetBody(dialog, "信息");
+        var body = g.sheetBody(dialog, tr(R.string.ui_info));
         new Actions(g, m).details(body, this);
         g.showScrollable(dialog, body);
     }
@@ -741,7 +743,7 @@ final class Viewer {
         if (!looping) g.taps.hold(layer);
         hdr.reset(g);
         motion = new Motion(this, looping);
-        liveBadge.setContentDescription(looping ? "停止播放实况" : "松开停止播放");
+        liveBadge.setContentDescription(looping ? tr(R.string.ui_stop_motion_playback) : tr(R.string.ui_release_to_stop));
         g.icon(liveBadge, R.drawable.ic_playing);
         motion.start();
     }
@@ -752,7 +754,7 @@ final class Viewer {
         motion = null;
         current.release();
         updatePhotoHdr();
-        liveBadge.setContentDescription("循环播放实况");
+        liveBadge.setContentDescription(tr(R.string.ui_loop_motion_photo));
         g.icon(liveBadge, R.drawable.ic_live);
     }
 
@@ -860,12 +862,12 @@ final class Viewer {
         }
         if (g.floatingViewer == this) {
             stop();
-            g.toast("视频播放失败");
+            g.toast(tr(R.string.ui_video_playback_failed));
             return;
         }
         floating.remove();
         resumeTime = 0;
-        state.setText("视频播放失败\n点击重试");
+        state.setText(tr(R.string.ui_video_playback_failed_ntap_to_retry));
         state.setVisibility(View.VISIBLE);
     }
 

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.view.*;
 import android.widget.*;
 
@@ -18,7 +20,8 @@ final class AppSheet extends BottomSheetDialog {
     }
 
     AppSheet(Screen screen) {
-        super(screen, com.google.android.material.R.style.Theme_Material3_Light_BottomSheetDialog);
+        super(screen, AppTheme.dark ? com.google.android.material.R.style.Theme_Material3_Dark_BottomSheetDialog
+                : com.google.android.material.R.style.Theme_Material3_Light_BottomSheetDialog);
         this.screen = screen;
         setCanceledOnTouchOutside(true);
         getBehavior().setMaxWidth(screen.dp(Screen.PANEL_WIDTH));
@@ -54,7 +57,7 @@ final class AppSheet extends BottomSheetDialog {
     }
 
     LinearLayout body(String title) {
-        header = screen.panelHeader(title, "关闭", this::cancel);
+        header = screen.panelHeader(title, tr(R.string.ui_off), this::cancel);
         var body = screen.box(true);
         body.setPadding(0, 0, 0, screen.dp(8));
         return body;
@@ -71,7 +74,7 @@ final class AppSheet extends BottomSheetDialog {
         if (header != null) {
             var panelBody = screen.box(true);
             var handle = new View(screen);
-            handle.setBackground(screen.shape(0xffccd6e2, 2));
+            handle.setBackground(screen.shape(AppTheme.color(0xffccd6e2, 0xff58697b), 2));
             var grip = new LinearLayout.LayoutParams(screen.dp(34), screen.dp(4));
             grip.gravity = Gravity.CENTER_HORIZONTAL;
             grip.topMargin = screen.dp(9);

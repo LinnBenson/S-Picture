@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -27,10 +29,10 @@ final class MediaManagement {
             return;
         }
         String target = items.size() == 1
-                ? (items.get(0).video() ? "此视频" : "此照片")
-                : "选中的 " + items.size() + " 项";
-        g.prompt("移入回收站？", g.label(target + "可在“已删除”中恢复。", 16, false),
-                "移入回收站", () -> {
+                ? (items.get(0).video() ? tr(R.string.ui_this_video) : tr(R.string.ui_this_photo))
+                : tr(R.string.ui_selected_items, items.size());
+        g.dangerPrompt(tr(R.string.ui_to_trash), g.label(tr(R.string.ui_you_can_restore_it_from_recently, target), 16, false),
+                tr(R.string.ui_move_to_trash), () -> {
                     submit.run();
                     return true;
                 }, null);
@@ -45,9 +47,9 @@ final class MediaManagement {
         if (Build.VERSION.SDK_INT < 31) return;
         TextView status = g.root.findViewWithTag(MediaManagement.class);
         if (status == null) return;
-        if (!enabled(g)) status.setText("未授权");
-        else if (!g.allowed()) status.setText("需媒体访问权限");
-        else status.setText(originalAllowed(g) ? "已授权" : "需补充授权");
+        if (!enabled(g)) status.setText(tr(R.string.ui_not_granted));
+        else if (!g.allowed()) status.setText(tr(R.string.ui_media_access_needed));
+        else status.setText(originalAllowed(g) ? tr(R.string.ui_granted) : tr(R.string.ui_more_access_needed));
     }
 
     static void open(Gallery g) {
@@ -57,7 +59,7 @@ final class MediaManagement {
             return;
         }
         if (enabled(g) && !originalAllowed(g)) {
-            g.choose("媒体管理权限", new String[]{"允许读取照片位置", "系统权限设置"},
+            g.choose(tr(R.string.ui_media_management), new String[]{tr(R.string.ui_allow_photo_location_access), tr(R.string.ui_system_permissions)},
                     g.menuIcons(R.drawable.ic_location, R.drawable.ic_settings),
                     index -> {
                         if (index == 0) {
@@ -79,7 +81,7 @@ final class MediaManagement {
         try {
             g.startActivityForResult(intent, enabled(g) ? REVIEW : SETTINGS);
         } catch (ActivityNotFoundException | SecurityException unavailable) {
-            g.toast("请在“特殊应用权限”中开启媒体管理");
+            g.toast(tr(R.string.ui_enable_media_management_under_special_app));
         }
     }
 

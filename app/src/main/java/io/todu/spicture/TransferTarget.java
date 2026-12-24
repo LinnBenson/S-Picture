@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.util.List;
 import java.util.function.BiConsumer;
 
@@ -30,7 +32,7 @@ final class TransferTarget {
     }
 
     private void promptLogin() {
-        g.net.keys.prompt(album.key(), album.label(g), "连接", this::browse);
+        g.net.keys.prompt(album.key(), album.label(g), tr(R.string.ui_connect), this::browse);
     }
 
     private void browse(NetworkLogin entered) {
@@ -39,7 +41,7 @@ final class TransferTarget {
             initial = new org.json.JSONArray(album.data()).getString(3);
             root = browseServer ? "/" : initial;
         } catch (org.json.JSONException invalid) {
-            g.toast("相册目录无效");
+            g.toast(tr(R.string.ui_invalid_album_folder));
             return;
         }
         server = new Server(album.endpoints(), album.literal());
@@ -49,7 +51,7 @@ final class TransferTarget {
                 // 分享直接写入已选相册，不枚举服务器目录。
                 connecting = g.sheet();
                 connecting.setOnCancelListener(d -> cancel());
-                connecting.present(g.sheetBody(connecting, "正在连接"), false);
+                connecting.present(g.sheetBody(connecting, tr(R.string.ui_connecting_status)), false);
             } else {
                 picker = new DirectoryPicker(g, album.ssh() || album.endpoint().base() != null,
                         root, this::load, path -> {
@@ -81,7 +83,7 @@ final class TransferTarget {
                     if (active()) select(root);
                 });
             } catch (Exception error) {
-                fail("目标相册连接失败");
+                fail(tr(R.string.ui_cannot_connect_to_destination_album));
             }
         });
     }
@@ -104,7 +106,7 @@ final class TransferTarget {
     private void load(String path) {
         if (loading || !active() || !path.startsWith(root)) return;
         loading = true;
-        picker.loading("正在读取目录");
+        picker.loading(tr(R.string.ui_reading_folder));
         g.io.execute(() -> read(path, null));
     }
 
@@ -128,7 +130,7 @@ final class TransferTarget {
         } catch (Exception error) {
             // 部分共享禁止枚举服务器根目录，仍可从已授权的目录向上浏览。
             if (fallback != null) read(fallback, null);
-            else fail("无法读取目标目录");
+            else fail(tr(R.string.ui_cannot_read_destination_folder));
         }
     }
 
@@ -136,23 +138,23 @@ final class TransferTarget {
         if (loading || !active() || !parent.startsWith(root)) return;
         var input = new android.widget.EditText(g);
         input.setSingleLine();
-        input.setHint("文件夹名称");
-        g.security.prompt(album.key(), () -> g.prompt("新建文件夹", input, "创建", () -> {
+        input.setHint(tr(R.string.ui_folder_name));
+        g.security.prompt(album.key(), () -> g.prompt(tr(R.string.ui_new_folder), input, tr(R.string.ui_create), () -> {
             String name = input.getText().toString().trim();
             if (!server.validFolderName(name)) {
-                input.setError("文件夹名称无效");
+                input.setError(tr(R.string.ui_invalid_new_folder));
                 return false;
             }
             if (loading || !active()) return true;
             loading = true;
-            picker.loading("正在创建文件夹");
+            picker.loading(tr(R.string.ui_creating_folder));
             g.io.execute(() -> {
                 if (cancelled) return;
                 try {
                     server.createFolder(parent, name);
                     read(parent + name + "/", null);
                 } catch (Exception failure) {
-                    fail("创建失败，请检查重名和写入权限");
+                    fail(tr(R.string.ui_cannot_create_folder_check_name_and));
                 }
             });
             return true;

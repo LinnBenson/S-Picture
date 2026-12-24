@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -21,7 +23,7 @@ final class AddressList {
     AddressList(Network net, LinearLayout parent) {
         this.net = net;
         g = net.g;
-        title = net.link(parent, "地址管理", R.drawable.ic_chevron, this::show);
+        title = net.link(parent, tr(R.string.ui_manage_addresses), R.drawable.ic_chevron, this::show);
     }
 
     static List<Endpoint> read(JSONArray config) {
@@ -33,7 +35,7 @@ final class AddressList {
         result.add(first);
         for (int i = 0; i < extra.length(); i++) {
             var pair = extra.optJSONArray(i);
-            if (pair == null) throw new IllegalArgumentException("无效的服务器地址");
+            if (pair == null) throw new IllegalArgumentException(tr(R.string.ui_invalid_server_address));
             result.add(first.base() == null ? Endpoint.parse(pair.optString(0), pair.optString(1), ssh)
                     : Endpoint.webHost(first, pair.optString(0), pair.optString(1)));
         }
@@ -66,7 +68,7 @@ final class AddressList {
     void load(List<Endpoint> items) {
         others.clear();
         if (!items.isEmpty()) others.addAll(items.subList(1, items.size()));
-        title.setText(others.isEmpty() ? "地址管理" : "地址管理（" + items.size() + "）");
+        title.setText(others.isEmpty() ? tr(R.string.ui_manage_addresses) : tr(R.string.ui_manage_addresses_count, items.size()));
     }
 
     JSONArray save(JSONArray config) {
@@ -91,7 +93,7 @@ final class AddressList {
         var items = new ArrayList<>(all(first));
         results.clear();
         var sheet = g.sheet();
-        var body = g.sheetBody(sheet, "地址优先级");
+        var body = g.sheetBody(sheet, tr(R.string.ui_address_priority));
         var rows = g.box(true);
         g.pad(rows, 16, 4);
         body.addView(rows, -1, -2);
@@ -99,8 +101,8 @@ final class AddressList {
 
         var footer = g.box(false);
         g.pad(footer, 16, 8);
-        var test = SheetMenu.button(g, "测试全部", false, false);
-        var add = SheetMenu.button(g, "添加地址", true, false);
+        var test = SheetMenu.button(g, tr(R.string.ui_test_all), false, false);
+        var add = SheetMenu.button(g, tr(R.string.ui_add_address), true, false);
         footer.addView(test, new LinearLayout.LayoutParams(0, -2, 1));
         var lp = new LinearLayout.LayoutParams(0, -2, 1);
         lp.leftMargin = g.dp(12);
@@ -114,7 +116,7 @@ final class AddressList {
     private void test(AppSheet sheet, LinearLayout rows, List<Endpoint> items, TextView button) {
         if (!button.isEnabled()) return;
         button.setEnabled(false);
-        button.setText("测试中…");
+        button.setText(tr(R.string.ui_testing));
         var snapshot = List.copyOf(items);
         results.clear();
         showResults(rows, items);
@@ -127,7 +129,7 @@ final class AddressList {
                     for (int i = 0; i < snapshot.size(); i++)
                         results.put(snapshot.get(i), available[i]);
                     showResults(rows, items);
-                    button.setText("重新测试");
+                    button.setText(tr(R.string.ui_test_again));
                     button.setEnabled(true);
                 });
             } catch (InterruptedException cancelled) {
@@ -148,9 +150,9 @@ final class AddressList {
         Boolean ok = results.get(item);
         status.setVisibility(ok == null ? View.GONE : View.VISIBLE);
         if (ok == null) return;
-        status.setText(ok ? "可达" : "不可达");
-        status.setTextColor(ok ? 0xff176849 : Screen.DANGER);
-        status.setBackground(g.shape(ok ? 0xffdef3e9 : 0xffffe6e7, 8));
+        status.setText(ok ? tr(R.string.ui_reachable) : tr(R.string.ui_unreachable));
+        status.setTextColor(ok ? AppTheme.color(0xff176849, 0xff86dabc) : Screen.DANGER);
+        status.setBackground(g.shape(ok ? AppTheme.color(0xffdef3e9, 0xff193f35) : AppTheme.color(0xffffe6e7, 0xff48272e), 8));
     }
 
     private void render(LinearLayout rows, ArrayList<Endpoint> items) {
@@ -164,7 +166,7 @@ final class AddressList {
             else g.pad(row, 16, 0);
             addAddress(row, items.get(i), () -> edit(rows, items, index));
             if (items.size() > 1) {
-                var remove = g.button(R.drawable.ic_remove, "移除第" + (i + 1) + "个地址", () -> {
+                var remove = g.button(R.drawable.ic_remove, tr(R.string.ui_remove_address, i + 1), () -> {
                     items.remove(index);
                     apply(rows, items);
                 });
@@ -184,7 +186,7 @@ final class AddressList {
         name.setSingleLine();
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         content.addView(name, -1, -2);
-        var detail = g.label("端口 " + item.port(), 14, false);
+        var detail = g.label(tr(R.string.ui_port) + item.port(), 14, false);
         detail.setPadding(0, g.dp(4), 0, 0);
         detail.setTextColor(Screen.MUTED);
         content.addView(detail, -1, -2);
@@ -197,7 +199,7 @@ final class AddressList {
         status.setSingleLine();
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         g.pad(status, 8, 3);
-        int width = (int) Math.ceil(status.getPaint().measureText("不可达"))
+        int width = (int) Math.ceil(status.getPaint().measureText(tr(R.string.ui_unreachable)))
                 + status.getPaddingLeft() + status.getPaddingRight();
         var lp = new LinearLayout.LayoutParams(width, -2);
         lp.leftMargin = g.dp(8);
@@ -208,11 +210,11 @@ final class AddressList {
     }
 
     private void addHandle(LinearLayout rows, ArrayList<Endpoint> items, LinearLayout row, int index) {
-        var handle = g.button(R.drawable.ic_drag, "调整优先级", () -> {
+        var handle = g.button(R.drawable.ic_drag, tr(R.string.ui_change_priority), () -> {
             // 长列表可直接点选目标位置，无需跨屏拖动。
             String[] positions = new String[items.size()];
-            for (int i = 0; i < items.size(); i++) positions[i] = "第 " + (i + 1) + " 位";
-            g.choose("调整优先级", positions, i -> g.menuDrawable(R.drawable.ic_drag),
+            for (int i = 0; i < items.size(); i++) positions[i] = tr(R.string.ui_position, i + 1);
+            g.choose(tr(R.string.ui_change_priority), positions, i -> g.menuDrawable(R.drawable.ic_drag),
                     target -> move(rows, items, index, target));
         });
         var drag = new AddressDrag(rows, row, target -> move(rows, items, index, target));
@@ -230,10 +232,10 @@ final class AddressList {
 
     private void edit(LinearLayout rows, ArrayList<Endpoint> items, int index) {
         var box = g.box(true);
-        var host = net.field(box, "主机");
+        var host = net.field(box, tr(R.string.ui_host));
         host.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        var port = net.field(box, "端口");
+        var port = net.field(box, tr(R.string.ui_port_label));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         var first = items.get(0);
         String fallback = String.valueOf(index < 0 ? first.port() : items.get(index).port());
@@ -242,8 +244,8 @@ final class AddressList {
             host.setText(items.get(index).host());
             port.setText(String.valueOf(items.get(index).port()));
         }
-        String confirm = net.password.length() > 0 || net.auth.hasIdentity() ? "共用登录信息" : "确定";
-        g.prompt(index < 0 ? "添加地址" : "编辑地址", box, confirm, () -> {
+        String confirm = net.password.length() > 0 || net.auth.hasIdentity() ? tr(R.string.ui_use_the_same_credentials) : tr(R.string.ui_ok);
+        g.prompt(index < 0 ? tr(R.string.ui_add_address) : tr(R.string.ui_edit_address), box, confirm, () -> {
             try {
                 host.setError(null);
                 port.setError(null);
@@ -253,13 +255,13 @@ final class AddressList {
                         : Endpoint.parse(net.value(host), input, net.ssh);
                 if (index >= 0 && next.equals(items.get(index))) return true;
                 for (var item : items)
-                    if (same(item, next)) throw new IllegalArgumentException("地址已存在");
+                    if (same(item, next)) throw new IllegalArgumentException(tr(R.string.ui_address_already_exists));
                 if (index < 0) items.add(next);
                 else items.set(index, next);
                 apply(rows, items);
                 return true;
             } catch (IllegalArgumentException invalid) {
-                var target = invalid.getMessage().contains("端口") ? port : host;
+                var target = invalid instanceof Endpoint.InvalidPort ? port : host;
                 target.requestFocus();
                 target.setError(invalid.getMessage());
                 return false;

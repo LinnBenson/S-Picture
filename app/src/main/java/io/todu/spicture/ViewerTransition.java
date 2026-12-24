@@ -88,7 +88,7 @@ final class ViewerTransition {
         if (fraction == 0) {
             revealing = false;
             viewer.g.root.setBackgroundColor(viewer.dark ? android.graphics.Color.BLACK
-                    : viewer.m.video() ? android.graphics.Color.WHITE : Screen.BG);
+                    : viewer.m.video() ? Screen.SURFACE : Screen.BG);
             viewer.g.surfaces(0, 0);
             viewer.updatePhotoHdr();
         }

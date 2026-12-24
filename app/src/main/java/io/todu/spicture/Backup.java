@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
@@ -66,7 +68,7 @@ final class Backup {
     static void toggle(Gallery g, String path) {
         var selected = new HashSet<>(albums(g.prefs));
         if (!selected.contains(path) && VaultBackup.FOLDER.equalsIgnoreCase(BackupAlbums.name(g.prefs, path))) {
-            g.toast("该目录已保留给加密相册，请先修改相册名称");
+            g.toast(tr(R.string.ui_this_folder_is_reserved_for_encrypted));
             return;
         }
         if (selected.contains(path)) {
@@ -123,13 +125,13 @@ final class Backup {
 
     static boolean allowManual(Gallery g) {
         if (manualNetwork(g)) return true;
-        g.toast("请连接 Wi-Fi 网络备份");
+        g.toast(tr(R.string.ui_connect_to_wi_fi_to_back));
         return false;
     }
 
     static void manual(Gallery g, int mode) {
         if (BackupJob.releasing != null) {
-            g.toast("请先完成空间释放");
+            g.toast(tr(R.string.ui_wait_until_space_has_been_freed));
             return;
         }
         if (!allowManual(g)) return;
@@ -138,18 +140,18 @@ final class Backup {
             var selected = albums(g.prefs);
             if (target == null) return;
             var details = g.box(true);
-            SheetMenu.detail(g, details, R.drawable.ic_cloud, "与「" + g.title(target) + "」双向同步，跳过已释放的文件。");
+            SheetMenu.detail(g, details, R.drawable.ic_cloud, tr(R.string.ui_sync_both_ways_with) + g.title(target) + tr(R.string.ui_skip_files_removed_to_free_up));
             SheetMenu.detail(g, details, R.drawable.ic_folder,
-                    "新相册存入 DCIM/S Picture 并自动备份。已关闭备份的相册会跳过。");
+                    tr(R.string.ui_new_albums_go_to_dcim_s));
             SheetMenu.detail(g, details, R.drawable.ic_edit,
                     g.prefs.getBoolean(SERVER_FIRST, false)
-                            ? "同名文件大小不同或任一端有编辑时，服务器文件会覆盖本机原件。"
-                            : "同名文件大小不同或任一端有编辑时，以本机为准。");
-            SheetMenu.detail(g, details, R.drawable.ic_trash, "本机删除文件时，服务器副本也可能被删除。");
+                            ? tr(R.string.ui_server_files_replace_local_files_with)
+                            : tr(R.string.ui_local_files_replace_server_files_with));
+            SheetMenu.detail(g, details, R.drawable.ic_trash, tr(R.string.ui_deleting_a_local_file_can_also));
             BackupAccess.addRows(g, details, selected);
-            g.prompt("同步相册？", details, "开始同步", () -> {
+            g.prompt(tr(R.string.ui_sync_albums), details, tr(R.string.ui_start_sync), () -> {
                 if (!target.equals(g.prefs.getString(TARGET, null)) || !selected.equals(albums(g.prefs))
-                        || BackupJob.releasing != null) g.toast("备份状态已变化，请重试");
+                        || BackupJob.releasing != null) g.toast(tr(R.string.ui_backup_status_changed_try_again));
                 else if (allowManual(g)) enqueue(g, MERGE);
                 return true;
             }, null);
@@ -174,7 +176,7 @@ final class Backup {
 
     // 消息只在应用内展示，不记录地址、凭据、原始异常或文件名。
     static synchronized void message(SharedPreferences prefs, String text, boolean error) {
-        String time = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+        String time = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT)
                 .format(new java.util.Date());
         String old = prefs.getString(MESSAGES, "");
         StringBuilder result = new StringBuilder(time).append("   ").append(text);
@@ -195,7 +197,7 @@ final class Backup {
     }
 
     static synchronized String messages(SharedPreferences prefs) {
-        String messages = prefs.getString(MESSAGES, "暂无消息");
+        String messages = prefs.getString(MESSAGES, tr(R.string.ui_no_messages));
         prefs.edit().remove(UNREAD_ERROR).apply();
         return messages;
     }

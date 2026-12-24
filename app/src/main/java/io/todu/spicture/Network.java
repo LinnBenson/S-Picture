@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.app.*;
@@ -91,7 +92,7 @@ final class Network {
     void submit(LinearLayout box, String label, Runnable click) {
         var button = g.label(label, 16, true);
         button.setGravity(CENTER);
-        button.setTextColor(Color.WHITE);
+        button.setTextColor(Screen.ON_ACCENT);
         button.setBackground(g.shape(Screen.BLUE, 16));
         g.taps.bind(button, v -> click.run());
         box.addView(button, -1, g.dp(52));
@@ -116,7 +117,7 @@ final class Network {
 
     private LinearLayout card(LinearLayout parent) {
         var card = g.box(true);
-        card.setBackground(g.shape(Color.WHITE, 18));
+        card.setBackground(g.shape(Screen.SURFACE, 18));
         card.setPadding(g.dp(14), 0, g.dp(14), g.dp(14));
         var params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = g.dp(12);
@@ -126,7 +127,7 @@ final class Network {
 
     private void protocolSwitch(LinearLayout parent) {
         var row = g.box(false);
-        row.setBackground(g.shape(0xffe5ebf2, 16));
+        row.setBackground(g.shape(AppTheme.color(0xffe5ebf2, 0xff10151c), 16));
         g.pad(row, 4, 4);
         var params = new LinearLayout.LayoutParams(-1, g.dp(56));
         params.setMargins(0, g.dp(6), 0, g.dp(12));
@@ -160,9 +161,9 @@ final class Network {
         styleProtocol(smbTab, !ssh && !dav);
         styleProtocol(sftpTab, ssh);
         loginMode();
-        port.setHint(dav ? "自动" : String.valueOf(Endpoint.defaultPort(ssh)));
+        port.setHint(dav ? tr(R.string.ui_auto) : String.valueOf(Endpoint.defaultPort(ssh)));
         path = "/";
-        folder.setText("选择目录");
+        folder.setText(tr(R.string.ui_choose_folder));
     }
 
     // 改换服务器、端口或账号时，不能把旧连接的密码送给新地址。
@@ -175,7 +176,7 @@ final class Network {
 
     private void chooseConnection(List<SavedConnection> saved) {
         String[] labels = saved.stream().map(item -> item.label(g)).toArray(String[]::new);
-        g.choose("已有连接", labels, index -> g.menuDrawable(R.drawable.ic_cloud), i -> {
+        g.choose(tr(R.string.ui_saved_connections), labels, index -> g.menuDrawable(R.drawable.ic_cloud), i -> {
             var item = saved.get(i);
             g.security.access(item.key(), () -> loadConnection(item, false));
         });
@@ -192,7 +193,7 @@ final class Network {
             ssh = item.ssh();
             dav = item.endpoint().base() != null;
         }
-        showProgress("正在读取配置");
+        showProgress(tr(R.string.ui_loading_settings));
         if (editing) {
             var loading = progress;
             loading.setOnCancelListener(dialog -> {
@@ -213,14 +214,14 @@ final class Network {
                         folder.setText(path);
                         coverUri = config.optString(4, "");
                         if (!coverUri.isEmpty() || g.prefs.contains(AlbumCovers.slot(item.key())))
-                            coverButton.setText("相册封面     已选择");
+                            coverButton.setText(tr(R.string.ui_album_cover_selected));
                     } catch (org.json.JSONException invalid) {
                         back();
-                        g.toast("无法读取相册配置");
+                        g.toast(tr(R.string.ui_could_not_read_album_settings));
                         return;
                     }
                 }
-                if (secret == null) g.toast(NetworkLogin.usesKey(g, item.key()) ? "请选择私钥文件" : "请重新输入密码");
+                if (secret == null) g.toast(NetworkLogin.usesKey(g, item.key()) ? tr(R.string.ui_select_a_private_key_file) : tr(R.string.ui_enter_password_again));
             });
         });
     }
@@ -252,7 +253,7 @@ final class Network {
     private void styleProtocol(TextView tab, boolean selected) {
         tab.setSelected(selected);
         tab.setTextColor(selected ? Screen.BLUE : Screen.MUTED);
-        tab.setBackground(selected ? g.shape(Color.WHITE, 12) : null);
+        tab.setBackground(selected ? g.shape(Screen.SURFACE, 12) : null);
     }
 
     void editConfig(String key) {
@@ -262,7 +263,7 @@ final class Network {
             form(item);
             return;
         }
-        g.toast("无法读取相册配置");
+        g.toast(tr(R.string.ui_could_not_read_album_settings));
     }
 
     void form() {
@@ -300,10 +301,10 @@ final class Network {
                     }
                 };
         form = g.box(true);
-        var header = g.bar(editing == null ? "添加网络相册" : "修改配置", this::back);
+        var header = g.bar(editing == null ? tr(R.string.ui_add_network_album) : tr(R.string.ui_edit_settings), this::back);
         var saved = editing == null ? SavedConnection.list(g) : List.<SavedConnection>of();
         if (!saved.isEmpty()) {
-            var choose = g.label("已有连接", 15, true);
+            var choose = g.label(tr(R.string.ui_saved_connections), 15, true);
             choose.setTextColor(Screen.BLUE);
             g.pad(choose, 10, 0);
             g.taps.bind(choose, v -> chooseConnection(saved));
@@ -325,15 +326,15 @@ final class Network {
         lp.leftMargin = g.dp(12);
         address.addView(portColumn, lp);
         connection.addView(address, -1, -2);
-        httpWarning = g.label("请使用 HTTPS 地址，HTTP 会明文传输账号、密码和文件", 13, false);
-        httpWarning.setTextColor(0xffb3261e);
+        httpWarning = g.label(tr(R.string.ui_use_https_http_exposes_your_credentials), 13, false);
+        httpWarning.setTextColor(AppTheme.color(0xffb3261e, 0xffffa5ac));
         httpWarning.setVisibility(View.GONE);
         connection.addView(httpWarning, -1, -2);
-        host = field(hostColumn, "服务器");
+        host = field(hostColumn, tr(R.string.ui_server));
         host.setInputType(
                 android.text.InputType.TYPE_CLASS_TEXT
                         | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        port = field(portColumn, "端口");
+        port = field(portColumn, tr(R.string.ui_port_label));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         var clearError =
                 new android.text.TextWatcher() {
@@ -350,7 +351,7 @@ final class Network {
                         clearReusedPassword();
                         if (server != null) close();
                         path = "/";
-                        if (folder != null) folder.setText("选择目录");
+                        if (folder != null) folder.setText(tr(R.string.ui_choose_folder));
                         httpWarning.setVisibility(dav && value(host).regionMatches(true, 0, "http://", 0, 7)
                                 ? View.VISIBLE : View.GONE);
                         if (host.getError() != null) host.setError(null);
@@ -362,9 +363,9 @@ final class Network {
         port.setHint(String.valueOf(Endpoint.defaultPort(false)));
         host.setHint("nas.local");
         addresses = new AddressList(this, connection);
-        user = field(connection, "用户名");
+        user = field(connection, tr(R.string.ui_username));
         domainLogin = new CheckBox(g);
-        domainLogin.setText("将 @ 后的部分作为域名");
+        domainLogin.setText(tr(R.string.ui_use_text_after_as_the_domain));
         domainLogin.setTextColor(Screen.INK);
         domainLogin.setVisibility(View.GONE);
         connection.addView(domainLogin, -1, g.dp(48));
@@ -400,18 +401,18 @@ final class Network {
         password.setSaveEnabled(false);
         password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         var album = card(box);
-        folder = link(album, "选择目录", R.drawable.ic_folder, () -> {
+        folder = link(album, tr(R.string.ui_choose_folder), R.drawable.ic_folder, () -> {
             NetworkLogin login = auth.login();
             if (login != null) connect(null, login);
         });
         var range = new ScanRange(g, null, editing == null ? 3 : ScanRange.saved(g, editing));
         album.addView(range.row, -1, -2);
-        name = field(album, "相册名称");
+        name = field(album, tr(R.string.ui_album_name));
         name.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         coverButton =
                 link(
                         album,
-                        "相册封面",
+                        tr(R.string.ui_album_cover),
                         R.drawable.ic_photos,
                         () ->
                                 g.startActivityForResult(
@@ -419,7 +420,7 @@ final class Network {
                                         80));
         submit(
                 box,
-                editing == null ? "添加到相册" : "保存",
+                editing == null ? tr(R.string.ui_add_to_albums) : tr(R.string.ui_save),
                 () -> {
                     Endpoint endpoint = inputEndpoint();
                     if (endpoint == null) return;
@@ -427,7 +428,7 @@ final class Network {
                     if (label.isEmpty()
                             || g.networkNameTaken(label, editing)
                             || (!dav && !ssh && path.equals("/"))) {
-                        g.toast("请选择目录并填写不重复的相册名");
+                        g.toast(tr(R.string.ui_select_a_folder_and_enter_a));
                         return;
                     }
                     String data =
@@ -448,8 +449,8 @@ final class Network {
                     if (login == null) return;
                     String albumKey = key;
                     if (original != null && hadPassword && login.identity == null && login.password.isEmpty()) {
-                        g.prompt("改用空密码？", g.label("已保存的登录信息会被清除。", 16, false),
-                                "使用空密码", () -> {
+                        g.prompt(tr(R.string.ui_use_a_blank_password), g.label(tr(R.string.ui_saved_credentials_will_be_cleared), 16, false),
+                                tr(R.string.ui_use_blank_password), () -> {
                                     saveAlbum(albumKey, label, data, login, range.depth, original);
                                     return true;
                                 }, null);
@@ -477,7 +478,7 @@ final class Network {
     private Endpoint inputEndpoint() {
         Endpoint first = parseEndpoint();
         if (first != null && addresses.duplicate(first)) {
-            host.setError("地址已存在");
+            host.setError(tr(R.string.ui_address_already_exists));
             return null;
         }
         return first;
@@ -498,7 +499,7 @@ final class Network {
             if (path.equals("/")) path = browseRoot;
             return address.endpoint();
         } catch (IllegalArgumentException e) {
-            EditText target = !value(port).isEmpty() && e.getMessage().contains("端口") ? port : host;
+            EditText target = !value(port).isEmpty() && e instanceof Endpoint.InvalidPort ? port : host;
             target.requestFocus();
             target.setError(e.getMessage());
             return null;
@@ -516,7 +517,7 @@ final class Network {
             g.getContentResolver()
                     .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             coverUri = uri.toString();
-            coverButton.setText("相册封面     已选择");
+            coverButton.setText(tr(R.string.ui_album_cover_selected));
         }
         return true;
     }
@@ -539,7 +540,7 @@ final class Network {
     private void saveAlbum(String key, String label, String data, NetworkLogin secret, int depth, SavedConnection original) {
         String editing = original == null ? null : original.key();
         int token = ++generation;
-        showProgress("正在保存相册");
+        showProgress(tr(R.string.ui_saving_album));
         g.io.execute(
                 () -> {
                     String sealed = null;
@@ -550,7 +551,7 @@ final class Network {
                         // 新建密码相册时仍允许仅保存地址，编辑已有配置或导入私钥则保留原值。
                         if (original != null || secret.identity != null) {
                             String message = failure instanceof SftpIdentity.Invalid
-                                    ? failure.getMessage() : "无法安全保存登录信息";
+                                    ? failure.getMessage() : tr(R.string.ui_cannot_save_credentials_securely);
                             g.runOnUiThread(() -> {
                                 if (token != generation || g.isDestroyed()) return;
                                 hideProgress();
@@ -565,11 +566,11 @@ final class Network {
                                 if (token != generation || g.isDestroyed()) return;
                                 hideProgress();
                                 if ((original == null && g.prefs.contains(key)) || g.networkNameTaken(label, editing)) {
-                                    g.toast("相册名称已存在");
+                                    g.toast(tr(R.string.ui_album_name_already_exists));
                                     return;
                                 }
                                 if (original != null && !original.data().equals(g.prefs.getString(key, null))) {
-                                    g.toast("保存失败，原配置已保留");
+                                    g.toast(tr(R.string.ui_save_failed_previous_settings_kept));
                                     return;
                                 }
                                 var edit = g.prefs.edit().putString(key, data)
@@ -582,7 +583,7 @@ final class Network {
                                     edit.putBoolean(SavedConnection.PREFIX + key, true);
                                     if (changed) edit.remove(AlbumCovers.slot(key));
                                 } else if (!key.equals("net:" + label)) edit.putString("albumDefault:" + key, label);
-                                if (value == null && secret.remember) g.toast("密码未保存，下次需重新输入");
+                                if (value == null && secret.remember) g.toast(tr(R.string.ui_password_not_saved_enter_it_next));
                                 secret.store(edit, key, value);
                                 edit.apply();
                                 if (key.equals(g.prefs.getString(Backup.TARGET, null))) {
@@ -641,14 +642,14 @@ final class Network {
         g.pad(panel, 24, 12);
         if (loadingAlbum) {
             var spinner = new ProgressBar(g);
-            spinner.setContentDescription("正在加载相册");
+            spinner.setContentDescription(tr(R.string.ui_loading_album));
             panel.addView(spinner, g.dp(32), g.dp(32));
         } else {
-            var message = g.label(albumError == null ? "暂无照片和视频" : albumError, 16, false);
+            var message = g.label(albumError == null ? tr(R.string.ui_no_photos_or_videos) : albumError, 16, false);
             message.setGravity(CENTER);
             message.setTextColor(Screen.MUTED);
             panel.addView(message, -1, -2);
-            var retry = g.label(albumError == null ? "刷新" : "重试", 16, true);
+            var retry = g.label(albumError == null ? tr(R.string.ui_refresh) : tr(R.string.ui_retry), 16, true);
             retry.setGravity(CENTER);
             retry.setTextColor(Screen.BLUE);
             g.taps.bind(retry, v -> {
@@ -666,7 +667,7 @@ final class Network {
     }
 
     void editLogin(String key) {
-        keys.prompt(key, g.title(key), "连接", login -> connect(key, login));
+        keys.prompt(key, g.title(key), tr(R.string.ui_connect), login -> connect(key, login));
     }
 
     private void connect(String key, NetworkLogin entered) {
@@ -714,7 +715,7 @@ final class Network {
                                 if (secret == null) {
                                     g.runOnUiThread(() -> {
                                         if (token != generation || g.isDestroyed()) return;
-                                        failAlbum("登录信息已失效，请重新登录");
+                                        failAlbum(tr(R.string.ui_credentials_expired_sign_in_again));
                                         editLogin(key);
                                     });
                                     return;
@@ -738,7 +739,7 @@ final class Network {
                                         });
                             });
         } catch (Exception e) {
-            g.toast("请检查服务器信息");
+            g.toast(tr(R.string.ui_check_server_details));
         }
     }
 
@@ -755,7 +756,7 @@ final class Network {
             g.pad(status, 14, 0);
             g.flex(row, status);
             body.addView(row, -1, g.dp(60));
-            var cancel = g.label("取消", 16, true);
+            var cancel = g.label(tr(R.string.ui_cancel), 16, true);
             cancel.setGravity(CENTER);
             cancel.setTextColor(Screen.BLUE);
             g.taps.bind(cancel, v -> dialog.cancel());
@@ -780,17 +781,17 @@ final class Network {
         for (Throwable e = error; e != null; e = e.getCause()) {
             if (e instanceof SftpIdentity.Invalid) return e.getMessage();
             if (e instanceof WebDav.Failure) return e.getMessage();
-            if (e instanceof javax.net.ssl.SSLException) return "HTTPS 验证失败，请检查证书";
+            if (e instanceof javax.net.ssl.SSLException) return tr(R.string.ui_https_verification_failed_check_the_certificate);
             if (e instanceof jcifs.smb.SmbAuthException
                     || (e instanceof com.jcraft.jsch.JSchException
                             && String.valueOf(e.getMessage()).startsWith("Auth ")))
-                return "登录失败，请检查账号和认证方式";
-            if (e instanceof java.net.UnknownHostException) return "找不到服务器，请检查地址";
+                return tr(R.string.ui_sign_in_failed_check_your_account);
+            if (e instanceof java.net.UnknownHostException) return tr(R.string.ui_server_not_found_check_the_address);
             if (e instanceof java.net.ConnectException
                     || e instanceof java.net.SocketTimeoutException
-                    || e instanceof java.net.NoRouteToHostException) return "无法连接，请检查地址和端口";
+                    || e instanceof java.net.NoRouteToHostException) return tr(R.string.ui_cannot_connect_check_the_address_and);
         }
-        return listing ? "无法读取目录，请检查连接和权限" : "连接失败，请检查协议、地址和端口";
+        return listing ? tr(R.string.ui_cannot_read_folder_check_connection_and) : tr(R.string.ui_connection_failed_check_protocol_address_and);
     }
 
     private void report(int token, Exception error, String directory) {
@@ -809,13 +810,13 @@ final class Network {
                     }
                     boolean root = "/".equals(directory);
                     var reason = SmbFailure.describe(error, root);
-                    String stage = directory == null ? "初始化" : root ? "枚举共享" : "读取目录";
-                    if (error instanceof SmbShares.PipeFailure) stage = "连接共享服务";
+                    String stage = directory == null ? tr(R.string.ui_initialize) : root ? tr(R.string.ui_list_shares) : tr(R.string.ui_read_folder);
+                    if (error instanceof SmbShares.PipeFailure) stage = tr(R.string.ui_connect_to_share);
                     String summary = reason.summary(stage);
                     String chain = SmbFailure.chain(error);
                     android.util.Log.w("SPicture.SMB", summary + " · " + chain);
                     var dialog = g.sheet();
-                    var body = g.sheetBody(dialog, "SMB 连接失败");
+                    var body = g.sheetBody(dialog, tr(R.string.ui_smb_connection_failed));
                     var hint = g.label(reason.hint(), 16, false);
                     g.pad(hint, 20, 8);
                     body.addView(hint, -1, -2);
@@ -824,7 +825,7 @@ final class Network {
                     diagnostic.setTextIsSelectable(true);
                     g.pad(diagnostic, 20, 12);
                     diagnostic.setVisibility(View.GONE);
-                    var details = g.label("查看详情", 15, true);
+                    var details = g.label(tr(R.string.ui_show_details), 15, true);
                     details.setTextColor(Screen.BLUE);
                     g.pad(details, 20, 0);
                     details.setMinHeight(g.dp(48));
@@ -832,7 +833,7 @@ final class Network {
                     g.taps.bind(details, v -> {
                         boolean show = diagnostic.getVisibility() != View.VISIBLE;
                         diagnostic.setVisibility(show ? View.VISIBLE : View.GONE);
-                        details.setText(show ? "收起详情" : "查看详情");
+                        details.setText(show ? tr(R.string.ui_hide_details) : tr(R.string.ui_show_details));
                     });
                     body.addView(details, -1, -2);
                     body.addView(diagnostic, -1, -2);
@@ -851,7 +852,7 @@ final class Network {
     private void list(String key, String dir, NetworkLogin entered, String data, List<Server.Entry> initial) {
         int token = ++generation;
         Server current = server;
-        String message = !dav && !ssh && "/".equals(dir) ? "正在列出共享" : "正在读取目录";
+        String message = !dav && !ssh && "/".equals(dir) ? tr(R.string.ui_listing_shares) : tr(R.string.ui_reading_folder);
         if (picker != null) picker.loading(message);
         DirectoryScan session = key == null ? null : new DirectoryScan(key, cacheScope(key), data,
                 current, token, dir, folders.inside() ? 0 : ScanRange.saved(g, key));
@@ -884,11 +885,11 @@ final class Network {
                                         if (token != generation || g.isDestroyed()) return;
                                         if (data != null
                                                 && !data.equals(g.prefs.getString(key, null))) {
-                                            failAlbum("相册配置已更改");
+                                            failAlbum(tr(R.string.ui_album_settings_changed));
                                             return;
                                         }
                                         if (key != null && entered != null && entered.remember) {
-                                            if (updated == null) g.toast("登录信息未保存");
+                                            if (updated == null) g.toast(tr(R.string.ui_credentials_not_saved));
                                             else {
                                                 var edit = g.prefs.edit();
                                                 entered.store(edit, key, updated);
@@ -941,7 +942,7 @@ final class Network {
                 g.runOnUiThread(() -> {
                     if (pull.detached() || g.isDestroyed() || session.token != generation) return;
                     pull.finish(false);
-                    g.toast("刷新失败，已保留原列表");
+                    g.toast(tr(R.string.ui_refresh_failed_previous_list_kept));
                 });
             }
         });
@@ -1105,8 +1106,8 @@ final class Network {
             });
         }
         if (session.incomplete) {
-            if (items.isEmpty()) albumError = "部分子目录无法读取";
-            else g.toast("已跳过无法读取的子目录");
+            if (items.isEmpty()) albumError = tr(R.string.ui_some_subfolders_are_unavailable);
+            else g.toast(tr(R.string.ui_skipped_unreadable_subfolders));
         }
         display.finish(session, result);
     }
@@ -1212,8 +1213,8 @@ final class Network {
         }
         var page = form;
         var gate = g.box(true);
-        gate.addView(g.bar("修改配置", this::back), -1, g.dp(56));
-        submit(gate, "验证身份", () -> g.security.access(protectedKey, () -> {
+        gate.addView(g.bar(tr(R.string.ui_edit_settings), this::back), -1, g.dp(56));
+        submit(gate, tr(R.string.ui_verify_identity), () -> g.security.access(protectedKey, () -> {
             if (active && form == page) display(page);
         }));
         display(gate);
@@ -1297,7 +1298,7 @@ final class Network {
         String key = g.album, root = path, scope = cacheScope(key);
         Server current = server;
         int token = generation;
-        operationSheet("正在重命名目录");
+        operationSheet(tr(R.string.ui_renaming_folder));
         transfers().execute(() -> {
             String target;
             try {
@@ -1305,8 +1306,8 @@ final class Network {
                 target = current.renameFolder(root, directory, name);
             } catch (Exception failure) {
                 String error = failure instanceof java.nio.file.FileAlreadyExistsException
-                        ? "已有同名文件或目录" : failure instanceof IllegalArgumentException
-                        ? "服务器不支持此名称" : "改名结果未知，请刷新目录";
+                        ? tr(R.string.ui_file_or_folder_name_already_exists) : failure instanceof IllegalArgumentException
+                        ? tr(R.string.ui_name_unsupported_by_server) : tr(R.string.ui_rename_status_unknown_refresh_the_folder);
                 g.runOnUiThread(() -> finishFolder(token, old, null, error));
                 return;
             }
@@ -1317,7 +1318,7 @@ final class Network {
                 FolderPreview.renamed(g, scope, directory, target);
                 NetworkCover.folderRenamed(g, key, root, scope, directory, target);
             } finally {
-                g.runOnUiThread(() -> finishFolder(token, old, next, "目录已重命名"));
+                g.runOnUiThread(() -> finishFolder(token, old, next, tr(R.string.ui_folder_renamed)));
             }
         });
     }
@@ -1338,7 +1339,7 @@ final class Network {
         if (fileOperation != null || current == null || key == null || g.viewer == null
                 || g.viewer.m != item || !item.scope.equals(cacheScope(key))
                 || !g.albums.getOrDefault(key, List.of()).contains(item)) {
-            g.toast("请重新打开网络相册");
+            g.toast(tr(R.string.ui_reopen_the_network_album));
             return;
         }
         // 先释放视频播放器的文件句柄，避免 SMB 共享拒绝改名。
@@ -1346,7 +1347,7 @@ final class Network {
         g.viewer.close();
         scan = null;
         loadingAlbum = false;
-        fileProgress("正在重命名");
+        fileProgress(tr(R.string.ui_renaming));
         transfers().execute(() -> {
             if (token != generation || g.isDestroyed()) return;
             Server.Entry entry;
@@ -1384,10 +1385,10 @@ final class Network {
         fileOperation = null;
         if (error != null) {
             if (key.equals(g.album)) g.render();
-            if (error instanceof java.nio.file.FileAlreadyExistsException) g.toast("文件重名或原件已更改");
-            else if (error instanceof RemoteActions.Changed) g.toast("无法确认原件，请刷新相册");
-            else if (error instanceof IllegalArgumentException) g.toast("服务器不支持此名称");
-            else g.toast("改名结果未知，请刷新相册");
+            if (error instanceof java.nio.file.FileAlreadyExistsException) g.toast(tr(R.string.ui_name_in_use_or_original_changed));
+            else if (error instanceof RemoteActions.Changed) g.toast(tr(R.string.ui_cannot_verify_original_refresh_the_album));
+            else if (error instanceof IllegalArgumentException) g.toast(tr(R.string.ui_name_unsupported_by_server));
+            else g.toast(tr(R.string.ui_rename_status_unknown_refresh_the_album));
             return;
         }
         var files = new ArrayList<>(g.albums.getOrDefault(key, List.of()));
@@ -1395,7 +1396,7 @@ final class Network {
         if (index >= 0) files.set(index, next);
         g.albums.put(key, files);
         if (key.equals(g.album)) g.render();
-        g.toast("已重命名");
+        g.toast(tr(R.string.ui_rename_complete));
     }
 
 
@@ -1438,30 +1439,30 @@ final class Network {
         boolean batch = g.selection.active;
         if (fileOperation != null || current == null || key == null || !key.startsWith("net:")) return;
         if (!containsFiles(key, items)) {
-            g.toast("请重新打开网络相册");
+            g.toast(tr(R.string.ui_reopen_the_network_album));
             return;
         }
         Runnable remove = () -> {
             if (fileOperation != null || token != generation || !key.equals(g.album)) return;
             if (batch ? !items.equals(g.selection.snapshot())
                     : g.viewer == null || g.viewer.m != items.get(0)) {
-                if (encrypted) g.toast("已加密，所选内容有变，已保留服务器原件");
+                if (encrypted) g.toast(tr(R.string.ui_encrypted_selection_changed_so_server_originals));
                 return;
             }
             stopScanForRemoval();
             if (encrypted && g.viewer != null) g.viewer.close();
-            var message = fileProgress("正在删除服务器文件");
+            var message = fileProgress(tr(R.string.ui_deleting_server_files));
             transfers().execute(() -> deleteFiles(current, dir, key, token, items, message, encrypted, copied));
         };
-        String target = items.size() == 1 ? "「" + items.get(0).remote.substring(dir.length()) + "」" : "选中的 " + items.size() + " 项";
+        String target = items.size() == 1 ? tr(R.string.ui_quoted_name, items.get(0).remote.substring(dir.length())) : tr(R.string.ui_selected_items, items.size());
         String messageText = encrypted
-                ? target + "已加密。删除服务器原件后无法恢复，取消可保留两份。"
+                ? tr(R.string.ui_encrypted_deleting_server_originals_is_permanent, target)
                 : copied
-                ? target + "已复制到" + destination + "。\n删除原件后无法恢复，取消可保留两份。"
-                : target + "不会移入本机回收站，无法在应用内恢复。";
-        g.prompt("删除服务器原件？",
+                ? tr(R.string.ui_copied_before_delete, target, destination)
+                : tr(R.string.ui_these_files_will_bypass_local_trash, target);
+        g.dangerPrompt(tr(R.string.ui_delete_server_originals),
                 g.label(messageText, 16, false),
-                "彻底删除", () -> {
+                tr(R.string.ui_delete_permanently), () -> {
                     remove.run();
                     return true;
                 }, null);
@@ -1489,7 +1490,7 @@ final class Network {
             if (items.size() > 1 && (count == 1 || count == items.size() || count % 5 == 0))
                 g.runOnUiThread(() -> {
                     if (fileOperation != null && token == generation)
-                        message.setText("正在删除服务器文件  " + count + " / " + items.size());
+                        message.setText(tr(R.string.ui_delete_server_progress) + count + " / " + items.size());
                 });
         }
         // 先处理已成功的项目，即使用户切换目录或后续文件删除失败也不能漏掉。
@@ -1501,11 +1502,11 @@ final class Network {
             fileOperation = null;
             showRemoved(removed, key);
             if (encrypted) {
-                String summary = "已加密 " + items.size() + " 项，已删除服务器原件 " + removed.size() + " 项";
-                g.toast(result == null ? summary : summary + "。" + result);
+                String summary = tr(R.string.ui_encrypted) + items.size() + tr(R.string.ui_items_server_originals_deleted) + removed.size() + tr(R.string.ui_item_unit);
+                g.toast(result == null ? summary : summary + "\n" + result);
                 return;
             }
-            String count = "已删除 " + removed.size() + " 项";
+            String count = tr(R.string.ui_deleted) + removed.size() + tr(R.string.ui_item_unit);
             g.toast(result == null ? count : removed.isEmpty() ? result : count + "，" + result);
         });
     }

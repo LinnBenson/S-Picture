@@ -47,6 +47,7 @@ final class FrostedShell extends LinearLayout {
     }
 
     static int tint(boolean upper) {
+        if (AppTheme.dark) return upper ? 0xbd10151c : 0xc51c2530;
         return upper ? 0x70f8fbff : 0x80ffffff;
     }
 

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Handler;
@@ -51,7 +53,7 @@ final class LibraryUpdates {
                     .registerContentObserver(Uri.parse("content://media/"), true, observer);
             registered = true;
         } catch (SecurityException denied) {
-            gallery.toast("权限受限，无法跟踪媒体变化");
+            gallery.toast(tr(R.string.ui_limited_access_cannot_track_media_changes));
         }
     }
 

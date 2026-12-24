@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.Context;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -34,10 +36,10 @@ final class MediaDestination {
                 return Actions.copy(context.getContentResolver(), item, album, input, bytes, false, volume);
             } catch (IllegalArgumentException rejected) {
                 // 媒体库拒绝插入时尚未消费输入流，允许使用已授权的目录。
-                if (folder == null) throw new SecurityException("需要目录授权", rejected);
+                if (folder == null) throw new SecurityException(tr(R.string.ui_folder_access_required), rejected);
             }
         }
-        if (folder == null) throw new SecurityException("需要目录授权");
+        if (folder == null) throw new SecurityException(tr(R.string.ui_folder_access_required));
         return publish(context, item, album, volume, input, bytes, folder);
     }
 

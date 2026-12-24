@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.Context;
 import android.content.Intent;
 import android.content.UriPermission;
@@ -60,7 +62,7 @@ final class AlbumAccess {
 
     static Uri child(Uri folder, String name) {
         if (name.isEmpty() || name.contains("/") || name.contains("\\") || name.equals(".") || name.equals(".."))
-            throw new IllegalArgumentException("文件名无效");
+            throw new IllegalArgumentException(tr(R.string.ui_invalid_file_name));
         return DocumentsContract.buildDocumentUriUsingTree(folder,
                 DocumentsContract.getDocumentId(folder) + "/" + name);
     }
@@ -82,7 +84,7 @@ final class AlbumAccess {
                     REQUEST);
         } catch (RuntimeException unavailable) {
             g.directoryRequest = null;
-            g.toast("无法打开文件夹选择器");
+            g.toast(tr(R.string.ui_could_not_open_folder_picker));
         }
     }
 
@@ -92,13 +94,13 @@ final class AlbumAccess {
         if (request == null || data == null || data.getData() == null) return;
         Uri tree = data.getData();
         if (!matches(tree, id(request.volume(), request.path()))) {
-            g.toast("请选择 " + request.path() + " 或其上级目录");
+            g.toast(tr(R.string.ui_select) + request.path() + tr(R.string.ui_or_its_parent_folder));
             return;
         }
         try {
             g.getContentResolver().takePersistableUriPermission(tree, FLAGS);
         } catch (SecurityException denied) {
-            g.toast("未获得目录读写权限");
+            g.toast(tr(R.string.ui_read_and_write_access_not_granted));
             return;
         }
         request.granted().run();

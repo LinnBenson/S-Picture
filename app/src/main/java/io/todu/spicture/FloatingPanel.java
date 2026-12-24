@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.Color;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -40,7 +42,7 @@ final class FloatingPanel extends FrameLayout {
         gripParams.topMargin = g.dp(10);
         chrome.addView(grip, gripParams);
 
-        var dismiss = g.button(R.drawable.ic_close, "关闭悬浮窗", close);
+        var dismiss = g.button(R.drawable.ic_close, tr(R.string.ui_close_floating_window), close);
         g.tint(dismiss, Color.WHITE);
         dismiss.setBackground(new android.graphics.drawable.InsetDrawable(
                 g.shape(0x99000000, 13), g.dp(9)));
@@ -53,10 +55,10 @@ final class FloatingPanel extends FrameLayout {
         bar.setBackground(Playback.controlShade());
         chrome.addView(bar, new LayoutParams(-1, g.dp(106), Gravity.BOTTOM));
 
-        var handle = g.button(R.drawable.ic_resize_corner, "调整悬浮窗大小", this::cycleSize);
+        var handle = g.button(R.drawable.ic_resize_corner, tr(R.string.ui_resize_floating_window), this::cycleSize);
         handle.setOnTouchListener((v, event) -> gesture(event, true));
         chrome.addView(handle, new LayoutParams(g.dp(46), g.dp(46), Gravity.BOTTOM | Gravity.RIGHT));
-        setContentDescription("显示或隐藏播放控件");
+        setContentDescription(tr(R.string.ui_show_or_hide_controls));
         g.taps.bind(this, v -> chrome.setVisibility(chrome.getVisibility() == VISIBLE ? INVISIBLE : VISIBLE));
     }
 

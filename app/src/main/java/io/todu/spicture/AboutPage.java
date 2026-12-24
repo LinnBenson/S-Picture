@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 import static io.todu.spicture.Screen.*;
 
@@ -27,15 +28,15 @@ final class AboutPage {
         content.addView(identity, -1, -2);
         addIdentity(identity);
         var info = card(content);
-        row(info, R.drawable.ic_lock, "隐私政策", "",
-                () -> AboutDocument.show(g, "隐私政策", "about/privacy.txt"));
-        row(info, R.drawable.ic_edit, "用户协议", "",
-                () -> AboutDocument.show(g, "用户协议", "about/terms.txt"));
-        row(info, R.drawable.ic_file, "第三方许可", "", this::licenses);
-        row(info, R.drawable.ic_backup_inbox, "联系开发者", "GitHub Issues", () -> open(ISSUES));
+        row(info, R.drawable.ic_lock, tr(R.string.ui_privacy_policy), "",
+                () -> AboutDocument.show(g, tr(R.string.ui_privacy_policy), "about/privacy.txt"));
+        row(info, R.drawable.ic_edit, tr(R.string.ui_terms_of_use), "",
+                () -> AboutDocument.show(g, tr(R.string.ui_terms_of_use), "about/terms.txt"));
+        row(info, R.drawable.ic_file, tr(R.string.ui_third_party_licenses), "", this::licenses);
+        row(info, R.drawable.ic_backup_inbox, tr(R.string.ui_contact_developer), "GitHub Issues", () -> open(ISSUES));
         var links = card(content);
-        row(links, R.drawable.ic_code, "项目源码", "GitHub", () -> open(SOURCE));
-        row(links, R.drawable.ic_file, "开源协议", "Apache-2.0",
+        row(links, R.drawable.ic_code, tr(R.string.ui_source_code), "GitHub", () -> open(SOURCE));
+        row(links, R.drawable.ic_file, tr(R.string.ui_license), "Apache-2.0",
                 () -> AboutDocument.show(g, "Apache-2.0", "licenses/apache-2.0.txt"));
         credit(card(content));
     }
@@ -52,14 +53,14 @@ final class AboutPage {
         params.setMargins(0, g.dp(20), 0, g.dp(16));
         group.addView(tile, params);
         group.addView(g.label("S Picture", 30, true), -2, -2);
-        var version = g.label("版本 " + BuildConfig.VERSION_NAME, 13, false);
+        var version = g.label(tr(R.string.ui_version) + BuildConfig.VERSION_NAME, 13, false);
         version.setTextColor(BLUE);
         version.setBackground(g.shape(ACTIVE, 20));
         g.pad(version, 14, 7);
         var chip = new LinearLayout.LayoutParams(-2, -2);
         chip.topMargin = g.dp(10);
         group.addView(version, chip);
-        var intro = g.label("浏览和管理本机与网络相册", 14, false);
+        var intro = g.label(tr(R.string.ui_browse_and_manage_local_and_network), 14, false);
         intro.setTextColor(MUTED);
         intro.setGravity(CENTER);
         intro.setPadding(0, g.dp(16), 0, g.dp(32));
@@ -68,7 +69,7 @@ final class AboutPage {
 
     private LinearLayout card(LinearLayout parent) {
         var card = g.box(true);
-        card.setBackground(g.shape(Color.WHITE, CARD_RADIUS));
+        card.setBackground(g.shape(Screen.SURFACE, CARD_RADIUS));
         var params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = g.dp(16);
         parent.addView(card, params);
@@ -104,13 +105,13 @@ final class AboutPage {
         try {
             g.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (ActivityNotFoundException e) {
-            g.toast("未找到浏览器");
+            g.toast(tr(R.string.ui_no_browser_found));
         }
     }
 
     private void licenses() {
         var dialog = g.sheet();
-        var body = g.sheetBody(dialog, "第三方许可");
+        var body = g.sheetBody(dialog, tr(R.string.ui_third_party_licenses));
         var list = card(body);
         license(list, "AndroidX · Media3 · ExifInterface · RecyclerView · HeifWriter", "Apache-2.0", "apache-2.0");
         license(list, "Material Components · Tink · APNG · JXL Coder", "Apache-2.0", "apache-2.0");
@@ -119,7 +120,7 @@ final class AboutPage {
         license(list, "jcifs-ng", "LGPL-2.1", "jcifs-ng");
         license(list, "JSch · JZlib · jBCrypt", "BSD · ISC", "jsch");
         license(list, "LibVLC 3.7.8", "VideoLAN", "libvlc");
-        license(list, "LibVLC 许可", "LGPL-2.1", "libvlc-LGPL-2.1");
+        license(list, tr(R.string.ui_libvlc_license), "LGPL-2.1", "libvlc-LGPL-2.1");
         license(list, "JXL Coder", "BSD-3-Clause", "jxl-coder");
         license(list, "libjxl", "BSD-3-Clause", "libjxl");
         license(list, "Brotli", "MIT", "brotli");
@@ -140,6 +141,7 @@ final class AboutPage {
         card.setMinimumHeight(g.dp(62));
         var brand = new ImageView(g);
         g.icon(brand, R.drawable.todu);
+        if (AppTheme.dark) g.tint(brand, INK);
         brand.setContentDescription("Todu.io");
         card.addView(brand, g.dp(76), g.dp(18));
         var line = new View(g);
@@ -147,7 +149,7 @@ final class AboutPage {
         var params = new LinearLayout.LayoutParams(g.dp(1), g.dp(16));
         params.setMargins(g.dp(14), 0, g.dp(14), 0);
         card.addView(line, params);
-        var text = g.label("开源支持", 14, false);
+        var text = g.label(tr(R.string.ui_open_source_projects), 14, false);
         text.setTextColor(MUTED);
         card.addView(text);
     }

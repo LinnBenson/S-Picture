@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Set;
@@ -47,15 +49,15 @@ final class AlbumPreviews {
     void confirmClear(String key, String path) {
         String scope = g.net.cacheScope(key);
         int token = g.net.generation;
-        String range = path == null ? "清除「" + g.title(key) + "」及子目录的缩略图"
-                : "仅清除「" + AlbumFolders.name(path) + "」内的缩略图，不含子目录";
-        g.prompt("清除缩略图缓存？", g.label(range + "。\n原文件和封面设置会保留。",
-                16, false), "清除", () -> {
+        String range = path == null ? tr(R.string.ui_clear_thumbnails_in) + g.title(key) + tr(R.string.ui_and_its_subfolders)
+                : tr(R.string.ui_clear_thumbnails_only_in) + AlbumFolders.name(path) + tr(R.string.ui_excluding_subfolders);
+        g.dangerPrompt(tr(R.string.ui_clear_cached_thumbnails), g.label(range + tr(R.string.ui_clear_thumbnails_note),
+                16, false), tr(R.string.ui_clear), () -> {
             if (path != null && (token != g.net.generation || !key.equals(g.album))) return true;
             if (!scope.equals(g.net.cacheScope(key))) return true;
             // 清理单个目录时不打断整本相册的生成任务。
             if (path != null && active(key)) {
-                g.toast("请先停止生成相册缩略图");
+                g.toast(tr(R.string.ui_stop_generating_thumbnails_first));
                 return true;
             }
             if (!clearing.add(key)) return true;
@@ -69,12 +71,12 @@ final class AlbumPreviews {
                     if (result != null && path != null && token == g.net.generation && key.equals(g.album)
                             && g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, null);
                     if (!g.foreground()) return;
-                    if (result == null) g.toast("无法读取目录，未清除缩略图");
+                    if (result == null) g.toast(tr(R.string.ui_cannot_read_folder_no_thumbnails_cleared));
                     else if (result.failed() > 0)
-                        g.toast("已清除 " + result.deleted() + " 张，失败 " + result.failed() + " 张");
+                        g.toast(tr(R.string.ui_cleared) + result.deleted() + tr(R.string.ui_failed_photos) + result.failed() + tr(R.string.ui_photo_unit));
                     else if (result.deleted() == 0)
-                        g.toast("没有可清除的缩略图缓存");
-                    else g.toast("已清除 " + result.deleted() + " 张缩略图");
+                        g.toast(tr(R.string.ui_no_cached_thumbnails));
+                    else g.toast(tr(R.string.ui_cleared) + result.deleted() + tr(R.string.ui_thumbnails));
                 });
             });
             return true;
@@ -100,7 +102,7 @@ final class AlbumPreviews {
 
     void start(String key) {
         if (clearing.contains(key)) {
-            g.toast("正在清除缩略图缓存");
+            g.toast(tr(R.string.ui_clearing_thumbnails));
             return;
         }
         for (var album : SavedConnection.destinations(g)) {
@@ -109,22 +111,22 @@ final class AlbumPreviews {
             else g.security.prompt(key, () -> promptLogin(album));
             return;
         }
-        g.toast("无法读取相册配置");
+        g.toast(tr(R.string.ui_could_not_read_album_settings));
     }
 
     private void promptLogin(SavedConnection album) {
-        g.net.keys.prompt(album.key(), album.label(g), "生成缩略图", login -> enqueue(album, login));
+        g.net.keys.prompt(album.key(), album.label(g), tr(R.string.ui_generate_thumbnails), login -> enqueue(album, login));
     }
 
     private void enqueue(SavedConnection album, NetworkLogin login) {
         if (clearing.contains(album.key()) || active(album.key()) || g.album != null || g.viewer != null || g.isDestroyed()) return;
         if (!PreviewService.begin(g, this)) {
-            g.toast("无法启动后台任务");
+            g.toast(tr(R.string.ui_could_not_start_background_task));
             return;
         }
         var task = new AlbumPreviewRun(g, album);
         task.work = new FutureTask<>(() -> {
-            String message = "生成缩略图失败";
+            String message = tr(R.string.ui_could_not_generate_thumbnails);
             try {
                 message = task.generate(login);
             } finally {

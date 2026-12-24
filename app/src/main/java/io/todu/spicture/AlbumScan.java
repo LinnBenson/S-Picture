@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.Context;
 import android.content.Intent;
 import android.media.MediaScannerConnection;
@@ -27,7 +29,7 @@ final class AlbumScan {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             gallery.startActivityForResult(intent, PICK_DIRECTORY);
         } catch (RuntimeException unavailable) {
-            gallery.toast("无法打开目录选择器");
+            gallery.toast(tr(R.string.ui_picker_unavailable));
         }
     }
 
@@ -81,7 +83,7 @@ final class AlbumScan {
                     });
                     main.postDelayed(finish, 8000);
                     if (manual) main.post(() -> {
-                        if (!gallery.isDestroyed()) gallery.toast("已通知系统扫描");
+                        if (!gallery.isDestroyed()) gallery.toast(tr(R.string.ui_requested_a_media_scan));
                     });
                     return;
                 }
@@ -89,7 +91,7 @@ final class AlbumScan {
                 // 存储卡卸载或系统拒绝扫描时仍刷新媒体库。
             }
             if (manual) main.post(() -> {
-                if (!gallery.isDestroyed()) gallery.toast("无法扫描，请选择本机存储目录");
+                if (!gallery.isDestroyed()) gallery.toast(tr(R.string.ui_select_a_local_folder_to_scan));
             });
             else main.post(finish);
         });

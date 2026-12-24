@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.widget.*;
@@ -44,7 +46,7 @@ final class VaultTransfer {
                 var target = destination.match(item);
                 if (target == null || g.prefs.contains(AlbumPasswords.slot(target.key()))
                         || !prompted.add(target.key())) continue;
-                g.net.keys.prompt(target.key(), target.label(g), "连接", login -> {
+                g.net.keys.prompt(target.key(), target.label(g), tr(R.string.ui_connect), login -> {
                     destination.login(target.key(), login);
                     start();
                 });
@@ -52,7 +54,7 @@ final class VaultTransfer {
             }
         }
         g.vault.busy = true;
-        var body = g.sheetBody(sheet, restore ? "正在还原" : "正在加密");
+        var body = g.sheetBody(sheet, restore ? tr(R.string.ui_restore_active) : tr(R.string.ui_encrypting));
         g.pad(label, 20, 8);
         body.addView(label, -1, -2);
         g.pad(bar, 20, 0);
@@ -80,7 +82,7 @@ final class VaultTransfer {
         g.runOnUiThread(() -> {
             if (!sheet.isShowing()) return;
             label.setText((index + 1) + " / " + items.size() + "   "
-                    + (value > 100 ? "校验 " + (value - 100) : value) + "%");
+                    + (value > 100 ? tr(R.string.ui_verify_progress) + (value - 100) : value) + "%");
             bar.setProgress(progress);
         });
     }
@@ -174,27 +176,27 @@ final class VaultTransfer {
                 }
                 g.reload();
             }
-            g.toast((success ? "" : "还原中断，") + "已还原 " + completed + " 项"
-                    + (fallback > 0 ? "，其中 " + fallback + " 项保存到 " + VaultStore.FALLBACK : ""));
+            g.toast((success ? "" : tr(R.string.ui_restore_interrupted)) + tr(R.string.ui_restore_complete_prefix) + completed + tr(R.string.ui_item_unit)
+                    + (fallback > 0 ? tr(R.string.ui_including) + fallback + tr(R.string.ui_saved_to) + VaultStore.FALLBACK : ""));
             return;
         }
         if (!success || !visible || cancelled || (album.isEmpty() && !g.foreground())) {
-            String reason = cancelled ? "已取消" : originalDenied ? "需允许读取照片位置才能保留完整原件" : "加密或校验未完成";
-            g.toast(reason + (completed > 0 ? "，已加密 " + completed + " 项" : "") + "，原件已保留");
+            String reason = cancelled ? tr(R.string.ui_canceled) : originalDenied ? tr(R.string.ui_allow_photo_location_access_to_keep) : tr(R.string.ui_encryption_or_verification_incomplete);
+            g.toast(reason + (completed > 0 ? tr(R.string.ui_encrypted_suffix) + completed + tr(R.string.ui_item_unit) : "") + tr(R.string.ui_originals_kept));
             return;
         }
         if (!album.isEmpty()) {
             if (g.foreground() && source == g.net.server && album.equals(g.album)
                     && data.equals(g.prefs.getString(album, null)))
                 g.net.confirmEncryptedSourceDeletion(items);
-            else g.toast("已加密，服务器原件已保留");
+            else g.toast(tr(R.string.ui_encrypted_server_originals_kept));
             return;
         }
         try {
             var uris = new ArrayList<Uri>();
             for (var item : items) uris.add(item.uri);
             var request = MediaStore.createDeleteRequest(g.getContentResolver(), uris);
-            g.toast("已加密");
+            g.toast(tr(R.string.ui_encrypted_status));
             new Actions(g, items.get(0)).confirm(request, () -> {
                 g.discardLocal(items);
                 g.selection.clear();
@@ -202,7 +204,7 @@ final class VaultTransfer {
                 g.reload();
             });
         } catch (RuntimeException error) {
-            g.toast("已加密，本机原件已保留");
+            g.toast(tr(R.string.ui_encrypted_local_originals_kept));
         }
     }
 }

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.*;
 import android.net.Uri;
 import android.provider.MediaStore;
@@ -62,7 +64,7 @@ final class BackupMedia {
         }
         try (var rows = context.getContentResolver().query(MediaStore.Files.getContentUri(volume),
                 new String[]{"relative_path", "_id", "generation_modified"}, args, run.query)) {
-            if (rows == null) throw new IllegalStateException("媒体库查询失败");
+            if (rows == null) throw new IllegalStateException(tr(R.string.ui_media_query_failed));
             while (rows.moveToNext()) {
                 if (run.getAsBoolean()) return;
                 String path = rows.getString(0);

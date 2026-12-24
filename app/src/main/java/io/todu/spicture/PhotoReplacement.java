@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.Activity;
 import android.net.Uri;
 import android.provider.MediaStore;
@@ -25,7 +27,7 @@ final class PhotoReplacement implements Transformer.Listener {
     private final NetworkPhotoReplace network;
     private volatile boolean cancelled;
     private boolean working, waiting;
-    private String stage = "创建原片备份失败";
+    private String stage = tr(R.string.ui_could_not_back_up_original);
     private ReplacementFiles files;
     private Transformer transformer;
 
@@ -49,7 +51,7 @@ final class PhotoReplacement implements Transformer.Listener {
     }
 
     private void transcode() {
-        stage = "实况视频转码启动失败";
+        stage = tr(R.string.ui_cannot_start_motion_video_conversion);
         var effects = new ArrayList<Effect>(2);
         // 裁切框基于转正后的画面。编辑器顺时针为正，Media3 逆时针为正。
         if (edit.turns != 0) {
@@ -77,13 +79,13 @@ final class PhotoReplacement implements Transformer.Listener {
     @Override
     public void onError(Composition composition, ExportResult result, ExportException error) {
         transformer = null;
-        if (!cancelled) fail("实况视频转码失败（" + error.errorCode + "）");
+        if (!cancelled) fail(tr(R.string.ui_motion_video_conversion_failed, error.errorCode));
     }
 
     private void request() {
         if (network != null) {
             if (!staticOnly || !network.current()) {
-                fail("网络相册已变化");
+                fail(tr(R.string.ui_network_album_changed));
                 return;
             }
             background(() -> network.write(files, () -> cancelled), () -> {
@@ -93,7 +95,7 @@ final class PhotoReplacement implements Transformer.Listener {
             });
             return;
         }
-        stage = "无法请求修改权限";
+        stage = tr(R.string.ui_cannot_request_edit_access);
         try {
             var write = MediaStore.createWriteRequest(g.getContentResolver(), List.of(item.uri));
             waiting = true;
@@ -108,7 +110,7 @@ final class PhotoReplacement implements Transformer.Listener {
         waiting = false;
         if (result != Activity.RESULT_OK) {
             cancel();
-            editor.failed("已取消保存");
+            editor.failed(tr(R.string.ui_save_canceled));
             return;
         }
         background(files::replace, () -> {
@@ -128,14 +130,14 @@ final class PhotoReplacement implements Transformer.Listener {
             try {
                 task.run();
             } catch (PhotoMetadata.Mismatch mismatch) {
-                reason = "拍摄信息不一致（" + mismatch.tag + "）";
+                reason = tr(R.string.ui_metadata_mismatch, mismatch.tag);
             } catch (EditedPhoto.ImageTooLarge e) {
-                reason = "原图尺寸过大";
+                reason = tr(R.string.ui_image_too_large);
             } catch (OutOfMemoryError e) {
-                reason = "内存不足，无法保存";
+                reason = tr(R.string.ui_not_enough_memory_to_save);
             } catch (Exception e) {
                 reason = files == null ? stage : files.failure;
-                if (e instanceof SecurityException) reason = "没有原片读写权限";
+                if (e instanceof SecurityException) reason = tr(R.string.ui_no_read_or_write_access_to);
             }
             String failure = reason;
             g.runOnUiThread(() -> {
@@ -162,9 +164,9 @@ final class PhotoReplacement implements Transformer.Listener {
         boolean unverified = files != null && files.originalUnverified;
         cancel();
         if (network != null && network.warning() != null) editor.failed(network.warning());
-        else if (recovery) editor.failed("原片恢复失败，备份已保留在应用内");
-        else if (unverified) editor.failed("原片已更改或无法读取，请重新打开");
-        else editor.replacementFailed(reason + "，原片已保留");
+        else if (recovery) editor.failed(tr(R.string.ui_restore_failed_backup_kept_in_the));
+        else if (unverified) editor.failed(tr(R.string.ui_original_changed_or_unavailable_reopen_it));
+        else editor.replacementFailed(reason + tr(R.string.ui_original_kept));
     }
 
     void cancel() {

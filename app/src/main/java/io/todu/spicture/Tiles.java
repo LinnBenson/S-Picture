@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.app.*;
@@ -63,7 +64,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
     Tiles(Gallery g) {
         this.g = g;
         tileBorder.setStyle(Paint.Style.STROKE);
-        tileBorder.setColor(0x1f000000);
+        tileBorder.setColor(AppTheme.color(0x1f000000, 0x20ffffff));
         tileBorder.setStrokeWidth(Math.max(1f, g.getResources().getDisplayMetrics().density * .5f));
         // 配置回调到达时资源已经更新，旧网格的尺寸要在创建时记录。
         windowWidth = g.width();
@@ -273,10 +274,10 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         int cell = Math.max(1, g.dp(7));
         int side = cell * 2;
         Bitmap tile = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
-        tile.eraseColor(0xfff8f9fb);
+        tile.eraseColor(AppTheme.color(0xfff8f9fb, 0xff293543));
         Canvas canvas = new Canvas(tile);
         Paint paint = new Paint();
-        paint.setColor(0xffccd3dc);
+        paint.setColor(AppTheme.color(0xffccd3dc, 0xff405165));
         canvas.drawRect(0, 0, cell, cell, paint);
         canvas.drawRect(cell, cell, side, side, paint);
         transparency = new Paint();
@@ -426,7 +427,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             placeholder = g.box(true);
             placeholder.setGravity(CENTER);
             fileIcon = new ImageView(g);
-            g.tint(fileIcon, 0xff56799c);
+            g.tint(fileIcon, AppTheme.color(0xff56799c, 0xff9dcdff));
             fileIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             g.pad(fileIcon, 22, 10);
             placeholder.addView(fileIcon, g.dp(72), g.dp(48));
@@ -518,7 +519,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
         private void iconColor(int accent) {
             ((GradientDrawable) image.getBackground()).setColor(
-                    androidx.core.graphics.ColorUtils.blendARGB(Color.WHITE, accent, .22f));
+                    androidx.core.graphics.ColorUtils.blendARGB(Screen.SURFACE, accent, .22f));
             g.tint(badge, accent);
         }
 
@@ -624,7 +625,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             manualOrder.trackGrip(this, lines);
             lines.setOnLongClickListener(v -> manualOrder.start(this, drag));
             androidx.core.view.ViewCompat.addAccessibilityAction(
-                    lines, "移动相册", (view, args) -> {
+                    lines, tr(R.string.ui_move_album), (view, args) -> {
                         manualOrder.moveByMenu(getBindingAdapterPosition());
                         return true;
                     });
@@ -682,6 +683,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         }
         if (h.check == null) {
             h.check = new ImageView(g);
+            g.tint(h.check, Screen.ON_ACCENT);
             g.pad(h.check, 3, 3);
             var params = new FrameLayout.LayoutParams(g.dp(23), g.dp(23), TOP | END);
             params.setMargins(0, g.dp(6), g.dp(6), 0);
@@ -736,7 +738,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                         .override(com.bumptech.glide.request.target.Target.SIZE_ORIGINAL)
                         .dontTransform().into(h.image);
             }
-            h.tile.setContentDescription("子相册，" + item.text);
+            h.tile.setContentDescription(tr(R.string.ui_subalbum) + item.text);
             mark(h, pos);
             g.taps.bind(h.tile, v -> g.net.openFolder(item.key));
             g.taps.longClick(h.tile, v -> {
@@ -810,8 +812,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 g.icon(h.badge, id);
                 // 按类别重新绑定底色和图标色，避免复用卡片时串色。
                 int accent = switch (key) {
-                    case "已删除" -> 0xffac4037;
-                    case VaultStore.TITLE -> 0xff6744a2;
+                    case "已删除" -> AppTheme.color(0xffac4037, 0xffffa5ac);
+                    case VaultStore.TITLE -> AppTheme.color(0xff6744a2, 0xffc8abff);
                     default -> Screen.BLUE;
                 };
                 h.iconColor(accent);
@@ -825,8 +827,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 h.badge.setBackground(blank ? null : g.shape(0xa0162432, 12));
                 g.tint(h.badge, blank ? Screen.BLUE : Color.WHITE);
             }
-            String summary = VaultStore.TITLE.equals(key) ? "已保护" : remote ? "网络相册"
-                    : key.equals("更多") ? hiddenCount + " 个相册" : list.size() + " 项";
+            String summary = VaultStore.TITLE.equals(key) ? tr(R.string.ui_protected) : remote ? tr(R.string.ui_network_album)
+                    : key.equals("更多") ? tr(R.string.ui_album_count, hiddenCount) : tr(R.string.ui_item_count, list.size());
             boolean backed = !remote && !utility && Backup.albums(g.prefs).contains(key);
             if (backed && h.backup == null) h.backup = new BackupCaption(g.prefs, h.count);
             if (h.backup != null) h.backup.bind(backed ? key : null, summary);
@@ -840,7 +842,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                             g.security.access(key, () -> {
                                 // 收藏等特殊相册不提供目录改名、隐藏或加锁操作。
                                 if (remote || key.contains("/")) g.options(key);
-                                else g.choose(g.title(key), new String[]{"还原封面"},
+                                else g.choose(g.title(key), new String[]{tr(R.string.ui_restore_cover)},
                                         g.menuIcons(R.drawable.ic_restore),
                                         ignored -> AlbumCovers.resetLocal(g, key));
                             });

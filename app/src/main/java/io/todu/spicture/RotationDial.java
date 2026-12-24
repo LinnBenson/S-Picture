@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -27,7 +29,7 @@ final class RotationDial extends SeekBar {
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTextSize(14 * unit);
         paint.setStrokeCap(Paint.Cap.ROUND);
-        setContentDescription("微调旋转，点按角度归零");
+        setContentDescription(tr(R.string.ui_fine_rotation_tap_angle_to_reset));
         setBackground(null);
         setThumb(null);
         setPadding(0, 0, 0, 0);

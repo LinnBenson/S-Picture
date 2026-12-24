@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.widget.TextView;
@@ -25,7 +27,7 @@ final class AlbumTransfer {
     private final TextView status, phase;
     private final ProgressBar progress;
     private volatile boolean cancelled;
-    private String targetLabel = "本机";
+    private String targetLabel = tr(R.string.ui_this_device);
     private int completed, displayed = -1;
     private volatile TransferBatch active;
     private final Server source;
@@ -72,7 +74,7 @@ final class AlbumTransfer {
             Runnable start = () -> {
                 Uri folder = new AlbumAccess(g).folder(disk, path);
                 if (folder != null) toFolder(folder);
-                else g.toast("请重新授权目录");
+                else g.toast(tr(R.string.ui_grant_folder_access_again));
             };
             Uri granted = new AlbumAccess(g).folder(disk, path);
             if (granted != null) toFolder(granted);
@@ -84,7 +86,7 @@ final class AlbumTransfer {
             g.startActivityForResult(AlbumAccess.picker(null, null), PICK_FOLDER);
         } catch (RuntimeException error) {
             g.folderTransfer = null;
-            g.toast("无法打开文件夹选择器");
+            g.toast(tr(R.string.ui_could_not_open_folder_picker));
         }
     }
 
@@ -92,11 +94,11 @@ final class AlbumTransfer {
         // 系统选目录期间页面可能重建，避免把旧选择交给新的相册连接。
         if (!(g instanceof ShareReceiver) && (g.selection.active ? !items.equals(g.selection.snapshot())
                 : g.viewer == null || items.size() != 1 || g.viewer.m != items.get(0))) {
-            g.toast("所选内容已变更，请重新选择");
+            g.toast(tr(R.string.ui_selection_changed_select_again));
             return;
         }
         tree = uri;
-        targetLabel = "所选文件夹";
+        targetLabel = tr(R.string.ui_selected_folder);
         start(null, null);
     }
 
@@ -108,7 +110,7 @@ final class AlbumTransfer {
             if (move && (same || album.key().equals(sourceKey))
                     && items.stream().anyMatch(m -> path.equals(m.path))) {
                 release(server);
-                g.toast("请选择其他目录");
+                g.toast(tr(R.string.ui_select_a_different_folder));
                 return;
             }
             if (browseServer) targetLabel = "「" + server.host() + path + "」";
@@ -119,8 +121,8 @@ final class AlbumTransfer {
                 return;
             }
             // 此时尚未产生副本，取消确认只需关闭目标连接。
-            String text = "将 " + items.size() + " 项移到「" + server.host() + path + "」？";
-            g.prompt("移动", g.label(text, 16, false), "移动", () -> {
+            String text = tr(R.string.ui_confirm_remote_move, items.size(), server.host() + path);
+            g.prompt(tr(R.string.ui_move_action), g.label(text, 16, false), tr(R.string.ui_move_action), () -> {
                 start(path, server);
                 return true;
             }, () -> release(server));
@@ -136,7 +138,7 @@ final class AlbumTransfer {
         if (path != null && !(g instanceof ShareReceiver)) {
             var album = g.albums.get(path);
             if (album == null || album.isEmpty()) {
-                g.toast("目标相册已变更，请重新选择");
+                g.toast(tr(R.string.ui_destination_changed_select_again));
                 return;
             }
             targetVolume = MediaStore.getVolumeName(album.get(0).uri);
@@ -159,7 +161,7 @@ final class AlbumTransfer {
     void moveLocal(String path, Runnable done) {
         var body = g.box(true);
         status.setText(items.get(0).name);
-        phase.setText("正在移动");
+        phase.setText(tr(R.string.ui_moving));
         addProgress(body);
         dialog.setCancelable(false);
         dialog.getBehavior().setDraggable(false);
@@ -185,7 +187,7 @@ final class AlbumTransfer {
             g.runOnUiThread(() -> {
                 dialog.dismiss();
                 if (g.isDestroyed()) return;
-                if (completed < items.size()) g.toast("移动中断，已完成 " + completed + " 项");
+                if (completed < items.size()) g.toast(tr(R.string.ui_move_interrupted_completed) + completed + tr(R.string.ui_item_unit));
                 if (completed > 0) {
                     g.selection.clear();
                     done.run();
@@ -205,7 +207,7 @@ final class AlbumTransfer {
             }
             progress.setIndeterminate(false);
             progress.setProgress(overall);
-            phase.setText((move ? "正在移动 " : "正在复制 ") + percent + "%");
+            phase.setText((move ? tr(R.string.ui_moving_progress) : tr(R.string.ui_copying)) + percent + "%");
         });
     }
 
@@ -215,19 +217,19 @@ final class AlbumTransfer {
                 || (g.selection.active ? !items.equals(g.selection.snapshot())
                     : g.viewer == null || g.viewer.m != items.get(0)))) {
             if (target != null) release(target);
-            g.toast("所选内容已变更，请重新选择");
+            g.toast(tr(R.string.ui_selection_changed_select_again));
             return;
         }
         if (direct && move) g.net.stopScanForRemoval();
-        var body = g.sheetBody(dialog, move ? "正在移动" : "正在复制");
-        status.setText("准备中");
+        var body = g.sheetBody(dialog, move ? tr(R.string.ui_moving) : tr(R.string.ui_copying_status));
+        status.setText(tr(R.string.ui_preparing));
         addProgress(body);
         dialog.setOnCancelListener(d -> {
             cancelled = true;
             var batch = active;
             if (batch != null) batch.abort();
             if (target != null) target.abortTransfer();
-            if (!direct || !move || relaying) g.toast("已取消，原件和副本均已保留");
+            if (!direct || !move || relaying) g.toast(tr(R.string.ui_canceled_both_copies_were_kept));
         });
         var viewer = fromNetwork ? g.viewer : null;
         dialog.setOnDismissListener(d -> {
@@ -365,9 +367,9 @@ final class AlbumTransfer {
         if (move && direct && !relaying) {
             dialog.dismiss();
             g.net.showRemoved(moved, sourceKey);
-            String count = moved.isEmpty() ? (cancelled ? "已取消" : "移动未完成")
-                    : "已移动 " + moved.size() + " 项";
-            if (error != null || cancelled) count += "，请刷新目录确认";
+            String count = moved.isEmpty() ? (cancelled ? tr(R.string.ui_canceled) : tr(R.string.ui_move_incomplete))
+                    : tr(R.string.ui_moved) + moved.size() + tr(R.string.ui_item_unit);
+            if (error != null || cancelled) count += tr(R.string.ui_refresh_the_folder_to_check);
             g.toast(count);
             return;
         }
@@ -378,12 +380,12 @@ final class AlbumTransfer {
         dialog.dismiss();
         if (fromNetwork && !upload && completed > 0) g.reload();
         if (cancelled || error != null || completed != items.size()) {
-            String reason = cancelled ? "已取消" : "传输失败";
-            g.toast(reason + (completed > 0 ? "，已复制 " + completed + " 项" : "") + "，原件已保留");
+            String reason = cancelled ? tr(R.string.ui_canceled) : tr(R.string.ui_transfer_failed);
+            g.toast(reason + (completed > 0 ? tr(R.string.ui_copied) + completed + tr(R.string.ui_item_unit) : "") + tr(R.string.ui_originals_kept));
             return;
         }
         if (!move) {
-            g.toast("已复制 " + completed + " 项");
+            g.toast(tr(R.string.ui_copied_prefix) + completed + tr(R.string.ui_item_unit));
             if (g.selection.active) g.finishSelection();
             if (!upload && !fromNetwork) new Actions(g, items.get(0)).refresh();
         } else if (!fromNetwork) {
@@ -398,7 +400,7 @@ final class AlbumTransfer {
         for (var item : items) uris.add(item.uri);
         try {
             var request = MediaStore.createTrashRequest(g.getContentResolver(), uris, true);
-            g.toast("已复制到" + targetLabel + "，请确认将本机原件移入回收站");
+            g.toast(tr(R.string.ui_copied_to) + targetLabel + tr(R.string.ui_confirm_moving_local_originals_to_trash));
             new Actions(g, items.get(0)).confirm(request, () -> {
                 g.discardLocal(items);
                 g.selection.clear();
@@ -406,7 +408,7 @@ final class AlbumTransfer {
                 g.reload();
             });
         } catch (RuntimeException failure) {
-            g.toast("已复制到" + targetLabel + "，本机原件已保留");
+            g.toast(tr(R.string.ui_copied_to) + targetLabel + tr(R.string.ui_local_originals_kept));
         }
     }
 }

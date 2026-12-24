@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.hardware.biometrics.BiometricManager;
@@ -49,14 +51,14 @@ final class AlbumSecurity {
             return;
         }
         boolean bio = prefs.getBoolean(BIO, false);
-        g.choose("安全保护", new String[]{"修改密码", bio ? "关闭指纹认证" : "开启指纹认证",
-                "关闭安全保护"},
+        g.choose(tr(R.string.ui_album_security), new String[]{tr(R.string.ui_change_password), bio ? tr(R.string.ui_disable_fingerprint_unlock) : tr(R.string.ui_enable_fingerprint_unlock),
+                tr(R.string.ui_turn_off_protection)},
                 g.menuIcons(R.drawable.ic_key, R.drawable.ic_fingerprint, R.drawable.ic_unlock), null, 0, 2, i -> verify(() -> {
             if (i == 0) setup(g::render);
             else if (i == 1) {
                 if (bio) setBio(false);
                 else if (available()) biometric(() -> setBio(true), null);
-                else g.toast("请先在系统中录入指纹");
+                else g.toast(tr(R.string.ui_add_a_fingerprint_in_system_settings));
             } else confirmDisable();
         }));
     }
@@ -68,11 +70,11 @@ final class AlbumSecurity {
 
     private void confirmDisable() {
         if (g.vault.busy || VaultStore.occupied(g)) {
-            g.toast("请先还原加密相册中的文件");
+            g.toast(tr(R.string.ui_restore_encrypted_files_first));
             return;
         }
-        dialog = g.prompt("关闭安全保护？", g.label("打开上锁的相册和“已删除”时不再验证身份。", 16, false),
-                "关闭保护", () -> {
+        dialog = g.dangerPrompt(tr(R.string.ui_disable_security_question), g.label(tr(R.string.ui_locked_albums_and_recently_deleted_will), 16, false),
+                tr(R.string.ui_disable_security_action), () -> {
                     VaultBackup.disable(g);
                     prefs.edit().clear().apply();
                     keys = Set.of();
@@ -138,9 +140,9 @@ final class AlbumSecurity {
     private void biometric(Runnable success, Runnable fallback) {
         int request = ++generation;
         signal = new CancellationSignal();
-        var prompt = new BiometricPrompt.Builder(g).setTitle("验证身份")
+        var prompt = new BiometricPrompt.Builder(g).setTitle(tr(R.string.ui_verify_identity))
                 .setAllowedAuthenticators(STRONG)
-                .setNegativeButton(fallback == null ? "取消" : "使用密码", g.getMainExecutor(),
+                .setNegativeButton(fallback == null ? tr(R.string.ui_cancel) : tr(R.string.ui_use_password), g.getMainExecutor(),
                         (d, i) -> {
                             if (request == generation && fallback != null) fallback.run();
                         }).build();
@@ -180,11 +182,11 @@ final class AlbumSecurity {
             var text = first.getText();
             int count = Character.codePointCount(text, 0, text.length());
             if (count < 4 || count > 20) {
-                panel.problem(first, "请输入 4–20 位密码");
+                panel.problem(first, tr(R.string.ui_enter_4_20_characters));
                 return;
             }
             if (setup && !android.text.TextUtils.equals(first.getText(), repeat.getText())) {
-                panel.problem(repeat, "两次输入的密码不一致");
+                panel.problem(repeat, tr(R.string.ui_passwords_do_not_match));
                 return;
             }
             var buffer = StandardCharsets.UTF_8.encode(CharBuffer.wrap(text));
@@ -219,7 +221,7 @@ final class AlbumSecurity {
             if (setup) return new Result(AlbumCredential.create(password), null);
             return new Result(null, AlbumCredential.verify(g, prefs, password));
         } catch (Exception e) {
-            return new Result(null, "安全密钥不可用，请稍后再试");
+            return new Result(null, tr(R.string.ui_security_key_unavailable_try_again_later));
         } finally {
             Arrays.fill(password, (byte) 0);
         }

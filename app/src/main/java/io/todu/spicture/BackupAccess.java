@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.provider.MediaStore;
@@ -43,7 +45,7 @@ final class BackupAccess {
         var edit = prefs.edit().putString(WAITING + path, volume);
         if (!files.isEmpty()) edit.putStringSet(FILES + path, files);
         edit.apply();
-        Backup.message(prefs, "「" + BackupAlbums.name(prefs, path) + "」需要写入授权，请在备份相册中处理", true);
+        Backup.message(prefs, tr(R.string.ui_needs_write_access_grant_it_in, BackupAlbums.name(prefs, path)), true);
     }
 
     static boolean needed(SharedPreferences prefs, AlbumAccess access, String path) {
@@ -56,11 +58,11 @@ final class BackupAccess {
             enable.accept(true);
             return;
         }
-        g.prompt("允许访问此目录？", g.label("同步和恢复文件需要写入「" + path + "」。", 16, false),
-                "选择目录", () -> {
+        g.prompt(tr(R.string.ui_allow_access_to_this_folder), g.label(tr(R.string.ui_sync_and_restore_need_write_access, path), 16, false),
+                tr(R.string.ui_choose_folder), () -> {
                     AlbumAccess.request(g, volume, path, () -> enable.accept(true));
                     return true;
-                }, null, "仅备份", () -> {
+                }, null, tr(R.string.ui_backup_only), () -> {
                     enable.accept(false);
                     return true;
                 });
@@ -85,17 +87,17 @@ final class BackupAccess {
             return;
         }
         // 下载根目录等位置无法获得目录树授权，允许只确认本次冲突的媒体。
-        g.prompt("允许覆盖本机文件？", g.label("「" + path + "」有同名文件需要写入。可只授权这些文件，或选择目录供以后同步。", 16, false),
-                "授权文件", () -> {
+        g.prompt(tr(R.string.ui_allow_replacing_local_files), g.label(tr(R.string.ui_contains_matching_names_grant_access_to, path), 16, false),
+                tr(R.string.ui_grant_file_access), () -> {
                     try {
                         var uris = new ArrayList<Uri>();
                         for (String file : files) uris.add(Uri.parse(file));
                         new Actions(g, null).confirm(MediaStore.createWriteRequest(g.getContentResolver(), uris), granted);
                     } catch (RuntimeException unavailable) {
-                        g.toast("无法申请文件权限，请选择目录");
+                        g.toast(tr(R.string.ui_file_access_unavailable_choose_a_folder));
                     }
                     return true;
-                }, null, "选择目录", () -> {
+                }, null, tr(R.string.ui_choose_folder), () -> {
                     directory.run();
                     return true;
                 });
@@ -106,14 +108,14 @@ final class BackupAccess {
         var access = new AlbumAccess(g);
         for (String path : paths) {
             if (!needed(g.prefs, access, path)) continue;
-            var row = g.label("授权写入  " + path, 15, true);
+            var row = g.label(tr(R.string.ui_grant_write_access) + path, 15, true);
             row.setTextColor(Screen.BLUE);
             g.pad(row, 16, 12);
             row.setMinimumHeight(g.dp(48));
             g.feedback(row);
             g.taps.bind(row, v -> g.security.access(path, () -> authorize(g, path, () -> {
                 row.setEnabled(false);
-                row.setText("已授权  " + path);
+                row.setText(tr(R.string.ui_access_granted) + path);
             })));
             group.addView(row, -1, -2);
         }

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.view.View;
@@ -23,7 +25,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         g = gallery;
         this.options = options;
         setOrientation(VERTICAL);
-        setBackground(g.shape(0xffdeedfb, Screen.CARD_RADIUS));
+        setBackground(g.shape(AppTheme.color(0xffdeedfb, 0xff1c354e), Screen.CARD_RADIUS));
         var header = g.box(false);
         g.pad(header, 16, 16);
         var art = new ImageView(g);
@@ -32,7 +34,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         header.addView(art, g.dp(60), g.dp(54));
         var labels = g.box(true);
         g.pad(labels, 14, 0);
-        labels.addView(g.label("相册备份", 18, true), -1, -2);
+        labels.addView(g.label(tr(R.string.ui_album_backup), 18, true), -1, -2);
         destination = g.label("", 14, false);
         destination.setTextColor(Screen.BLUE);
         destination.setPadding(0, g.dp(4), 0, 0);
@@ -51,7 +53,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         controls.setPadding(0, 0, 0, g.dp(12));
         addView(controls, -1, -2);
         var row = g.box(false);
-        row.setBackground(g.shape(0xaaffffff, 12));
+        row.setBackground(g.shape(AppTheme.color(0xaaffffff, 0xaa10151c), 12));
         summary = g.box(false);
         summary.setMinimumHeight(g.dp(48));
         g.feedback(summary);
@@ -65,7 +67,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         detail.setPadding(g.dp(7), g.dp(8), 0, g.dp(8));
         summary.addView(detail, new LayoutParams(0, -2, 1));
         var inbox = new FrameLayout(g);
-        var button = g.button(R.drawable.ic_backup_inbox, "备份消息", this::messages);
+        var button = g.button(R.drawable.ic_backup_inbox, tr(R.string.ui_backup_messages), this::messages);
         g.tint(button, Screen.MUTED);
         inbox.addView(button, -1, -1);
         dot = new View(g);
@@ -135,7 +137,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         removeCallbacks(tick);
         boolean paused = g.prefs.getBoolean(Backup.PAUSE, false);
         int mode = g.prefs.getInt(Backup.MODE, Backup.AUTO);
-        String title = key == null ? "选择网络相册" : g.title(key);
+        String title = key == null ? tr(R.string.ui_select_network_album) : g.title(key);
         if (!title.contentEquals(destination.getText())) destination.setText(title);
         boolean ready = key != null && !busy && mode != Backup.RESTORE
                 && (mode == Backup.AUTO || error || count == 0);
@@ -143,21 +145,21 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         canSync = ready;
         canBackup = ready && count > 0;
         updateActions();
-        String status = paused ? "已暂停" : count == 0
-                ? mode == Backup.MERGE ? "等待同步"
-                : Backup.discover(g.prefs) ? "自动发现新相册" : "长按相册开启备份"
-                : mode == Backup.RESTORE ? busy ? "正在恢复" : "等待恢复"
-                : busy ? mode == Backup.MERGE ? "正在同步" : "正在备份"
-                : error ? "备份未完成" : mode == Backup.MERGE ? "等待同步"
-                : done == count ? "备份完成" : "等待备份";
+        String status = paused ? tr(R.string.ui_paused) : count == 0
+                ? mode == Backup.MERGE ? tr(R.string.ui_waiting_to_sync)
+                : Backup.discover(g.prefs) ? tr(R.string.ui_discover_new_albums) : tr(R.string.ui_hold_an_album_to_enable_backup)
+                : mode == Backup.RESTORE ? busy ? tr(R.string.ui_restoring) : tr(R.string.ui_waiting_to_restore)
+                : busy ? mode == Backup.MERGE ? tr(R.string.ui_syncing) : tr(R.string.ui_backup_active)
+                : error ? tr(R.string.ui_backup_incomplete) : mode == Backup.MERGE ? tr(R.string.ui_waiting_to_sync)
+                : done == count ? tr(R.string.ui_backup_complete) : tr(R.string.ui_waiting_for_backup);
         controls.setVisibility(key == null ? GONE : VISIBLE);
         boolean complete = !paused && !busy && !error && count > 0
                 && mode == Backup.AUTO && done == count;
         g.icon(statusIcon, busy ? R.drawable.ic_backup_busy : error ? R.drawable.ic_backup_error
                 : complete ? R.drawable.ic_backup_done : R.drawable.ic_backup_wait);
-        g.tint(statusIcon, error && !busy ? Screen.DANGER : complete ? 0xff23765e : Screen.BLUE);
+        g.tint(statusIcon, error && !busy ? Screen.DANGER : complete ? AppTheme.color(0xff23765e, 0xff86dabc) : Screen.BLUE);
         detail.setTextColor(error && !busy ? Screen.DANGER : Screen.MUTED);
-        detail.setText(count == 0 ? status : status + "  ·  " + count + " 个相册");
+        detail.setText(count == 0 ? status : status + "  ·  " + tr(R.string.ui_album_count, count));
         progress.setVisibility(busy ? VISIBLE : GONE);
         if (busy) updateProgress();
         dot.setVisibility(g.prefs.contains(Backup.UNREAD_ERROR) ? VISIBLE : GONE);
@@ -168,9 +170,9 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         progress.setProgress(state == null ? 0 : state.percent());
         if (state != null) {
             String action = switch (g.prefs.getInt(Backup.MODE, Backup.AUTO)) {
-                case Backup.RESTORE -> "正在恢复";
-                case Backup.MERGE -> "正在同步";
-                default -> "正在备份";
+                case Backup.RESTORE -> tr(R.string.ui_restoring);
+                case Backup.MERGE -> tr(R.string.ui_syncing);
+                default -> tr(R.string.ui_backup_active);
             };
             String text = action + "  ·  " + state.detail();
             if (!text.contentEquals(detail.getText())) detail.setText(text);
@@ -185,14 +187,14 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         }
         boolean paused = g.prefs.getBoolean(Backup.PAUSE, false);
         var dialog = g.sheet();
-        var body = g.sheetBody(dialog, "相册备份");
+        var body = g.sheetBody(dialog, tr(R.string.ui_album_backup));
         var buttons = g.box(false);
         g.pad(buttons, 16, 8);
-        SheetMenu.addButton(g, buttons, "立即备份", true, () -> {
+        SheetMenu.addButton(g, buttons, tr(R.string.ui_back_up_now), true, () -> {
             dialog.dismiss();
             Backup.manual(g, Backup.CHECK);
         });
-        SheetMenu.addButton(g, buttons, "同步相册", false, () -> {
+        SheetMenu.addButton(g, buttons, tr(R.string.ui_sync_action), false, () -> {
             dialog.dismiss();
             Backup.manual(g, Backup.MERGE);
         });
@@ -204,18 +206,18 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         });
 
         var group = SheetMenu.group(g, body);
-        addOption(dialog, group, "更换备份位置", R.drawable.ic_backup_busy, false,
+        addOption(dialog, group, tr(R.string.ui_change_backup_location), R.drawable.ic_backup_busy, false,
                 () -> choose(g, () -> {}));
-        addOption(dialog, group, paused ? "继续备份" : "暂停备份",
+        addOption(dialog, group, paused ? tr(R.string.ui_resume_backup) : tr(R.string.ui_pause_backup),
                 paused ? R.drawable.ic_play : R.drawable.ic_stop, false, () -> {
                     g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH)
                             .putBoolean(Backup.PAUSE, !paused).apply();
                     Backup.changed(g);
                 });
-        options.toggle(group, "使用移动数据备份", Backup.MOBILE, false,
+        options.toggle(group, tr(R.string.ui_back_up_over_mobile_data), Backup.MOBILE, false,
                 () -> Backup.changed(g), R.drawable.ic_mobile_data, false);
         priority(group);
-        var encrypted = options.switchRow(group, "备份加密相册", R.drawable.ic_lock, false);
+        var encrypted = options.switchRow(group, tr(R.string.ui_back_up_encrypted_album), R.drawable.ic_lock, false);
         encrypted.setChecked(VaultBackup.enabled(g.prefs));
         encrypted.setOnCheckedChangeListener((v, checked) -> {
             if (checked == VaultBackup.enabled(g.prefs)) return;
@@ -227,14 +229,14 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                 new VaultSetup(g).start();
             }
         });
-        addOption(dialog, SheetMenu.group(g, body), "关闭备份", R.drawable.ic_close, true,
+        addOption(dialog, SheetMenu.group(g, body), tr(R.string.ui_turn_off_backup), R.drawable.ic_close, true,
                 () -> Backup.target(g, null));
         g.showScrollable(dialog, body);
     }
 
     private void priority(LinearLayout group) {
-        String title = "覆盖优先级";
-        String[] labels = {"本机", "服务器"};
+        String title = tr(R.string.ui_overwrite_priority);
+        String[] labels = {tr(R.string.ui_this_device), tr(R.string.ui_server)};
         var value = options.option(group, title, labels[g.prefs.getBoolean(Backup.SERVER_FIRST, false) ? 1 : 0],
                 R.drawable.ic_edit, false);
         g.taps.bind((View) value.getParent(), v -> {
@@ -247,9 +249,9 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                     Backup.changed(g);
                 };
                 if (i == 0) save.run();
-                else g.prompt("优先使用服务器文件？", g.label(
-                        "同名文件大小不同，或检测到任一端有编辑时，备份和同步都会用服务器文件覆盖本机原件。", 16, false),
-                        "使用服务器", () -> {
+                else g.prompt(tr(R.string.ui_prefer_server_files), g.label(
+                        tr(R.string.ui_during_backup_and_sync_server_files), 16, false),
+                        tr(R.string.ui_use_server_files), () -> {
                             save.run();
                             return true;
                         }, null);
@@ -271,14 +273,14 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         var targets = SavedConnection.destinations(g);
         if (targets.isEmpty()) {
             var dialog = g.sheet();
-            var body = g.sheetBody(dialog, "选择网络相册");
-            var hint = g.label("请先在相册页添加网络相册", 15, false);
+            var body = g.sheetBody(dialog, tr(R.string.ui_select_network_album));
+            var hint = g.label(tr(R.string.ui_add_a_network_album_in_albums), 15, false);
             g.pad(hint, 18, 16);
             body.addView(hint);
             g.showScrollable(dialog, body);
             return;
         }
-        g.choose("选择网络相册", targets.stream().map(a -> a.label(g)).toArray(String[]::new),
+        g.choose(tr(R.string.ui_select_network_album), targets.stream().map(a -> a.label(g)).toArray(String[]::new),
                 i -> g.menuDrawable(R.drawable.ic_cloud), i -> {
                     String key = targets.get(i).key();
                     g.security.access(key, () -> {
@@ -301,11 +303,11 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         if (paths.isEmpty() && !vault) return;
         paths.sort(String.CASE_INSENSITIVE_ORDER);
         var dialog = g.sheet();
-        var panel = g.sheetBody(dialog, "备份相册");
+        var panel = g.sheetBody(dialog, tr(R.string.ui_backup_albums));
         var body = g.box(true);
         panel.addView(body, -1, -2);
         if (vault) {
-            var row = SheetMenu.row(g, VaultStore.TITLE, g.menuDrawable(R.drawable.ic_lock), false);
+            var row = SheetMenu.row(g, g.title(VaultStore.TITLE), g.menuDrawable(R.drawable.ic_lock), false);
             g.taps.bind(row, v -> {
                 dialog.dismiss();
                 menu();
@@ -318,13 +320,13 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             var row = g.box(false);
             row.setPadding(g.dp(16), g.dp(14), g.dp(4), g.dp(14));
             row.addView(albumLabels(path), new LayoutParams(0, -2, 1));
-            var remove = g.button(R.drawable.ic_remove, "关闭备份：" + path, () ->
+            var remove = g.button(R.drawable.ic_remove, tr(R.string.ui_disable_backup_for) + path, () ->
                     g.security.access(path, () -> {
                         if (!dialog.isShowing()) return;
                         Backup.disable(g, path);
                         body.removeView(card);
                         if (body.getChildCount() == 0) dialog.dismiss();
-                        g.toast("已关闭该相册备份，文件已保留");
+                        g.toast(tr(R.string.ui_backup_disabled_files_kept));
                     }));
             g.tint(remove, Screen.MUTED);
             g.pad(remove, 13, 13);
@@ -332,14 +334,14 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             card.addView(row, -1, -2);
 
             if (BackupAccess.needed(g.prefs, access, path)) {
-                var grant = SheetMenu.row(g, "授权写入", g.menuDrawable(R.drawable.ic_folder), false);
+                var grant = SheetMenu.row(g, tr(R.string.ui_grant_write_action), g.menuDrawable(R.drawable.ic_folder), false);
                 g.taps.bind(grant, v -> g.security.access(path, () -> {
                     if (!dialog.isShowing()) return;
                     BackupAccess.authorize(g, path, () -> {
                         dialog.dismiss();
                         g.prefs.edit().putBoolean("backupImport:" + Backup.source(g.prefs, path), true).apply();
                         BackupJob.configure(g);
-                        g.toast("已授权写入");
+                        g.toast(tr(R.string.ui_write_access_granted));
                     });
                 }));
                 card.addView(grant, -1, -2);
@@ -351,11 +353,11 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             var restore = g.box(false);
             g.pad(restore, 16, 8);
             restore.setMinimumHeight(g.dp(48));
-            var action = g.label(BackupRestore.LABEL, 15, true);
+            var action = g.label(tr(BackupRestore.LABEL), 15, true);
             action.setTextColor(Screen.BLUE);
             g.menuIcon(action, g.menuDrawable(R.drawable.ic_restore), false);
             restore.addView(action, new LayoutParams(0, -2, 1));
-            var count = g.label(released.count() + " 项", Screen.CAPTION, false);
+            var count = g.label(released.count() + tr(R.string.ui_item_unit), Screen.CAPTION, false);
             count.setTextColor(Screen.MUTED);
             restore.addView(count);
             g.feedback(restore);
@@ -389,7 +391,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
 
     private void messages() {
         var dialog = g.sheet();
-        var body = g.sheetBody(dialog, "备份消息");
+        var body = g.sheetBody(dialog, tr(R.string.ui_backup_messages));
         var list = SheetMenu.group(g, body);
         for (String line : Backup.messages(g.prefs).split("\n")) {
             var text = g.label(line, 15, false);

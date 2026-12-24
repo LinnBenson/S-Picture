@@ -63,7 +63,7 @@ final class FrostedStage extends FrameLayout {
             // 系统播放器的独立表面不在视图绘制指令内，保留半透明底色。
             if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated()
                     || viewer.video instanceof SurfaceView) {
-                canvas.drawColor(0xb8f8fbff);
+                canvas.drawColor(AppTheme.color(0xb8f8fbff, 0xd010151c));
                 return;
             }
             int width = getWidth(), height = getHeight();
@@ -80,7 +80,7 @@ final class FrostedStage extends FrameLayout {
             canvas.drawRenderNode(strip);
             canvas.restoreToCount(save);
             // 视频黑边上略加白色，保证深色标题和系统图标仍能辨认。
-            canvas.drawColor(viewer.m.video() ? 0x9cf8fbff : FrostedShell.tint(upper));
+            canvas.drawColor(viewer.m.video() ? AppTheme.color(0x9cf8fbff, 0xc510151c) : FrostedShell.tint(upper));
         }
     }
 }

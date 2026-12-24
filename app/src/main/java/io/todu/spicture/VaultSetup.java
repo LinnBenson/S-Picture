@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.io.IOException;
 import java.util.*;
 import javax.crypto.AEADBadTagException;
@@ -17,8 +19,8 @@ final class VaultSetup {
     }
 
     void start() {
-        if (!VaultBackup.secure(g)) g.toast("请先设置系统锁屏密码");
-        else if (!g.security.enabled()) g.toast("请先在隐私与权限中设置相册锁");
+        if (!VaultBackup.secure(g)) g.toast(tr(R.string.ui_set_a_screen_lock_first));
+        else if (!g.security.enabled()) g.toast(tr(R.string.ui_set_an_album_lock_under_privacy));
         else if (Backup.allowManual(g)) g.security.access(VaultStore.TITLE, this::inspect);
     }
 
@@ -31,7 +33,7 @@ final class VaultSetup {
 
     private void inspect() {
         var progress = g.sheet();
-        var body = g.sheetBody(progress, "正在检查加密备份");
+        var body = g.sheetBody(progress, tr(R.string.ui_checking_encrypted_backup));
         body.addView(new android.widget.ProgressBar(g), -1, g.dp(42));
         var request = new BackupRun(g::isDestroyed);
         progress.setOnCancelListener(d -> request.cancel());
@@ -49,7 +51,7 @@ final class VaultSetup {
                 g.runOnUiThread(() -> {
                     if (!progress.isShowing()) return;
                     progress.dismiss();
-                    g.toast("无法读取加密备份，请检查连接和备份目录");
+                    g.toast(tr(R.string.ui_cannot_read_encrypted_backup_check_the));
                 });
             }
         });
@@ -57,19 +59,19 @@ final class VaultSetup {
 
     private void prompt(byte[] config) {
         boolean create = config == null;
-        var panel = new AlbumPasswordDialog(g, create, create ? "设置备份密码" : "输入备份密码",
-                "6–20 位密码", (create ? "忘记密码将无法在其他设备还原。\n" : "")
-                + "删除或移出加密相册会同步删除其他设备的加密副本。");
+        var panel = new AlbumPasswordDialog(g, create, create ? tr(R.string.ui_set_backup_password) : tr(R.string.ui_enter_backup_password),
+                tr(R.string.ui_option_6_20_characters), (create ? tr(R.string.ui_without_this_password_you_cannot_restore) : "")
+                + tr(R.string.ui_deleting_or_moving_files_out_of));
         g.security.backupDialog(panel);
         panel.open(() -> {
             var text = panel.first.getText();
             int length = Character.codePointCount(text, 0, text.length());
             if (length < 6 || length > 20) {
-                panel.problem(panel.first, "请输入 6–20 位密码");
+                panel.problem(panel.first, tr(R.string.ui_enter_6_20_characters));
                 return;
             }
             if (create && !android.text.TextUtils.equals(text, panel.repeat.getText())) {
-                panel.problem(panel.repeat, "两次输入的密码不一致");
+                panel.problem(panel.repeat, tr(R.string.ui_passwords_do_not_match));
                 return;
             }
             if (!current() || !Backup.allowManual(g)) return;
@@ -102,14 +104,14 @@ final class VaultSetup {
                         .putString(VaultBackup.DIRTY, UUID.randomUUID().toString())
                         .remove(VaultBackup.STATUS).apply();
                 BackupJob.configure(g);
-                g.toast("已开启加密相册备份");
+                g.toast(tr(R.string.ui_encrypted_backup_enabled));
             });
         } catch (Exception error) {
             g.runOnUiThread(() -> {
                 if (!panel.isShowing()) return;
                 panel.busy(false);
                 panel.problem(panel.first, error instanceof AEADBadTagException
-                        ? "密码错误或备份配置损坏" : "无法开启，请检查备份位置后重试");
+                        ? tr(R.string.ui_incorrect_password_or_damaged_backup_settings) : tr(R.string.ui_cannot_enable_backup_check_the_destination));
             });
         } finally {
             Arrays.fill(password, '\0');

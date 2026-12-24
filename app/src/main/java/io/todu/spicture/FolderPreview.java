@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.io.File;
 
 /** 目录卡只引用已经生成的缩略图，不为封面额外访问服务器。偏好中只存路径和版本摘要。 */
@@ -31,7 +33,7 @@ final class FolderPreview {
         selected = item.contentKey();
         g.prefs.edit().putString(key, selected).putBoolean(MANUAL + key, true).apply();
         if (MediaLoad.previewFile(g, item) == null) g.net.previews.requestCover(item);
-        g.toast("已设为目录封面");
+        g.toast(tr(R.string.ui_folder_cover_set));
     }
 
     void remember(Gallery g, Media item) {

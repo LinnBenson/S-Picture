@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.widget.LinearLayout;
@@ -25,7 +27,7 @@ public final class ShareReceiver extends Gallery {
         super.onCreate(state);
         chooser = sheet();
         chooser.setOnCancelListener(dialog -> finish());
-        var body = sheetBody(chooser, "保存到");
+        var body = sheetBody(chooser, tr(R.string.ui_save_to));
         var loading = new ProgressBar(this);
         body.addView(loading, -1, dp(48));
         showScrollable(chooser, body);
@@ -44,7 +46,7 @@ public final class ShareReceiver extends Gallery {
             } catch (Exception failure) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    toast("无法读取分享的图片或视频");
+                    toast(tr(R.string.ui_cannot_read_shared_photos_or_videos));
                     finish();
                 });
             }
@@ -159,10 +161,10 @@ public final class ShareReceiver extends Gallery {
 
     void complete(int count, int total, boolean cancelled, Exception error) {
         if (cancelled && count == 0) return;
-        if (count == total && error == null) toast("已保存 " + count + " 项");
-        else if (count > 0) toast("已保存 " + count + " 项，剩余 " + (total - count) + " 项未保存");
+        if (count == total && error == null) toast(tr(R.string.ui_saved_prefix) + count + tr(R.string.ui_item_unit));
+        else if (count > 0) toast(tr(R.string.ui_saved_prefix) + count + tr(R.string.ui_items_remaining) + (total - count) + tr(R.string.ui_items_not_saved));
         else {
-            toast("保存失败");
+            toast(tr(R.string.ui_save_failed));
             return;
         }
         finish();

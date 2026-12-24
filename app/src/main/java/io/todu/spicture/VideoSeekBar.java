@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -14,7 +16,7 @@ final class VideoSeekBar extends SeekBar {
     VideoSeekBar(Gallery g) {
         super(g);
         setBackground(null);
-        setContentDescription("播放进度");
+        setContentDescription(tr(R.string.ui_playback_position));
         setProgressDrawable(new ColorDrawable(Color.TRANSPARENT));
         setSplitTrack(false);
         setThumbTintList(null);

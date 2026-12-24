@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.job.*;
 import android.content.ComponentName;
 import android.content.Context;
@@ -174,7 +176,7 @@ public final class BackupJob extends JobService {
         } catch (RuntimeException unavailable) {
             // 调度配额不足不影响原来的相册操作。
         }
-        Backup.message(Backup.prefs(context), "系统暂时无法安排备份", true);
+        Backup.message(Backup.prefs(context), tr(R.string.ui_cannot_schedule_backup_right_now), true);
     }
 
     @Override public boolean onStartJob(JobParameters params) {
@@ -215,7 +217,7 @@ public final class BackupJob extends JobService {
                 retry = new BackupSync(getApplicationContext(), run).run(probe);
             } catch (Exception failure) {
                 if (!held && !cancel.get() && token == generation) {
-                    Backup.message(prefs, "备份中断，稍后重试", true);
+                    Backup.message(prefs, tr(R.string.ui_backup_interrupted_try_again_later), true);
                     retry = true;
                 }
             }

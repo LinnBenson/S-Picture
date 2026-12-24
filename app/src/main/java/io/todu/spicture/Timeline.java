@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -9,12 +11,12 @@ import java.util.Locale;
 final class Timeline {
     static final int SPANS = 36;
     private static final DateTimeFormatter[] TITLES = {
-        DateTimeFormatter.ofPattern("yyyy", Locale.CHINA),
-        DateTimeFormatter.ofPattern("yyyy.MM", Locale.CHINA),
-        DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.CHINA)
+        DateTimeFormatter.ofPattern("yyyy", Locale.ROOT),
+        DateTimeFormatter.ofPattern("yyyy.MM", Locale.ROOT),
+        DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.ROOT)
     };
     private static final DateTimeFormatter WEEKDAY =
-            DateTimeFormatter.ofPattern("EEE", Locale.CHINA);
+            DateTimeFormatter.ofPattern("EEE", Locale.ROOT);
 
     interface Sink {
         void heading(int start, String title, String summary);
@@ -23,13 +25,14 @@ final class Timeline {
     }
 
     static void layout(List<Media> photos, int level, int columns, Sink sink) {
+        var weekday = WEEKDAY.withLocale(AppLanguage.locale());
         int start = 0;
         while (start < photos.size()) {
             LocalDate day = photos.get(start).day;
             int end = start + 1;
             while (end < photos.size() && same(day, photos.get(end).day, level)) end++;
             int count = end - start;
-            String summary = (level == 2 ? WEEKDAY.format(day) + "  ·  " : "") + count + " 项";
+            String summary = (level == 2 ? weekday.format(day) + "  ·  " : "") + tr(R.string.ui_item_count, count);
             sink.heading(start, TITLES[level].format(day), summary);
             // 年、月、日只改变分组边界，组内按原顺序排完全部媒体。
             for (int i = start; i < end; ) {

@@ -1,8 +1,8 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
-import android.graphics.Color;
 import android.view.*;
 import android.widget.*;
 
@@ -20,57 +20,77 @@ final class SettingsOptions {
     }
 
     void browsing(LinearLayout card) {
-        toggle(card, "触感反馈", TapFeedback.HAPTIC, true, null, R.drawable.ic_haptic);
+        toggle(card, tr(R.string.ui_haptic_feedback), TapFeedback.HAPTIC, true, null, R.drawable.ic_haptic);
     }
 
     void privacy(LinearLayout block) {
         var card = card(block);
-        var lock = option(card, "相册锁", g.security.enabled() ? "已开启" : "未开启");
+        var lock = option(card, tr(R.string.ui_album_lock), g.security.enabled() ? tr(R.string.ui_on) : tr(R.string.ui_disabled));
         g.taps.bind((View) lock.getParent(), v -> g.security.settings());
         card = card(block);
-        var permission = option(card, "照片和视频权限", accessLabel());
+        var permission = option(card, tr(R.string.ui_photos_and_videos), accessLabel());
         permission.setTag(MediaAccess.class);
         g.taps.bind((View) permission.getParent(), v -> g.manageMedia());
         if (android.os.Build.VERSION.SDK_INT >= 31) {
-            var management = option(card, "媒体管理权限", "");
+            var management = option(card, tr(R.string.ui_media_management), "");
             management.setTag(MediaManagement.class);
             g.taps.bind((View) management.getParent(), v -> MediaManagement.open(g));
         }
-        var scan = option(card(block), "扫描本机文件夹", "选择目录");
+        var scan = option(card(block), tr(R.string.ui_scan_local_folders), tr(R.string.ui_choose_folder));
         g.taps.bind((View) scan.getParent(), v -> AlbumScan.pick(g));
     }
 
     String accessLabel() {
         return switch (g.access()) {
-            case FULL -> "全部";
-            case IMAGES -> "仅照片";
-            case VIDEOS -> "仅视频";
-            case SELECTED -> "部分";
-            case IMAGES_SELECTED -> "照片和部分视频";
-            case VIDEOS_SELECTED -> "视频和部分照片";
-            case NONE -> "未授权";
+            case FULL -> tr(R.string.ui_all);
+            case IMAGES -> tr(R.string.ui_photos_only);
+            case VIDEOS -> tr(R.string.ui_videos_only);
+            case SELECTED -> tr(R.string.ui_limited);
+            case IMAGES_SELECTED -> tr(R.string.ui_photos_and_selected_videos);
+            case VIDEOS_SELECTED -> tr(R.string.ui_videos_and_selected_photos);
+            case NONE -> tr(R.string.ui_not_granted);
         };
     }
 
     void playback(LinearLayout block) {
         var card = card(block);
-        toggle(card, "自动播放", Playback.AUTO_PLAY, Playback.DEFAULT_AUTO_PLAY);
-        toggle(card, "自动循环", Playback.AUTO_LOOP, Playback.DEFAULT_AUTO_LOOP);
-        toggle(card, "默认静音", Playback.OPEN_MUTED, Playback.DEFAULT_OPEN_MUTED);
+        toggle(card, tr(R.string.ui_autoplay), Playback.AUTO_PLAY, Playback.DEFAULT_AUTO_PLAY);
+        toggle(card, tr(R.string.ui_loop_playback), Playback.AUTO_LOOP, Playback.DEFAULT_AUTO_LOOP);
+        toggle(card, tr(R.string.ui_mute_by_default), Playback.OPEN_MUTED, Playback.DEFAULT_OPEN_MUTED);
         card = card(block);
         swipeOption(card);
-        timeOption(card, "双击跳转", Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
-                "关闭", new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
-        timeOption(card(block), "网络视频预缓冲", Media3Video.BUFFER_KEY,
-                Media3Video.DEFAULT_BUFFER_SECONDS, "自动", new int[] {0, 30, 60, 120, 300},
+        timeOption(card, tr(R.string.ui_double_tap_seek), Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
+                tr(R.string.ui_off), new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
+        timeOption(card(block), tr(R.string.ui_network_video_buffer), Media3Video.BUFFER_KEY,
+                Media3Video.DEFAULT_BUFFER_SECONDS, tr(R.string.ui_auto), new int[] {0, 30, 60, 120, 300},
                 Media3Video.MIN_BUFFER, Media3Video.MAX_BUFFER);
     }
 
-    void network(LinearLayout block) {
+    void other(LinearLayout block) {
+        var appearance = card(block);
+        String theme = tr(R.string.ui_app_theme);
+        String[] themes = {tr(R.string.ui_auto), tr(R.string.ui_light), tr(R.string.ui_dark)};
+        var themeValue = option(appearance, theme, themes[AppTheme.selected(g.prefs)]);
+        g.taps.bind((View) themeValue.getParent(), v ->
+                g.sortSheet(theme, themes, i -> R.drawable.ic_theme, AppTheme.selected(g.prefs), index -> {
+                    if (AppTheme.select(g, index)) g.render();
+                    else themeValue.setText(themes[index]);
+                }));
+
+        String language = tr(R.string.ui_language);
+        String[] choices = AppLanguage.labels();
+        var languageValue = option(appearance, language, choices[AppLanguage.selected()]);
+        languageValue.setMaxWidth(g.dp(160));
+        g.taps.bind((View) languageValue.getParent(), v ->
+                g.sortSheet(language, choices, i -> R.drawable.ic_language, AppLanguage.selected(), index -> {
+                    if (AppLanguage.select(index)) g.render();
+                    else languageValue.setText(choices[index]);
+                }));
+
         var card = card(block);
-        String title = "图片预加载";
+        String title = tr(R.string.ui_photo_preloading);
         String[] labels = new String[OriginalWindow.MAX_DISTANCE];
-        for (int i = 0; i < labels.length; i++) labels[i] = "前后各 " + (i + 1) + " 张";
+        for (int i = 0; i < labels.length; i++) labels[i] = tr(R.string.ui_preload_count, i + 1);
         var value = option(card, title, labels[OriginalWindow.distance(g) - 1]);
         g.taps.bind((View) value.getParent(), v ->
                 g.sortSheet(title, labels, i -> R.drawable.ic_photos, OriginalWindow.distance(g) - 1, index -> {
@@ -87,16 +107,16 @@ final class SettingsOptions {
             };
             concurrency(playback ? video : transfer, setting, playback ? R.drawable.ic_play : R.drawable.ic_copy);
         }
-        var connections = option(card(block), "清除连接配置", connectionCount());
+        var connections = option(card(block), tr(R.string.ui_clear_connection_settings), connectionCount());
         g.taps.bind((View) connections.getParent(), v -> SavedConnection.clear(g,
                 () -> connections.setText(connectionCount())));
     }
 
     private void concurrency(LinearLayout card, NetworkConcurrency setting, int icon) {
         String[] labels = setting.labels();
-        var value = option(card, setting.title, labels[setting.index(g.prefs)]);
+        var value = option(card, tr(setting.title), labels[setting.index(g.prefs)]);
         g.taps.bind((View) value.getParent(), v ->
-                g.sortSheet(setting.title, labels, i -> i == 0 ? R.drawable.ic_grid : icon,
+                g.sortSheet(tr(setting.title), labels, i -> i == 0 ? R.drawable.ic_grid : icon,
                         setting.index(g.prefs), index -> {
                             setting.select(g.prefs, index);
                             value.setText(labels[index]);
@@ -106,9 +126,9 @@ final class SettingsOptions {
     void storage(LinearLayout block) {
         var card = card(block);
         var labels = ThumbnailStore.limitLabels();
-        String title = "缩略图缓存上限";
+        String title = tr(R.string.ui_thumbnail_cache_limit);
         var limit = option(card, title, labels[g.thumbnails.limitIndex()]);
-        var cache = option(card(block), "清除缓存", cacheSizes == null ? "…" : cacheLabel());
+        var cache = option(card(block), tr(R.string.ui_clear_cache), cacheSizes == null ? "…" : cacheLabel());
         g.taps.bind((View) limit.getParent(), v ->
                 g.sortSheet(title, labels, i -> R.drawable.ic_photos, g.thumbnails.limitIndex(), index -> {
                     int previous = g.thumbnails.limitIndex();
@@ -125,11 +145,11 @@ final class SettingsOptions {
     }
 
     private void swipeOption(LinearLayout video) {
-        String[] choices = {"左右翻页", "快进快退"};
-        var value = option(video, "左右滑动",
+        String[] choices = {tr(R.string.ui_change_photo), tr(R.string.ui_seek)};
+        var value = option(video, tr(R.string.ui_swipe_left_or_right),
                 choices[g.prefs.getBoolean(Playback.SWIPE_SEEK, Playback.DEFAULT_SWIPE_SEEK) ? 1 : 0]);
         g.taps.bind((View) value.getParent(), v ->
-                g.sortSheet("左右滑动", choices, index -> index == 0 ? R.drawable.ic_albums : R.drawable.ic_seek,
+                g.sortSheet(tr(R.string.ui_swipe_left_or_right), choices, index -> index == 0 ? R.drawable.ic_albums : R.drawable.ic_seek,
                         g.prefs.getBoolean(Playback.SWIPE_SEEK, Playback.DEFAULT_SWIPE_SEEK) ? 1 : 0, i -> {
                             g.prefs.edit().putBoolean(Playback.SWIPE_SEEK, i == 1).apply();
                             value.setText(choices[i]);
@@ -139,9 +159,9 @@ final class SettingsOptions {
     private void previewThreads(LinearLayout storage) {
         var queue = g.net.previews;
         String[] labels = new String[PreviewQueue.MAX_THREADS + 1];
-        labels[0] = "自动（最多 " + queue.automaticThreads() + "）";
-        for (int i = 1; i < labels.length; i++) labels[i] = i + " 个线程";
-        String title = "缩略图并发数";
+        labels[0] = tr(R.string.ui_auto_limit, queue.automaticThreads());
+        for (int i = 1; i < labels.length; i++) labels[i] = tr(R.string.ui_threads_count, i);
+        String title = tr(R.string.ui_thumbnail_threads);
         var value = option(storage, title, labels[queue.threadSetting()]);
         g.taps.bind((View) value.getParent(), v ->
                 g.sortSheet(title, labels, i -> R.drawable.ic_grid, queue.threadSetting(), index -> {
@@ -152,11 +172,11 @@ final class SettingsOptions {
 
     private String connectionCount() {
         // 已移除配置但保留密码的相册不计入可复用连接。
-        return SavedConnection.list(g).size() + " 条";
+        return tr(R.string.ui_saved_count, SavedConnection.list(g).size());
     }
 
     String cacheLabel() {
-        return cacheSizes == null ? "" : CacheCleanup.format(g, java.util.Arrays.stream(cacheSizes).sum());
+        return cacheSizes == null ? "" : CacheCleanup.format(java.util.Arrays.stream(cacheSizes).sum());
     }
 
     private void refreshCache(TextView value) {
@@ -213,20 +233,20 @@ final class SettingsOptions {
     private void timeOption(LinearLayout card, String title, String key, int fallback,
             String zero, int[] values, int min, int max) {
         int initial = g.prefs.getInt(key, fallback);
-        var current = option(card, title, initial == 0 ? zero : initial + " 秒");
+        var current = option(card, title, initial == 0 ? zero : tr(R.string.ui_seconds_count, initial));
         java.util.function.IntConsumer save = seconds -> {
             g.prefs.edit().putInt(key, seconds).apply();
-            current.setText(seconds == 0 ? zero : seconds + " 秒");
+            current.setText(seconds == 0 ? zero : tr(R.string.ui_seconds_count, seconds));
         };
         g.taps.bind((View) current.getParent(), v -> {
             int seconds = g.prefs.getInt(key, fallback);
             String[] labels = new String[values.length + 1];
             int selected = values.length;
             for (int i = 0; i < values.length; i++) {
-                labels[i] = values[i] == 0 ? zero : values[i] + " 秒";
+                labels[i] = values[i] == 0 ? zero : tr(R.string.ui_seconds_count, values[i]);
                 if (values[i] == seconds) selected = i;
             }
-            labels[values.length] = selected == values.length ? "自定义 · " + seconds + " 秒" : "自定义";
+            labels[values.length] = selected == values.length ? tr(R.string.ui_custom_value, tr(R.string.ui_seconds_count, seconds)) : tr(R.string.ui_custom_option);
             g.sortSheet(title, labels, i -> i == values.length ? R.drawable.ic_edit : R.drawable.ic_clock,
                     selected, index -> {
                 if (index < values.length) save.accept(values[index]);
@@ -243,7 +263,7 @@ final class SettingsOptions {
         input.setSingleLine();
         input.setText(String.valueOf(seconds));
         input.setSelectAllOnFocus(true);
-        g.prompt(title + "（秒）", input, "确定", () -> {
+        g.prompt(title + tr(R.string.ui_seconds_label), input, tr(R.string.ui_ok), () -> {
             try {
                 int value = Integer.parseInt(input.getText().toString());
                 if (value >= min && value <= max) {
@@ -252,14 +272,14 @@ final class SettingsOptions {
                 }
             } catch (NumberFormatException ignored) {
             }
-            input.setError(max == Integer.MAX_VALUE ? "请输入正整数" : "请输入 " + min + " 至 " + max + " 秒");
+            input.setError(max == Integer.MAX_VALUE ? tr(R.string.ui_enter_a_positive_integer) : tr(R.string.ui_enter_a_value_from) + min + tr(R.string.ui_to) + max + tr(R.string.ui_seconds_unit));
             return false;
         }, null);
     }
 
     LinearLayout card(LinearLayout block) {
         var card = g.box(true);
-        card.setBackground(g.shape(Color.WHITE, Screen.CARD_RADIUS));
+        card.setBackground(g.shape(Screen.SURFACE, Screen.CARD_RADIUS));
         g.pad(card, 4, 1);
         var lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = g.dp(14);

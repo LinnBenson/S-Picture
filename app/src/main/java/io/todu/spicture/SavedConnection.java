@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -15,7 +17,7 @@ record SavedConnection(String key, String data, boolean ssh, List<Endpoint> endp
     static void clear(Gallery g, Runnable refresh) {
         var entries = list(g, true, false);
         if (entries.isEmpty()) {
-            g.toast("暂无已保存的连接");
+            g.toast(tr(R.string.ui_no_saved_connections));
             return;
         }
         String protectedKey = entries.stream().map(SavedConnection::key)
@@ -26,26 +28,26 @@ record SavedConnection(String key, String data, boolean ssh, List<Endpoint> endp
     private static void chooseClear(Gallery g, List<SavedConnection> entries, Runnable refresh,
             String protectedKey) {
         var names = new ArrayList<String>();
-        names.add("全部连接");
+        names.add(tr(R.string.ui_all_connections));
         for (var item : entries) names.add(item.label(g));
-        g.choose("清除连接配置", names.toArray(String[]::new),
+        g.choose(tr(R.string.ui_clear_connection_settings), names.toArray(String[]::new),
                 i -> g.menuDrawable(i == 0 ? R.drawable.ic_albums : R.drawable.ic_cloud), index -> {
             var selected = index == 0 ? entries : List.of(entries.get(index - 1));
             var passwords = new android.widget.CheckBox(g);
-            passwords.setText("同时清除登录信息（含私钥）");
+            passwords.setText(tr(R.string.ui_also_clear_credentials_and_private_keys));
             if (selected.stream().noneMatch(item -> g.prefs.getBoolean(PREFIX + item.key, true))) {
                 passwords.setChecked(true);
                 passwords.setEnabled(false);
-                passwords.setText("清除登录信息（含私钥）");
+                passwords.setText(tr(R.string.ui_clear_credentials_and_private_keys));
             }
             var details = g.box(true);
-            details.addView(g.label("网络相册会保留。", 15, false));
+            details.addView(g.label(tr(R.string.ui_network_albums_will_be_kept), 15, false));
             passwords.setTextColor(Screen.INK);
             passwords.setMinHeight(g.dp(48));
             details.addView(passwords);
-            String title = index == 0 ? "清除全部连接配置？" : "清除连接配置？";
-            g.security.prompt(protectedKey, () -> g.prompt(title, details,
-                    "清除", () -> {
+            String title = index == 0 ? tr(R.string.ui_clear_all_connection_settings) : tr(R.string.ui_clear_connections_question);
+            g.security.prompt(protectedKey, () -> g.dangerPrompt(title, details,
+                    tr(R.string.ui_clear), () -> {
                         var edit = g.prefs.edit();
                         for (var entry : selected) {
                             edit.putBoolean(PREFIX + entry.key, false);
@@ -56,7 +58,7 @@ record SavedConnection(String key, String data, boolean ssh, List<Endpoint> endp
                         }
                         edit.apply();
                         refresh.run();
-                        g.toast("已清除");
+                        g.toast(tr(R.string.ui_clear_complete));
                         return true;
                     }, null));
         });

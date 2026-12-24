@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.graphics.drawable.AnimatedImageDrawable;
@@ -84,13 +86,13 @@ final class MediaLoad {
                     }
                     String reason =
                             m.uri == null
-                                    ? "下载失败"
+                                    ? tr(R.string.ui_download_failed)
                                     : detail
-                                            ? "无法解码 "
+                                            ? tr(R.string.ui_cannot_decode)
                                                     + m.mime.substring(m.mime.indexOf('/') + 1)
                                                             .toUpperCase(java.util.Locale.ROOT)
-                                            : "加载失败";
-                    state.setText(g.getString(R.string.load_retry, reason));
+                                            : tr(R.string.ui_loading_failed);
+                    state.setText(tr(R.string.load_retry, reason));
                     state.setVisibility(View.VISIBLE);
                 };
         Runnable load =

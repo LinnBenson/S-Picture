@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -19,9 +21,9 @@ final class SftpForm {
         net = network;
         g = net.g;
         remember = new CheckBox(g);
-        mode = net.link(parent, "认证方式", R.drawable.ic_chevron, () -> {
+        mode = net.link(parent, tr(R.string.ui_authentication), R.drawable.ic_chevron, () -> {
             if (!net.ssh) return;
-            g.sortSheet("认证方式", new String[]{"密码", "私钥"},
+            g.sortSheet(tr(R.string.ui_authentication), new String[]{tr(R.string.ui_password), tr(R.string.ui_private_key)},
                     index -> index == 0 ? R.drawable.ic_lock : R.drawable.ic_key, useKey ? 1 : 0, i -> {
                 if (useKey != (i == 1)) {
                     reset(i == 1);
@@ -30,10 +32,10 @@ final class SftpForm {
                 }
             });
         });
-        file = net.link(parent, "选择私钥文件", R.drawable.ic_file, this::pick);
-        label = g.label("密码", 14, true);
+        file = net.link(parent, tr(R.string.ui_choose_private_key), R.drawable.ic_file, this::pick);
+        label = g.label(tr(R.string.ui_password), 14, true);
         net.password = net.field(parent, label);
-        remember.setText("保存登录信息");
+        remember.setText(tr(R.string.ui_save_credentials));
         remember.setTextColor(Screen.INK);
         remember.setChecked(true);
         remember.setSaveEnabled(false);
@@ -44,7 +46,7 @@ final class SftpForm {
     void release() {
         revision++;
         identity = null;
-        file.setText("选择私钥文件");
+        file.setText(tr(R.string.ui_choose_private_key));
     }
 
     void protocol() {
@@ -69,7 +71,7 @@ final class SftpForm {
         remember.setChecked(NetworkLogin.remember(g, key));
         if (login != null) {
             identity = login.identity;
-            if (identity != null) file.setText("已保存的私钥");
+            if (identity != null) file.setText(tr(R.string.ui_saved_private_key));
             net.password.setText(login.password);
         }
         update();
@@ -90,9 +92,9 @@ final class SftpForm {
         int visible = net.ssh ? View.VISIBLE : View.GONE;
         ((View) mode.getParent()).setVisibility(visible);
         remember.setVisibility(visible);
-        mode.setText(useKey ? "认证方式     私钥" : "认证方式     密码");
+        mode.setText(useKey ? tr(R.string.ui_authentication_private_key) : tr(R.string.ui_authentication_password));
         ((View) file.getParent()).setVisibility(useKey ? View.VISIBLE : View.GONE);
-        label.setText(useKey ? "私钥口令" : "密码");
+        label.setText(useKey ? tr(R.string.ui_key_passphrase) : tr(R.string.ui_password));
         int input = !useKey || identity != null && identity.encrypted ? View.VISIBLE : View.GONE;
         label.setVisibility(input);
         net.password.setVisibility(input);
@@ -102,11 +104,11 @@ final class SftpForm {
 
     NetworkLogin login() {
         if (useKey && identity == null) {
-            g.toast("请选择私钥文件");
+            g.toast(tr(R.string.ui_select_a_private_key_file));
             return null;
         }
         if (useKey && identity.encrypted && net.password.length() == 0) {
-            net.password.setError("请输入私钥口令");
+            net.password.setError(tr(R.string.ui_enter_key_passphrase));
             net.password.requestFocus();
             return null;
         }

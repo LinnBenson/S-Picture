@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 /** 将服务器和共享目录分开保存。直接指定共享可跳过服务器根目录枚举。 */
 record SmbAddress(Endpoint endpoint, String path) {
     static SmbAddress parse(String address, String port) {
@@ -16,7 +18,7 @@ record SmbAddress(Endpoint endpoint, String path) {
             if (part.equals(".")
                     || part.equals("..")
                     || part.indexOf('?') >= 0
-                    || part.indexOf(':') >= 0) throw new IllegalArgumentException("请检查共享路径");
+                    || part.indexOf(':') >= 0) throw new IllegalArgumentException(tr(R.string.ui_check_the_share_path));
             dir.append(part).append('/');
         }
         return new SmbAddress(endpoint, dir.toString());

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import com.bumptech.glide.Glide;
 
 import java.io.File;
@@ -134,12 +136,12 @@ final class CacheCleanup {
     }
 
     enum Kind {
-        THUMB("缩略图"), INDEX("目录索引"), PREVIEW("预览图"), COVER("封面缓存"),
-        DOWNLOADS("临时下载"), INCOMING("分享接收临时文件"), MOTION("实况临时文件"), OTHER("其他图片缓存");
+        THUMB(R.string.ui_cache_thumbnails), INDEX(R.string.ui_folder_index), PREVIEW(R.string.ui_previews), COVER(R.string.ui_album_covers),
+        DOWNLOADS(R.string.ui_temporary_downloads), INCOMING(R.string.ui_incoming_shares), MOTION(R.string.ui_motion_photo_files), OTHER(R.string.ui_other_image_cache);
 
-        final String label;
+        final int label;
 
-        Kind(String label) {
+        Kind(int label) {
             this.label = label;
         }
     }
@@ -178,8 +180,8 @@ final class CacheCleanup {
         return total;
     }
 
-    static String format(Gallery g, long bytes) {
-        return bytes == 0 ? "0 B" : android.text.format.Formatter.formatShortFileSize(g, bytes);
+    static String format(long bytes) {
+        return bytes == 0 ? "0 B" : android.text.format.Formatter.formatShortFileSize(AppLanguage.context(), bytes);
     }
 
     static void confirm(Gallery g, long[] sizes, Runnable refresh) {
@@ -189,18 +191,18 @@ final class CacheCleanup {
             if (bytes == 0 && (kind == Kind.MOTION || kind == Kind.OTHER || kind == Kind.INCOMING)) continue;
             var row = g.box(false);
             g.pad(row, 0, 6);
-            row.addView(g.label(kind.label, 16, false),
+            row.addView(g.label(tr(kind.label), 16, false),
                     new android.widget.LinearLayout.LayoutParams(0, -2, 1));
-            var value = g.label(format(g, bytes), 15, false);
+            var value = g.label(format(bytes), 15, false);
             value.setTextColor(Screen.MUTED);
             row.addView(value, -2, -2);
             list.addView(row, -1, -2);
         }
-        g.prompt("清除缓存", list, "全部清除", () -> {
-            g.prompt("清除缓存", g.label("是否清除应用的所有缓存数据？", 16, false),
-                    "确认清除", () -> clear(g, refresh, false), null);
+        g.prompt(tr(R.string.ui_clear_cache), list, tr(R.string.ui_clear_all), () -> {
+            g.prompt(tr(R.string.ui_clear_cache), g.label(tr(R.string.ui_clear_all_cached_data_for_this), 16, false),
+                    tr(R.string.ui_confirm), () -> clear(g, refresh, false), null);
             return true;
-        }, null, "清除下载", () -> clear(g, refresh, true));
+        }, null, tr(R.string.ui_clear_downloads), () -> clear(g, refresh, true), true);
     }
 
     private static boolean clear(Gallery g, Runnable refresh, boolean downloadsOnly) {
@@ -235,11 +237,11 @@ final class CacheCleanup {
             // 缓存根目录也可能有临时下载，与弹窗的统计范围保持一致。
             ok &= remove(g.getCacheDir(), downloadsOnly ? DOWNLOAD : TEMP);
             if (!downloadsOnly) Glide.get(g).clearDiskCache();
-            if (!ok || !downloads.success()) return "部分缓存未清除";
-            if (downloads.retained()) return "已清理，使用中的文件已保留";
-            return downloadsOnly ? "临时下载已清除" : "缓存已清除";
+            if (!ok || !downloads.success()) return tr(R.string.ui_some_cache_files_remain);
+            if (downloads.retained()) return tr(R.string.ui_cache_cleared_files_in_use_were);
+            return downloadsOnly ? tr(R.string.ui_temporary_downloads_cleared) : tr(R.string.ui_cache_cleared);
         } catch (RuntimeException failure) {
-            return "部分缓存未清除";
+            return tr(R.string.ui_some_cache_files_remain);
         } finally {
             if (!downloadsOnly) finish();
         }

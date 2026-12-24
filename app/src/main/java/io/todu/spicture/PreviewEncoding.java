@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 final class PreviewEncoding {
     // 仅匹配文件名和直接父目录，不扫描像素或读取额外的远端元数据。
     private static final Pattern TEXT_IMAGE = Pattern.compile(
-            "截图|截圖|截屏|屏幕快照|螢幕快照|屏幕捕获|文字|文档|文檔|扫描件|掃描件|二维码|二維碼"
+            "スクリーンショット|画面キャプチャ|スキャン|書類|QRコード|스크린샷|화면 캡처|스캔|문서|截图|截圖|截屏|屏幕快照|螢幕快照|屏幕捕获|文字|文档|文檔|扫描件|掃描件|二维码|二維碼"
                     + "|screen[ _-]?(?:shot|capture|grab)|snipping[ _-]?tool"
                     + "|(?:^|[/_. -])(?:text|documents?|scans?|scanned|qr[ _-]?code)(?=$|[^a-z])",
             Pattern.CASE_INSENSITIVE);

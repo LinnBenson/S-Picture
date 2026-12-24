@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.animation.ValueAnimator;
 import android.os.Bundle;
 import android.view.View;
@@ -14,17 +16,17 @@ import java.util.EnumMap;
 /** 窄屏把浏览选项放在首页，宽屏保留分类栏，只替换右侧内容。 */
 final class SettingsPage {
     private enum Section {
-        BROWSE("照片与备份", R.drawable.ic_photos),
-        VIDEO("视频播放", R.drawable.ic_video_settings),
-        PRIVACY("隐私与权限", R.drawable.ic_lock),
-        NETWORK("网络", R.drawable.ic_cloud),
-        STORAGE("存储与缓存", R.drawable.ic_folder),
-        ABOUT("关于 S Picture", R.drawable.ic_info);
+        BROWSE(R.string.ui_photos_and_backup, R.drawable.ic_photos),
+        VIDEO(R.string.ui_video_playback, R.drawable.ic_video_settings),
+        PRIVACY(R.string.ui_privacy_and_permissions, R.drawable.ic_lock),
+        STORAGE(R.string.ui_storage_and_cache, R.drawable.ic_folder),
+        OTHER(R.string.ui_other_settings, R.drawable.ic_tune),
+        ABOUT(R.string.ui_about_s_picture, R.drawable.ic_info);
 
-        final String title;
+        final int title;
         final int icon;
 
-        Section(String title, int icon) {
+        Section(int title, int icon) {
             this.title = title;
             this.icon = icon;
         }
@@ -95,14 +97,14 @@ final class SettingsPage {
         if (split) {
             var left = g.box(true);
             shell.addView(left, g.dp(navigation), -1);
-            left.addView(g.scrollableHeader("设置", null, () -> {
+            left.addView(g.scrollableHeader(tr(R.string.ui_settings), null, () -> {
                 if (menu != null) menu.smoothScrollTo(0, 0);
             }), -1, g.dp(Screen.PAGE_HEADER));
             var block = g.box(true);
             block.setPadding(g.dp(16), g.dp(4), g.dp(6), g.dp(16));
             menu = scroll(left, block, "menu");
             for (Section item : Section.values()) {
-                TextView label = g.label(item.title, Screen.BODY, false);
+                TextView label = g.label(tr(item.title), Screen.BODY, false);
                 g.menuIcon(label, g.menuDrawable(item.icon), false);
                 label.setMinHeight(g.dp(54));
                 g.pad(label, 14, 10);
@@ -147,7 +149,7 @@ final class SettingsPage {
         View old = pane.getChildAt(0);
         var page = g.box(true);
         boolean home = !split && section == Section.BROWSE;
-        String title = home ? "设置" : section.title;
+        String title = home ? tr(R.string.ui_settings) : tr(section.title);
         page.setAccessibilityPaneTitle(title);
         page.addView(g.scrollableHeader(title, home || split ? null : this::back, this::scrollToTop),
                 -1, g.dp(Screen.PAGE_HEADER));
@@ -165,7 +167,7 @@ final class SettingsPage {
             }
             case VIDEO -> options.playback(block);
             case PRIVACY -> options.privacy(block);
-            case NETWORK -> options.network(block);
+            case OTHER -> options.other(block);
             case STORAGE -> options.storage(block);
             case ABOUT -> about.attach(block);
         }
@@ -186,7 +188,7 @@ final class SettingsPage {
                 case ABOUT -> BuildConfig.VERSION_NAME;
                 default -> "";
             };
-            var detail = options.option(card, item.title, value, item.icon);
+            var detail = options.option(card, tr(item.title), value, item.icon);
             if (item == Section.STORAGE) detail.setTag(CacheCleanup.class);
             g.taps.bind((View) detail.getParent(), v -> select(item));
         }

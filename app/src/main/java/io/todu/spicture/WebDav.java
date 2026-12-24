@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.util.Xml;
 import org.xmlpull.v1.XmlPullParser;
 import okhttp3.*;
@@ -32,17 +34,17 @@ final class WebDav {
 
         Failure(int code) {
             super(switch (code) {
-                case 401 -> "请检查 WebDAV 账号和密码";
-                case 408, 504 -> "WebDAV 连接超时";
-                case 409 -> "目标目录不存在或有冲突";
-                case 412 -> "文件已更改，请刷新相册";
-                case 416 -> "文件大小已变，请刷新相册";
-                case 423 -> "服务器文件已锁定";
-                case 507 -> "服务器存储空间不足";
-                case 403 -> "没有访问权限";
-                case 404, 405 -> "请检查 WebDAV 目录地址";
-                case 301, 302, 307, 308 -> "请填写跳转后的完整地址";
-                default -> "WebDAV 请求失败（" + code + "）";
+                case 401 -> tr(R.string.ui_check_webdav_username_and_password);
+                case 408, 504 -> tr(R.string.ui_webdav_connection_timed_out);
+                case 409 -> tr(R.string.ui_destination_missing_or_conflicting);
+                case 412 -> tr(R.string.ui_file_changed_refresh_the_album);
+                case 416 -> tr(R.string.ui_file_size_changed_refresh_the_album);
+                case 423 -> tr(R.string.ui_server_file_locked);
+                case 507 -> tr(R.string.ui_server_storage_full);
+                case 403 -> tr(R.string.ui_no_access);
+                case 404, 405 -> tr(R.string.ui_check_the_webdav_folder_address);
+                case 301, 302, 307, 308 -> tr(R.string.ui_enter_the_full_redirect_address);
+                default -> tr(R.string.ui_webdav_request_failed, code);
             });
             status = code;
         }

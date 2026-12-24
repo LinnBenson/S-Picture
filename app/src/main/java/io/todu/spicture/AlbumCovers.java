@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import java.io.File;
 import java.util.List;
 
@@ -18,7 +20,7 @@ final class AlbumCovers {
         if (!hasLocalCover(g, key)) return;
         g.prefs.edit().remove(slot(key)).apply();
         refresh(g, key);
-        g.toast("已还原封面");
+        g.toast(tr(R.string.ui_cover_restored));
     }
 
     static void refresh(Gallery g, String key) {
@@ -42,17 +44,17 @@ final class AlbumCovers {
         if (item.remote == null) {
             String key = g.album == null ? item.path : g.album;
             g.prefs.edit().putString(slot(key), item.uri.toString()).apply();
-            g.toast("已设为相册封面");
+            g.toast(tr(R.string.ui_album_cover_set));
             return;
         }
         String key = g.album;
         Server server = g.net.server;
         if (server == null || key == null || !item.scope.equals(g.net.cacheScope(key))) {
-            g.toast("请重新打开网络相册");
+            g.toast(tr(R.string.ui_reopen_the_network_album));
             return;
         }
         var dialog = g.sheet();
-        var body = g.sheetBody(dialog, "正在设置封面");
+        var body = g.sheetBody(dialog, tr(R.string.ui_setting_cover));
         var progress = new android.widget.ProgressBar(g);
         body.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         body.addView(progress, g.dp(32), g.dp(32));
@@ -67,14 +69,14 @@ final class AlbumCovers {
                 if (g.isDestroyed() || !dialog.isShowing()) return;
                 dialog.dismiss();
                 if (!saved || server != g.net.server || !key.equals(g.album)) {
-                    g.toast("封面设置失败");
+                    g.toast(tr(R.string.ui_could_not_set_cover));
                     return;
                 }
                 String previous = g.prefs.getString(slot(key), null);
                 g.prefs.edit().putString(slot(key), relative).apply();
                 if (previous != null && !previous.equals(relative))
                     g.io.execute(() -> chosen(g, item.scope, previous).delete());
-                g.toast("已设为相册封面");
+                g.toast(tr(R.string.ui_album_cover_set));
             });
         });
     }

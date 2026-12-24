@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.animation.ValueAnimator;
 import android.graphics.*;
 import android.view.*;
@@ -68,7 +70,7 @@ final class PullRefresh extends FrameLayout {
     private void bindRefresh(View target) {
         androidx.core.view.ViewCompat.addAccessibilityAction(
                 target,
-                g.album == null ? "刷新媒体库" : "刷新相册",
+                g.album == null ? tr(R.string.ui_refresh_library) : tr(R.string.ui_refresh_album),
                 (v, args) -> requestRefresh());
     }
 
@@ -203,7 +205,7 @@ final class PullRefresh extends FrameLayout {
         curve.arcTo(-radius, -radius, radius, radius, 0, 180, false);
         curve.close();
         c.drawPath(curve, paint);
-        paint.setColor(armed ? Color.WHITE : phase == Phase.FAILED ? Screen.DANGER : Screen.BLUE);
+        paint.setColor(armed ? Screen.ON_ACCENT : phase == Phase.FAILED ? Screen.DANGER : Screen.BLUE);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.8f);
         float scale = radius / 16;

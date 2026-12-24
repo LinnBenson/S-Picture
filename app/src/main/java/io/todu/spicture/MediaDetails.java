@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static androidx.exifinterface.media.ExifInterface.*;
 
 import android.media.MediaMetadataRetriever;
@@ -51,7 +52,7 @@ final class MediaDetails {
         void show(Actions actions, LinearLayout body) {
             boolean adjusted = indexed > 0 && original != 0 && !same(indexed, original);
             if (indexed > 0 && (original == 0 || adjusted))
-                actions.detail(body, R.drawable.ic_date, (adjusted ? "相册时间  " : "拍摄时间  ") + date(indexed));
+                actions.detail(body, R.drawable.ic_date, (adjusted ? tr(R.string.ui_album_date) : tr(R.string.ui_captured)) + date(indexed));
             if (original != 0) {
                 long time = !adjusted && indexed % 1000 != 0 && original % 1000 == 0 ? indexed : original;
                 String stamp = date(time);
@@ -62,12 +63,12 @@ final class MediaDetails {
                         // 部分相机写入无效时区，沿用本地时间。
                     }
                 }
-                actions.detail(body, R.drawable.ic_date, "拍摄时间  " + stamp);
+                actions.detail(body, R.drawable.ic_date, tr(R.string.ui_captured) + stamp);
             }
             if (modified > 0 && !same(modified, indexed) && !same(modified, original))
-                actions.detail(body, R.drawable.ic_date, "修改时间  " + date(modified));
+                actions.detail(body, R.drawable.ic_date, tr(R.string.ui_modified) + date(modified));
             if (fallback > 0 && !same(fallback, original))
-                actions.detail(body, R.drawable.ic_date, "相册时间  " + date(fallback));
+                actions.detail(body, R.drawable.ic_date, tr(R.string.ui_album_date) + date(fallback));
         }
     }
 
@@ -165,7 +166,7 @@ final class MediaDetails {
         if (make != null && (model == null || !model.toLowerCase(Locale.ROOT).startsWith(make.toLowerCase(Locale.ROOT))))
             model = model == null ? make : make + " " + model;
         add(fields, R.drawable.ic_camera, "", model);
-        add(fields, R.drawable.ic_camera, "镜头", exif.getAttribute(TAG_LENS_MODEL));
+        add(fields, R.drawable.ic_camera, tr(R.string.ui_lens), exif.getAttribute(TAG_LENS_MODEL));
         var params = new StringJoiner("    ");
         double focal = exif.getAttributeDouble(TAG_FOCAL_LENGTH, 0);
         double aperture = exif.getAttributeDouble(TAG_F_NUMBER, 0);
@@ -175,7 +176,7 @@ final class MediaDetails {
         if (aperture > 0) params.add("ƒ/" + aperture);
         if (exposure > 0) {
             String seconds = exposure <= 0.5 ? "1/" + Math.round(1 / exposure) : Double.toString(exposure);
-            params.add(seconds + " 秒");
+            params.add(seconds + tr(R.string.ui_seconds_unit));
         }
         if (iso > 0) params.add("ISO " + iso);
         add(fields, R.drawable.ic_exposure, "", params.toString());
@@ -183,25 +184,25 @@ final class MediaDetails {
         if (gps != null) {
             String location = String.format(Locale.ROOT, "%.6f, %.6f", gps[0], gps[1]);
             double altitude = exif.getAltitude(Double.NaN);
-            if (Double.isFinite(altitude)) location += String.format(Locale.ROOT, "  海拔 %.1f 米", altitude);
+            if (Double.isFinite(altitude)) location += String.format(Locale.ROOT, tr(R.string.ui_altitude), altitude);
             fields.add(new Field(R.drawable.ic_location, "", location));
         }
-        add(fields, R.drawable.ic_info, "描述", exif.getAttribute(TAG_IMAGE_DESCRIPTION));
-        add(fields, R.drawable.ic_info, "作者", exif.getAttribute(TAG_ARTIST));
-        add(fields, R.drawable.ic_info, "版权", exif.getAttribute(TAG_COPYRIGHT));
-        add(fields, R.drawable.ic_info, "软件", exif.getAttribute(TAG_SOFTWARE));
-        add(fields, R.drawable.ic_info, "备注", exif.getAttribute(TAG_USER_COMMENT));
+        add(fields, R.drawable.ic_info, tr(R.string.ui_description), exif.getAttribute(TAG_IMAGE_DESCRIPTION));
+        add(fields, R.drawable.ic_info, tr(R.string.ui_author), exif.getAttribute(TAG_ARTIST));
+        add(fields, R.drawable.ic_info, tr(R.string.ui_copyright), exif.getAttribute(TAG_COPYRIGHT));
+        add(fields, R.drawable.ic_info, tr(R.string.ui_software), exif.getAttribute(TAG_SOFTWARE));
+        add(fields, R.drawable.ic_info, tr(R.string.ui_notes), exif.getAttribute(TAG_USER_COMMENT));
     }
 
     private static void video(FileDescriptor file, List<Field> fields) throws java.io.IOException {
         try (var reader = new MediaMetadataRetriever()) {
             reader.setDataSource(file);
-            add(fields, R.drawable.ic_date, "原片时间", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE));
+            add(fields, R.drawable.ic_date, tr(R.string.ui_original_date), reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE));
             add(fields, R.drawable.ic_location, "", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION));
-            add(fields, R.drawable.ic_info, "标题", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE));
-            add(fields, R.drawable.ic_info, "作者", reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR));
+            add(fields, R.drawable.ic_info, tr(R.string.ui_title), reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE));
+            add(fields, R.drawable.ic_info, tr(R.string.ui_author), reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR));
             String duration = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            if (duration != null) add(fields, R.drawable.ic_info, "时长", Media.clock(Long.parseLong(duration)));
+            if (duration != null) add(fields, R.drawable.ic_info, tr(R.string.ui_duration), Media.clock(Long.parseLong(duration)));
         }
     }
 

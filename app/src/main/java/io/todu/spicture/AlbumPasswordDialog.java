@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -16,12 +18,13 @@ final class AlbumPasswordDialog extends Dialog {
     private final ScrollView scroll;
 
     AlbumPasswordDialog(Gallery gallery, boolean setup, boolean changing) {
-        this(gallery, setup, !setup ? "输入相册密码" : changing ? "设置新密码" : "设置相册密码",
-                setup ? "4–20 位密码" : "相册密码", null);
+        this(gallery, setup, !setup ? tr(R.string.ui_enter_album_password) : changing ? tr(R.string.ui_set_new_password) : tr(R.string.ui_set_album_password),
+                setup ? tr(R.string.ui_option_4_20_characters) : tr(R.string.ui_album_password), null);
     }
 
     AlbumPasswordDialog(Gallery gallery, boolean setup, String title, String hint, String note) {
-        super(gallery, android.R.style.Theme_Material_Light_NoActionBar);
+        super(gallery, AppTheme.dark ? android.R.style.Theme_Material_NoActionBar
+                : android.R.style.Theme_Material_Light_NoActionBar);
         g = gallery;
         var window = getWindow();
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -38,7 +41,7 @@ final class AlbumPasswordDialog extends Dialog {
                 super.onMeasure(MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY), height);
             }
         };
-        scroll.setBackground(g.shape(Color.WHITE, 24));
+        scroll.setBackground(g.shape(Screen.SURFACE, 24));
         scroll.setClipToOutline(true);
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         var body = g.box(true);
@@ -55,7 +58,7 @@ final class AlbumPasswordDialog extends Dialog {
         }
         first = field(hint);
         body.addView(first, -1, -2);
-        repeat = setup ? field("再次输入密码") : null;
+        repeat = setup ? field(tr(R.string.ui_confirm_password)) : null;
         if (setup) {
             var params = new LinearLayout.LayoutParams(-1, -2);
             params.topMargin = g.dp(10);
@@ -75,8 +78,8 @@ final class AlbumPasswordDialog extends Dialog {
         body.addView(error, -1, -2);
         var actions = g.box(false);
         actions.setPadding(0, g.dp(18), 0, 0);
-        cancel = SheetMenu.button(g, "取消", false, false);
-        submit = SheetMenu.button(g, setup ? "保存" : "验证", true, false);
+        cancel = SheetMenu.button(g, tr(R.string.ui_cancel), false, false);
+        submit = SheetMenu.button(g, setup ? tr(R.string.ui_save) : tr(R.string.ui_verify), true, false);
         actions.addView(cancel, new LinearLayout.LayoutParams(0, -2, 1));
         actions.addView(new Space(g), g.dp(12), 1);
         actions.addView(submit, new LinearLayout.LayoutParams(0, -2, 1));

@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.net.*;
@@ -106,7 +108,7 @@ final class BackupSync {
         boolean vault = VaultBackup.enabled(prefs);
         if (vault && !VaultBackup.allowed(context)) {
             VaultBackup.clear(prefs.edit()).apply();
-            Backup.message(prefs, "请设置系统锁屏密码和相册锁后重新开启加密备份", true);
+            Backup.message(prefs, tr(R.string.ui_set_a_screen_lock_and_album), true);
             vault = false;
             if (!Backup.enabled(prefs)) return false;
         }
@@ -117,7 +119,7 @@ final class BackupSync {
             if (mode == Backup.RESTORE) albums = Set.of(prefs.getString(BackupRestore.PATH, ""));
             for (String path : albums) edit.putInt(Backup.STATUS + path, Backup.ERROR);
             edit.apply();
-            Backup.message(prefs, !mediaAccess ? "请允许访问照片和视频" : "请检查目标相册并保存登录信息", true);
+            Backup.message(prefs, !mediaAccess ? tr(R.string.ui_allow_access_to_photos_and_videos) : tr(R.string.ui_check_the_destination_and_save_your), true);
             return false;
         }
         scan = mode != Backup.AUTO || due(prefs);
@@ -142,7 +144,7 @@ final class BackupSync {
             if (!mediaAccess) {
                 if (!albums.isEmpty() || mode == Backup.MERGE) {
                     for (String path : albums) prefs.edit().putInt(Backup.STATUS + path, Backup.ERROR).apply();
-                    Backup.message(prefs, "普通相册需要照片和视频访问权限", true);
+                    Backup.message(prefs, tr(R.string.ui_regular_albums_need_photo_and_video), true);
                 }
                 albums = Set.of();
             }
@@ -155,7 +157,7 @@ final class BackupSync {
                 var edit = prefs.edit();
                 for (String path : albums) edit.putInt(Backup.STATUS + path, Backup.ERROR);
                 edit.apply();
-                Backup.message(prefs, "无法读取备份目录，稍后重试", true);
+                Backup.message(prefs, tr(R.string.ui_cannot_read_backup_folder_try_again), true);
                 return true;
             }
             if (probe && !scan) return false;
@@ -194,7 +196,7 @@ final class BackupSync {
                     if (before == failed + unknown && (scan || touched))
                         completed.put(source, name);
                 } catch (Exception unavailable) {
-                    errors.add("目录或连接失败");
+                    errors.add(tr(R.string.ui_folder_or_connection_error));
                     failed++;
                 }
                 if (stopped()) return false;
@@ -209,17 +211,17 @@ final class BackupSync {
         Backup.progress = null;
         if (saved + skipped + unknown + renamed + deleted + downloaded + failed > 0 || mode != Backup.AUTO) {
             StringJoiner summary = new StringJoiner(" · ");
-            if (mode == Backup.MERGE) summary.add(failed + unknown + awaiting == 0 ? "相册同步完成" : "相册同步未完成");
-            if (mode == Backup.CHECK && saved + downloaded + deleted + awaiting == 0 && failed + unknown == 0) summary.add("检查完成，无需补传");
-            if (awaiting > 0) summary.add(awaiting + " 项等待写入授权");
-            if (downloaded > 0) summary.add("已下载 " + downloaded + " 项");
-            if (saved > 0) summary.add("已上传 " + saved + " 项");
-            if (replaced > 0) summary.add((serverFirst ? "覆盖本机 " : "覆盖服务器 ") + replaced + " 项");
-            if (unknown > 0) summary.add("无法获取大小，已跳过 " + unknown + " 项");
-            if (skipped > 0) summary.add("跳过同名 " + skipped + " 项");
-            if (renamed > 0) summary.add("已改名 " + renamed + " 项");
-            if (deleted > 0) summary.add("已删除 " + deleted + " 项");
-            if (failed > 0) summary.add(String.join("、", errors) + "，将重试");
+            if (mode == Backup.MERGE) summary.add(failed + unknown + awaiting == 0 ? tr(R.string.ui_albums_synced) : tr(R.string.ui_album_sync_incomplete));
+            if (mode == Backup.CHECK && saved + downloaded + deleted + awaiting == 0 && failed + unknown == 0) summary.add(tr(R.string.ui_check_complete_nothing_to_upload));
+            if (awaiting > 0) summary.add(awaiting + tr(R.string.ui_waiting_write_suffix));
+            if (downloaded > 0) summary.add(tr(R.string.ui_downloaded) + downloaded + tr(R.string.ui_item_unit));
+            if (saved > 0) summary.add(tr(R.string.ui_uploaded) + saved + tr(R.string.ui_item_unit));
+            if (replaced > 0) summary.add((serverFirst ? tr(R.string.ui_replaced_on_device) : tr(R.string.ui_replaced_on_server)) + replaced + tr(R.string.ui_item_unit));
+            if (unknown > 0) summary.add(tr(R.string.ui_skipped_unknown_sizes) + unknown + tr(R.string.ui_item_unit));
+            if (skipped > 0) summary.add(tr(R.string.ui_skipped_matching_names) + skipped + tr(R.string.ui_item_unit));
+            if (renamed > 0) summary.add(tr(R.string.ui_renamed) + renamed + tr(R.string.ui_item_unit));
+            if (deleted > 0) summary.add(tr(R.string.ui_deleted) + deleted + tr(R.string.ui_item_unit));
+            if (failed > 0) summary.add(String.join("、", errors) + tr(R.string.ui_will_retry));
             Backup.message(prefs, summary.toString(), failed + unknown > 0);
         }
         if (mode != Backup.AUTO && failed == 0 && !cancelled.getAsBoolean()) {
@@ -247,13 +249,13 @@ final class BackupSync {
             downloaded += vault.downloaded;
             deleted += vault.deleted;
             if (vault.failed > 0) {
-                errors.add("加密文件传输失败或大小不符");
+                errors.add(tr(R.string.ui_encrypted_transfer_failed_or_file_sizes));
                 failed += vault.failed;
             }
         } catch (Exception error) {
             if (stopped()) return;
             failed++;
-            errors.add("加密相册备份失败，请检查连接和加密备份目录");
+            errors.add(tr(R.string.ui_encrypted_backup_failed_check_the_connection));
         }
         if (!stopped()) VaultBackup.finish(prefs, change, before == failed);
     }
@@ -269,23 +271,23 @@ final class BackupSync {
         String source = Backup.source(prefs, path);
         prefs.edit().putInt(Backup.STATUS + path, Backup.BUSY).apply();
         int unavailable = 0;
-        String stage = "读取释放记录失败";
+        String stage = tr(R.string.ui_cannot_read_space_saving_records);
         try {
             var records = index.releasedSummary(source).get(source);
             if (records != null) {
                 String name = prefs.getString("backupFolder:" + source, BackupAlbums.name(prefs, path));
-                stage = "无法打开服务器上的备份目录";
+                stage = tr(R.string.ui_cannot_open_server_backup_folder);
                 var folder = target.open(name, false);
-                stage = "无法核对释放记录";
+                stage = tr(R.string.ui_cannot_verify_space_saving_records);
                 var names = new HashSet<String>();
                 index.collectReleased(source, folder, names);
                 unavailable = (int) records.count() - names.size();
-                stage = "无法读取本机相册";
+                stage = tr(R.string.ui_cannot_read_local_album);
                 var items = Media.read(context.getContentResolver(), "external", null, path, cancelled);
                 for (var item : items) if (!item.trash && names.remove(item.name)) skipped++;
                 var incoming = folder.released(names);
                 unavailable += names.size() - incoming.size();
-                stage = "无法写入原存储位置";
+                stage = tr(R.string.ui_cannot_write_to_original_location);
                 download(incoming, folder, items, path, source, 0, Map.of());
             }
         } catch (Exception failure) {
@@ -295,13 +297,13 @@ final class BackupSync {
         }
         if (stopped()) return false;
         var message = new StringJoiner(" · ");
-        if (downloaded > 0) message.add("已恢复 " + downloaded + " 项");
-        if (skipped > 0) message.add("本机已有 " + skipped + " 项");
-        if (unavailable > 0) message.add("服务器文件已变更或缺失 " + unavailable + " 项");
-        if (awaiting > 0) message.add(awaiting + " 项等待写入授权");
-        if (failed > 0) message.add(failed + " 项未恢复");
+        if (downloaded > 0) message.add(tr(R.string.ui_restored) + downloaded + tr(R.string.ui_item_unit));
+        if (skipped > 0) message.add(tr(R.string.ui_already_on_device) + skipped + tr(R.string.ui_item_unit));
+        if (unavailable > 0) message.add(tr(R.string.ui_changed_or_missing_on_server) + unavailable + tr(R.string.ui_item_unit));
+        if (awaiting > 0) message.add(awaiting + tr(R.string.ui_waiting_write_suffix));
+        if (failed > 0) message.add(failed + tr(R.string.ui_not_restored));
         for (String reason : errors) message.add(reason);
-        if (message.length() == 0) message.add("没有待恢复的文件");
+        if (message.length() == 0) message.add(tr(R.string.ui_nothing_to_restore));
         boolean error = failed + unavailable + awaiting > 0;
         prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH)
                 .putInt(Backup.STATUS + path, error ? Backup.ERROR : Backup.DONE).apply();
@@ -321,16 +323,16 @@ final class BackupSync {
     }
 
     private static String downloadError(Exception error) {
-        if (denied(error)) return "需要写入授权";
+        if (denied(error)) return tr(R.string.ui_write_access_required);
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof java.nio.file.FileAlreadyExistsException) return "本机已有同名文件";
-            if (cause instanceof java.util.concurrent.TimeoutException) return "媒体库扫描超时，请刷新相册";
-            if (cause instanceof java.net.SocketTimeoutException) return "服务器响应超时";
+            if (cause instanceof java.nio.file.FileAlreadyExistsException) return tr(R.string.ui_local_file_with_the_same_name);
+            if (cause instanceof java.util.concurrent.TimeoutException) return tr(R.string.ui_media_scan_timed_out_refresh_the);
+            if (cause instanceof java.net.SocketTimeoutException) return tr(R.string.ui_server_timed_out);
             if (cause instanceof java.net.SocketException || cause instanceof java.net.UnknownHostException)
-                return "无法连接服务器";
+                return tr(R.string.ui_cannot_connect_to_server);
             if (cause instanceof android.system.ErrnoException e && e.errno == android.system.OsConstants.ENOSPC)
-                return "本机存储空间不足";
-            if (cause instanceof RemoteActions.Changed) return "服务器文件已变更";
+                return tr(R.string.ui_not_enough_local_storage);
+            if (cause instanceof RemoteActions.Changed) return tr(R.string.ui_server_file_changed);
         }
         return null;
     }
@@ -417,7 +419,7 @@ final class BackupSync {
                 index.remove(source, old);
                 deleted++;
             } catch (Exception unavailable) {
-                errors.add("删除失败");
+                errors.add(tr(R.string.ui_delete_failed));
                 failed++;
             }
         }
@@ -449,7 +451,7 @@ final class BackupSync {
                 // 先从上传队列移除冲突项。即使服务器原件不可读，也不能反向覆盖。
                 Media remote = folder.media(entry);
                 if (remote == null || remote.size <= 0) {
-                    errors.add("服务器文件不可用");
+                    errors.add(tr(R.string.ui_server_file_unavailable));
                     failed++;
                 } else replacements.put(remote, item);
                 return true;
@@ -505,7 +507,7 @@ final class BackupSync {
                 int slot = i - first;
                 Media item = items.get(i);
                 if (!upload) bytes.network(false, false, read::abort);
-                String stage = "下载或写入失败";
+                String stage = tr(R.string.ui_download_or_write_failed);
                 try {
                     if (item.size <= 0) throw new IOException();
                     if (upload) {
@@ -514,11 +516,11 @@ final class BackupSync {
                     } else {
                         Media local = replacements.get(item);
                         String disk = local == null ? volume : MediaStore.getVolumeName(local.uri);
-                        if (local != null) stage = "覆盖本机失败";
+                        if (local != null) stage = tr(R.string.ui_could_not_replace_local_file);
                         Uri directory = disk.equals(volume) ? granted : access.folder(disk, path);
                         Uri uri = local == null ? folder.download(item, path, disk, bytes, read, directory)
                                 : folder.replace(item, local, path, bytes, read, directory);
-                        stage = "媒体库登记失败，请刷新相册";
+                        stage = tr(R.string.ui_could_not_register_media_refresh_the);
                         rememberDownload(uri, item, source, path, disk, local == null, folder.entry(item.name));
                     }
                 } catch (Exception failure) {
@@ -526,9 +528,9 @@ final class BackupSync {
                         denied[slot] = true;
                         return;
                     }
-                    if (!upload && failure instanceof IllegalArgumentException) stage = "系统不支持此目录或文件格式";
+                    if (!upload && failure instanceof IllegalArgumentException) stage = tr(R.string.ui_unsupported_folder_or_format);
                     failures[slot] = !upload ? Objects.requireNonNullElse(downloadError(failure), stage)
-                            : folder.hasFile(item) ? "覆盖失败" : "上传或改名失败";
+                            : folder.hasFile(item) ? tr(R.string.ui_replace_failed) : tr(R.string.ui_upload_or_rename_failed);
                 }
             });
             for (int slot = 0; slot < count; slot++) {
@@ -599,7 +601,7 @@ final class BackupSync {
         String volume = prefs.getString("backupVolume:" + path, items.isEmpty()
                 ? MediaStore.VOLUME_EXTERNAL_PRIMARY : MediaStore.getVolumeName(items.get(0).uri));
         if (!versions.containsKey(volume)) {
-            errors.add("原存储设备不可用");
+            errors.add(tr(R.string.ui_original_storage_unavailable));
             failed += incoming.size();
             return;
         }

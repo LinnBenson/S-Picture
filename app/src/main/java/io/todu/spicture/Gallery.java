@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.app.*;
@@ -157,7 +158,7 @@ public class Gallery extends Screen {
                 if (MediaManagement.originalAllowed(this)) release.start();
                 else {
                     release.finish();
-                    toast("需要读取原始照片才能核对备份");
+                    toast(tr(R.string.ui_original_photos_are_needed_to_verify));
                 }
             }
             return;
@@ -165,7 +166,7 @@ public class Gallery extends Screen {
         if (r == MediaManagement.LOCATION) {
             MediaManagement.refresh(this);
             if (g.length == 0 || g[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                toast("未授权读取照片位置，修改时可能仍需确认");
+                toast(tr(R.string.ui_location_access_denied_changes_may_still));
             return;
         }
         if (r == Vault.LOCATION) {
@@ -181,7 +182,7 @@ public class Gallery extends Screen {
         if (Backup.enabled(prefs)) BackupJob.request(this);
         MediaAccess state = access();
         if (settingsVisible || state == MediaAccess.NONE)
-            toast(state == MediaAccess.NONE ? "请在应用权限中允许访问照片和视频" : state.label);
+            toast(state == MediaAccess.NONE ? tr(R.string.ui_allow_photo_and_video_access_in) : tr(state.label));
         reload();
     }
 
@@ -244,7 +245,7 @@ public class Gallery extends Screen {
                                         pull.finish(false);
                                     refreshing = false;
                                     if (deletion.checking()) deletion.failedRead();
-                                    else if (!batch.restoreReadFailed()) toast("无法读取媒体库，请检查权限");
+                                    else if (!batch.restoreReadFailed()) toast(tr(R.string.ui_cannot_read_media_check_permissions));
                                     if (root.getChildCount() == 0) render();
                                     else updates.resume();
                                 });
@@ -512,7 +513,7 @@ public class Gallery extends Screen {
         }
         if (request == FloatingVideo.REQUEST) return;
         if (request == APP_SETTINGS) {
-            toast(access().label);
+            toast(tr(access().label));
             reload();
             return;
         }
@@ -569,7 +570,7 @@ public class Gallery extends Screen {
                             Uri.parse("package:" + getPackageName())),
                     APP_SETTINGS);
         } catch (ActivityNotFoundException e) {
-            toast("请在系统设置中查看 S Picture 的权限");
+            toast(tr(R.string.ui_check_s_picture_permissions_in_system));
         }
     }
 
@@ -581,8 +582,8 @@ public class Gallery extends Screen {
         }
         if (state.limited()) {
             choose(
-                    state.label,
-                    new String[] {"选择照片和视频", "系统权限设置"},
+                    tr(state.label),
+                    new String[] {tr(R.string.ui_select_photos_and_videos), tr(R.string.ui_system_permissions)},
                     menuIcons(R.drawable.ic_photos, R.drawable.ic_settings),
                     i -> {
                         if (i == 0) ask();
@@ -602,8 +603,8 @@ public class Gallery extends Screen {
             appSettings();
         } else {
             choose(
-                    state.label,
-                    new String[] {"允许访问照片和视频", "系统权限设置"},
+                    tr(state.label),
+                    new String[] {tr(R.string.ui_allow_photo_and_video_access), tr(R.string.ui_system_permissions)},
                     menuIcons(R.drawable.ic_photos, R.drawable.ic_settings),
                     i -> {
                         if (i == 0) ask();
@@ -623,7 +624,7 @@ public class Gallery extends Screen {
     void navigationSurface() {
         boolean home = !inMore && album == null && !selection.active;
         surfaces(
-                selection.active || (home && !wide()) ? Color.WHITE : 0,
+                selection.active || (home && !wide()) ? SURFACE : 0,
                 home && wide() ? dp(72) : 0);
     }
 
@@ -693,13 +694,13 @@ public class Gallery extends Screen {
         boolean side = wide();
         LinearLayout rail = box(side);
         if (!side) pad(rail, 8, 6);
-        rail.setBackgroundColor(Color.WHITE);
+        rail.setBackgroundColor(SURFACE);
         for (int i = 0; i < 3; i++) {
             int n = i;
             boolean selected = i == (settingsVisible ? 2 : tab ? 1 : 0);
             LinearLayout cell = box(side);
             cell.setGravity(CENTER);
-            String name = new String[] {"照片", "相册", "设置"}[i];
+            String name = new String[] {tr(R.string.ui_photos_tab), tr(R.string.ui_albums_tab), tr(R.string.ui_settings)}[i];
             ImageView icon = new ImageView(this);
             icon(
                     icon,
@@ -758,7 +759,7 @@ public class Gallery extends Screen {
         // 侧栏用剩余空间将设置推到底部，极矮窗口仍能滚动到最后一项。
         rail.setGravity(TOP);
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.WHITE);
+        scroll.setBackgroundColor(SURFACE);
         scroll.setFillViewport(true);
         scroll.addView(rail, -1, -2);
         return scroll;
@@ -769,6 +770,11 @@ public class Gallery extends Screen {
     }
 
     String title(String key) {
+        // 内置相册的键需要跨语言保持稳定，用户设置的名称始终按原文显示。
+        if ("收藏".equals(key)) return tr(R.string.ui_favorites);
+        if ("更多".equals(key)) return tr(R.string.ui_more);
+        if ("已删除".equals(key)) return tr(R.string.ui_recently_deleted);
+        if (VaultStore.TITLE.equals(key)) return tr(R.string.ui_encrypted_album);
         if (key.startsWith("net:")) {
             String name = prefs.getString("albumName:" + key, null);
             return name != null ? name : networkDefault(key);
@@ -800,14 +806,14 @@ public class Gallery extends Screen {
         input.setHint(folder);
         input.setText(title(path));
         input.selectAll();
-        prompt("重命名相册", input, "保存", () -> {
+        prompt(tr(R.string.ui_rename_album), input, tr(R.string.ui_save), () -> {
             String name = input.getText().toString().trim();
             if (remote && networkNameTaken(name.isEmpty() ? folder : name, path)) {
-                input.setError("网络相册名称已存在");
+                input.setError(tr(R.string.ui_network_album_name_already_exists));
                 return false;
             }
             if (!name.equals(folder) && (name.contains("/") || name.contains("\\"))) {
-                input.setError("名称不能包含路径分隔符");
+                input.setError(tr(R.string.ui_names_cannot_contain_path_separators));
                 return false;
             }
             var edit = prefs.edit();
@@ -872,41 +878,41 @@ public class Gallery extends Screen {
     private void options(String key, BackupRestore.Summary released) {
         boolean remote = key.startsWith("net:");
         View subfolders = remote ? new ScanRange(this, key).row : null;
-        String lock = security.locked(key) ? "解除相册锁" : "锁定相册";
-        String toggle = hidden(key) ? "在首页显示" : "在首页隐藏";
+        String lock = security.locked(key) ? tr(R.string.ui_unlock_album) : tr(R.string.ui_lock_album);
+        String toggle = hidden(key) ? tr(R.string.ui_show_on_home_screen) : tr(R.string.ui_hide_from_home_screen);
         // 只有相册内的更多菜单提供内容排序，首页长按只管理相册。
         boolean inside = key.equals(album);
         record Entry(String name, int icon) {}
         var entries = new ArrayList<Entry>();
-        if (inside) entries.add(new Entry("排序", R.drawable.ic_drag));
+        if (inside) entries.add(new Entry(tr(R.string.ui_sort), R.drawable.ic_drag));
         int visibility = !remote || !inside ? entries.size() : -1;
         if (visibility >= 0) entries.add(new Entry(toggle, hidden(key) ? R.drawable.ic_show : R.drawable.ic_hide));
         int editNetwork = remote ? entries.size() : -1;
-        if (remote && inside) entries.add(new Entry(NetworkLogin.usesKey(this, key) ? "更换私钥" : "修改密码",
+        if (remote && inside) entries.add(new Entry(NetworkLogin.usesKey(this, key) ? tr(R.string.ui_replace_private_key) : tr(R.string.ui_change_password),
                 R.drawable.ic_key));
-        else if (remote) entries.add(new Entry("编辑连接", R.drawable.ic_settings));
+        else if (remote) entries.add(new Entry(tr(R.string.ui_edit_connection), R.drawable.ic_settings));
         int lockIndex = entries.size();
         entries.add(new Entry(lock, security.locked(key) ? R.drawable.ic_unlock : R.drawable.ic_lock));
         int rename = entries.size();
-        entries.add(new Entry("重命名", R.drawable.ic_edit));
+        entries.add(new Entry(tr(R.string.ui_rename), R.drawable.ic_edit));
         boolean stop = generating.active(key);
         int generate = remote && !inside ? entries.size() : -1;
-        if (generate >= 0) entries.add(stop ? new Entry("停止生成缩略图", R.drawable.ic_stop)
-                : new Entry("生成缩略图", R.drawable.ic_grid));
+        if (generate >= 0) entries.add(stop ? new Entry(tr(R.string.ui_stop_generating_thumbnails), R.drawable.ic_stop)
+                : new Entry(tr(R.string.ui_generate_thumbnails), R.drawable.ic_grid));
         int clearThumbnails = entries.size();
-        if (remote && !inside) entries.add(new Entry("清除缩略图缓存", R.drawable.ic_trash));
+        if (remote && !inside) entries.add(new Entry(tr(R.string.ui_clear_thumbnail_cache), R.drawable.ic_trash));
         int removeNetwork = remote ? entries.size() : -1;
-        if (remote) entries.add(new Entry("移除网络相册", R.drawable.ic_remove));
+        if (remote) entries.add(new Entry(tr(R.string.ui_remove_network_album), R.drawable.ic_remove));
         int backup = !remote && !inside && key.contains("/") ? entries.size() : -1;
         if (backup >= 0) entries.add(new Entry(Backup.albums(prefs).contains(key)
-                ? "关闭备份" : "启用备份", R.drawable.ic_backup_busy));
+                ? tr(R.string.ui_turn_off_backup) : tr(R.string.ui_enable_backup), R.drawable.ic_backup_busy));
         int free = backup >= 0 && Backup.albums(prefs).contains(key) ? entries.size() : -1;
-        if (free >= 0) entries.add(new Entry("释放已备份空间", R.drawable.ic_remove));
+        if (free >= 0) entries.add(new Entry(tr(R.string.ui_free_up_space), R.drawable.ic_remove));
         int restore = free >= 0 && released != null ? entries.size() : -1;
-        if (restore >= 0) entries.add(new Entry(BackupRestore.LABEL, R.drawable.ic_restore));
+        if (restore >= 0) entries.add(new Entry(tr(BackupRestore.LABEL), R.drawable.ic_restore));
         int resetCover = entries.size();
         if (!inside && AlbumCovers.hasLocalCover(this, key))
-            entries.add(new Entry("还原封面", R.drawable.ic_restore));
+            entries.add(new Entry(tr(R.string.ui_restore_cover), R.drawable.ic_restore));
         choose(
                 title(key),
                 entries.stream().map(Entry::name).toArray(String[]::new),
@@ -1056,7 +1062,7 @@ public class Gallery extends Screen {
     }
 
     private void addHeader(LinearLayout body, boolean home) {
-        String heading = album != null ? title(album) : inMore ? "更多" : tab ? "相册" : "S Picture";
+        String heading = album != null ? title(album) : inMore ? tr(R.string.ui_more) : tab ? tr(R.string.ui_albums_tab) : "S Picture";
         if (net.folders.inside()) heading = AlbumFolders.name(net.folders.path());
         LinearLayout top = scrollableHeader(heading, home ? null : this::onBackPressed, this::scrollCurrentToTop);
         body.addView(top, -1, dp(home ? PAGE_HEADER : 56));
@@ -1070,7 +1076,7 @@ public class Gallery extends Screen {
             ViewModes.attach(this, body, top);
         } else if (home) {
             top.addView(orderIcon = SortMenu.button(this), dp(48), dp(48));
-            top.addView(button(R.drawable.ic_add, "添加网络相册", () -> net.form()), dp(48), dp(48));
+            top.addView(button(R.drawable.ic_add, tr(R.string.ui_add_network_album), () -> net.form()), dp(48), dp(48));
         } else {
             if (album.startsWith("net:")) net.display.attach(top);
             top.addView(orderIcon = SortMenu.button(this), dp(48), dp(48));
@@ -1078,17 +1084,17 @@ public class Gallery extends Screen {
                 top.addView(
                         button(
                                 R.drawable.ic_more,
-                                "更多",
+                                tr(R.string.ui_more),
                                 () ->
                                         choose(
-                                                "已删除",
+                                                tr(R.string.ui_recently_deleted),
                                                 new String[] {deletion.clearLabel()},
                                                 menuIcons(R.drawable.ic_trash), null, 0, 0,
                                                 i -> deletion.clear())),
                         dp(48),
                         dp(48));
             else if (!net.folders.inside() && (album.contains("/") || album.startsWith("net:")))
-                top.addView(button(R.drawable.ic_more, "更多", () -> options(album)), dp(48), dp(48));
+                top.addView(button(R.drawable.ic_more, tr(R.string.ui_more), () -> options(album)), dp(48), dp(48));
         }
     }
 
@@ -1273,7 +1279,7 @@ public class Gallery extends Screen {
                 return;
             }
             if (vault.open()) {
-                var empty = label(albums.containsKey(album) ? "暂无加密照片和视频" : "正在读取", 16, false);
+                var empty = label(albums.containsKey(album) ? tr(R.string.ui_no_encrypted_photos_or_videos) : tr(R.string.ui_reading_status), 16, false);
                 empty.setGravity(CENTER);
                 empty.setTextColor(Screen.MUTED);
                 flex(body, empty);
@@ -1287,17 +1293,17 @@ public class Gallery extends Screen {
                 icon(star, R.drawable.ic_heart);
                 tint(star, BLUE);
                 panel.addView(star, dp(36), dp(36));
-                var title = label("还没有收藏", 19, true);
+                var title = label(tr(R.string.ui_no_favorites_yet), 19, true);
                 title.setGravity(CENTER);
                 pad(title, 0, 10);
                 panel.addView(title, -1, -2);
-                var hint = label("在照片或视频的“更多”中点“收藏”", 14, false);
+                var hint = label(tr(R.string.ui_open_a_photo_or_video_and), 14, false);
                 hint.setGravity(CENTER);
-                hint.setTextColor(0xff526476);
+                hint.setTextColor(AppTheme.color(0xff526476, 0xffafc0d3));
                 panel.addView(hint, -1, -2);
-                var browse = label("去浏览", 15, true);
+                var browse = label(tr(R.string.ui_browse), 15, true);
                 browse.setGravity(CENTER);
-                browse.setTextColor(Color.WHITE);
+                browse.setTextColor(ON_ACCENT);
                 browse.setBackground(shape(BLUE, 16));
                 taps.bind(browse, v -> navigate(false));
                 browse.setMinWidth(dp(128));
@@ -1315,8 +1321,8 @@ public class Gallery extends Screen {
             }
             TextView empty =
                     label(
-                            !allowed() ? "允许访问照片和视频" : tiles.hiddenOnly ? "暂无隐藏相册"
-                                    : "已删除".equals(album) ? "回收站为空" : "暂无照片和视频",
+                            !allowed() ? tr(R.string.ui_allow_photo_and_video_access) : tiles.hiddenOnly ? tr(R.string.ui_no_hidden_albums)
+                                    : "已删除".equals(album) ? tr(R.string.ui_trash_is_empty) : tr(R.string.ui_no_photos_or_videos),
                             16,
                             false);
             empty.setGravity(CENTER);

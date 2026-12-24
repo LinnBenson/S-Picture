@@ -1,12 +1,13 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.view.Gravity;
 import android.widget.LinearLayout;
 
 /** 根目录为第零层，范围只限制自动读取，不限制手动进入。 */
 final class ScanRange {
     static final int ALL = 4;
-    private static final String[] LABELS = {"当前目录", "1 层", "2 层", "3 层", "全部"};
     final LinearLayout row;
     int depth;
 
@@ -28,13 +29,14 @@ final class ScanRange {
 
     // 配置表单传入原层数，用户点保存前不写入偏好。
     ScanRange(Gallery g, String key, int initial) {
+        String[] labels = {tr(R.string.ui_current_folder), tr(R.string.ui_option_1_level), tr(R.string.ui_option_2_levels), tr(R.string.ui_option_3_levels), tr(R.string.ui_all)};
         depth = initial;
         row = g.box(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        var label = g.label("扫描范围", 16, false);
+        var label = g.label(tr(R.string.ui_scan_depth), 16, false);
         if (key != null) g.menuIcon(label, g.menuDrawable(R.drawable.ic_folder), false);
         g.flex(row, label);
-        var value = g.label(LABELS[depth], 15, true);
+        var value = g.label(labels[depth], 15, true);
         value.setTextColor(Screen.BLUE);
         if (key == null) {
             row.setMinimumHeight(g.dp(52));
@@ -44,9 +46,9 @@ final class ScanRange {
             value.setPaddingRelative(g.dp(12), 0, 0, 0);
         }
         row.addView(value);
-        g.taps.bind(row, v -> g.sortSheet("扫描范围", LABELS, i -> R.drawable.ic_folder, depth, next -> {
+        g.taps.bind(row, v -> g.sortSheet(tr(R.string.ui_scan_depth), labels, i -> R.drawable.ic_folder, depth, next -> {
             depth = next;
-            value.setText(LABELS[next]);
+            value.setText(labels[next]);
             if (key == null) return;
             g.prefs.edit().putInt(DirectoryScan.preference(key), next).apply();
             if (key.equals(g.album)) g.net.refreshScope(key);

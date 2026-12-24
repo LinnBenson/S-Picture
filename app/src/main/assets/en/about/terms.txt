@@ -1,0 +1,29 @@
+These terms cover your use of S Picture, maintained by Todu.io. Before using network albums, backup or sharing, make sure you have permission to access and handle the content.
+
+# Files and permissions
+
+Rights to photos, videos and other content remain with their respective owners. Connect only to authorized servers and follow your service provider’s rules. Obtain any necessary permissions before sharing files that show other people or their locations.
+
+# Backup and sync
+
+Before enabling backup, check the destination folder, album names and overwrite priority. Albums with the same name may share a folder. Sync adds missing files and may replace existing files according to your settings. Local deletions may also remove server copies. Giving the server priority may replace local originals with server versions.
+
+Freeing up backed-up space deletes the corresponding local files. Network interruptions, insufficient storage or permission changes can interrupt operations. Check backup results and keep independent copies of important files.
+
+# Encrypted album
+
+Keep your backup password safe. The developer cannot recover it or decrypt your files. If you lose your device and forget the password, you may be unable to restore encrypted backups. Restore or back up your files before uninstalling or clearing app data.
+
+Permanently deleting encrypted files in the app or decrypting and restoring them also deletes encrypted copies on the server and other linked devices when synced. Decrypted files remain. If you delete encrypted files directly on the server, other devices may upload them again.
+
+# External services and open source licenses
+
+You choose and manage your network storage. The provider determines availability, capacity and retention. Review the terms and privacy policies of third-party websites and services you use.
+
+S Picture source code is licensed under the Apache License 2.0. Third-party components retain their respective licenses. These terms do not limit your open source license rights or statutory rights.
+
+# Contact developer
+
+Open GitHub Issues under About S Picture → Contact developer. Do not include sensitive information in public reports.
+
+https://github.com/LinnBenson/S-Picture/issues

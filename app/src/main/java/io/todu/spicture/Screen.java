@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.app.*;
@@ -26,13 +27,21 @@ abstract class Screen extends Activity {
             CAPTION = 13,
             BODY = 16,
             SECTION = 18;
-    static final int BG = 0xfff6f8fb,
-            INK = 0xff152436,
-            MUTED = 0xff4c6075,
-            FAINT = 0xffe7edf4,
-            ACTIVE = 0xffdce9f7,
-            BLUE = 0xff214f7b,
-            DANGER = 0xffb3313c;
+    static int BG, SURFACE, INK, MUTED, FAINT, ACTIVE, BLUE, DANGER, ON_ACCENT;
+
+    // 强调色在深色下更亮，实心按钮上的文字相应改用深色。
+    static void applyColors() {
+        BG = AppTheme.color(0xfff6f8fb, 0xff10151c);
+        SURFACE = AppTheme.color(Color.WHITE, 0xff1c2530);
+        INK = AppTheme.color(0xff152436, 0xffe7eef7);
+        MUTED = AppTheme.color(0xff4c6075, 0xffafc0d3);
+        FAINT = AppTheme.color(0xffe7edf4, 0xff334252);
+        ACTIVE = AppTheme.color(0xffdce9f7, 0xff263f59);
+        BLUE = AppTheme.color(0xff214f7b, 0xff9dcdff);
+        DANGER = AppTheme.color(0xffb3313c, 0xffffa5ac);
+        ON_ACCENT = AppTheme.color(Color.WHITE, 0xff102031);
+    }
+
     final ExecutorService io = Executors.newFixedThreadPool(3);
     FrameLayout root;
     private final Paint edgePaint = new Paint();
@@ -52,8 +61,10 @@ abstract class Screen extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
-        super.onCreate(state);
         prefs = getSharedPreferences("gallery", MODE_PRIVATE);
+        AppTheme.apply(prefs, getResources().getConfiguration());
+        if (AppTheme.dark) setTheme(this instanceof ShareReceiver ? R.style.ShareDark : R.style.GalleryDark);
+        super.onCreate(state);
         taps = new TapFeedback(this);
         root = contentFrame();
         root.setWillNotDraw(false);
@@ -120,7 +131,7 @@ abstract class Screen extends Activity {
                     canvas.drawRect(0, getHeight() - getPaddingBottom(), getWidth(), getHeight(), edgePaint);
                 }
                 if (railWidth > 0) {
-                    edgePaint.setColor(Color.WHITE);
+                    edgePaint.setColor(SURFACE);
                     canvas.drawRect(0, 0, getPaddingLeft() + railWidth, getHeight(), edgePaint);
                 }
                 if (getChildAt(0) instanceof FrostedShell shell) shell.drawGlass(canvas);
@@ -142,7 +153,7 @@ abstract class Screen extends Activity {
         getWindow()
                 .getInsetsController()
                 .setSystemBarsAppearance(
-                        color == Color.BLACK ? 0 : flags, flags);
+                        AppTheme.dark || color == Color.BLACK ? 0 : flags, flags);
     }
 
     int dp(float n) {
@@ -251,6 +262,7 @@ abstract class Screen extends Activity {
     ImageView button(int id, String desc, Runnable action) {
         ImageView v = new ImageView(this);
         icon(v, id);
+        if (AppTheme.dark) tint(v, INK);
         v.setContentDescription(desc);
         pad(v, 12, 12);
         feedback(v);
@@ -278,15 +290,15 @@ abstract class Screen extends Activity {
 
     void bindFavorite(ImageView button, boolean marked) {
         button.setSelected(marked);
-        button.setContentDescription(marked ? "取消收藏" : "收藏");
+        button.setContentDescription(marked ? tr(R.string.ui_remove_from_favorites) : tr(R.string.ui_favorite));
         icon(button, marked ? R.drawable.ic_favorite : R.drawable.ic_heart);
-        tint(button, marked ? 0xffbf3654 : INK);
+        tint(button, marked ? AppTheme.color(0xffbf3654, 0xffff8ba3) : INK);
     }
 
     LinearLayout bar(String name, Runnable back) {
         LinearLayout row = box(false);
         pad(row, back == null ? GUTTER : 6, 0);
-        if (back != null) row.addView(button(R.drawable.ic_back, "返回", back), dp(48), dp(48));
+        if (back != null) row.addView(button(R.drawable.ic_back, tr(R.string.ui_navigate_back), back), dp(48), dp(48));
         TextView title = label(name, back == null ? 29 : 20, true);
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -299,7 +311,7 @@ abstract class Screen extends Activity {
     }
 
     GradientDrawable panelBackground() {
-        var surface = shape(Color.WHITE, 0);
+        var surface = shape(SURFACE, 0);
         float r = dp(26);
         surface.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
         return surface;
@@ -341,6 +353,17 @@ abstract class Screen extends Activity {
     AppSheet prompt(String title, View content, String positive,
             java.util.function.BooleanSupplier confirm, Runnable cancel,
             String extra, java.util.function.BooleanSupplier extraAction) {
+        return prompt(title, content, positive, confirm, cancel, extra, extraAction, false);
+    }
+
+    AppSheet dangerPrompt(String title, View content, String positive,
+            java.util.function.BooleanSupplier confirm, Runnable cancel) {
+        return prompt(title, content, positive, confirm, cancel, null, null, true);
+    }
+
+    AppSheet prompt(String title, View content, String positive,
+            java.util.function.BooleanSupplier confirm, Runnable cancel,
+            String extra, java.util.function.BooleanSupplier extraAction, boolean danger) {
         var dialog = sheet();
         var body = sheetBody(dialog, title);
         var lp = new LinearLayout.LayoutParams(-1, -2);
@@ -359,11 +382,11 @@ abstract class Screen extends Activity {
         body.addView(content, lp);
         var buttons = box(false);
         buttons.setPadding(dp(16), dp(4), dp(16), dp(12));
-        SheetMenu.addButton(this, buttons, "取消", false, dialog::cancel);
+        SheetMenu.addButton(this, buttons, tr(R.string.ui_cancel), false, dialog::cancel);
         if (extra != null) SheetMenu.addButton(this, buttons, extra, false, () -> {
             if (extraAction.getAsBoolean()) dialog.dismiss();
         });
-        SheetMenu.addButton(this, buttons, positive, true, () -> {
+        SheetMenu.addButton(this, buttons, positive, true, danger, () -> {
             if (confirm.getAsBoolean()) dialog.dismiss();
         });
         dialog.footer(buttons);
@@ -413,7 +436,8 @@ abstract class Screen extends Activity {
 
     SwitchCompat toggleControl(String title) {
         SwitchCompat control = new SwitchCompat(new ContextThemeWrapper(
-                this, androidx.appcompat.R.style.Theme_AppCompat_Light_NoActionBar));
+                this, AppTheme.dark ? androidx.appcompat.R.style.Theme_AppCompat_NoActionBar
+                        : androidx.appcompat.R.style.Theme_AppCompat_Light_NoActionBar));
         control.setBackground(null);
         control.setText(title);
         control.setTextColor(Screen.INK);
@@ -432,7 +456,8 @@ abstract class Screen extends Activity {
         var knob = new LayerDrawable(new Drawable[] {thumb});
         knob.setLayerInset(0, 0, inset, 0, inset);
         control.setThumbDrawable(knob);
-        control.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        control.setThumbTintList(new ColorStateList(
+                new int[][] {{android.R.attr.state_checked}, {}}, new int[] {ON_ACCENT, Color.WHITE}));
         var track = shape(Screen.BLUE, 16);
         track.setSize(dp(52), dp(30));
         track.setPadding(inset, 0, inset, 0);
@@ -525,7 +550,7 @@ abstract class Screen extends Activity {
                                     if (!isDestroyed()) done.run();
                                 });
                     } catch (Exception e) {
-                        runOnUiThread(() -> toast("操作失败，请重试"));
+                        runOnUiThread(() -> toast(tr(R.string.ui_operation_failed_try_again)));
                     }
                 });
     }

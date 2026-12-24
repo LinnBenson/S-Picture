@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.view.View;
 import android.widget.TextView;
 import androidx.recyclerview.widget.StaggeredGridLayoutManager;
@@ -58,7 +60,7 @@ final class ScanDisplay {
     }
 
     void attach(android.widget.LinearLayout top) {
-        refresh = g.button(R.drawable.ic_replay, "查看更新", this::options);
+        refresh = g.button(R.drawable.ic_replay, tr(R.string.ui_check_for_updates), this::options);
         top.addView(refresh, g.dp(48), g.dp(48));
         retryAction = g.label("", 13, true);
         retryAction.setTextColor(Screen.BLUE);
@@ -93,7 +95,7 @@ final class ScanDisplay {
         refresh.setVisibility(retry == null && pending != null ? View.VISIBLE : View.GONE);
         retryAction.setVisibility(retry == null ? View.GONE : View.VISIBLE);
         if (retry == null) return;
-        String label = "重试 " + retry.failed.size();
+        String label = tr(R.string.ui_retry_prefix) + retry.failed.size();
         if (label.contentEquals(retryAction.getText())) return;
         retryAction.setText(label);
         retryAction.setContentDescription(label);
@@ -103,9 +105,9 @@ final class ScanDisplay {
         if (retry != null) {
             var scan = retry;
             var labels = new ArrayList<String>();
-            labels.add("重试全部");
+            labels.add(tr(R.string.ui_retry_all));
             for (String path : scan.failed) labels.add(path.substring(scan.root.length()));
-            g.choose("读取失败的目录", labels.toArray(String[]::new),
+            g.choose(tr(R.string.ui_unreadable_folders), labels.toArray(String[]::new),
                     index -> g.menuDrawable(index == 0 ? R.drawable.ic_replay : R.drawable.ic_folder), i -> {
                 if (scan != retry) return;
                 scan.retry(i - 1);

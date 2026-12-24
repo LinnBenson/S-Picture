@@ -1,5 +1,6 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
 import static android.view.Gravity.*;
 
 import android.app.*;
@@ -230,9 +231,9 @@ final class Server implements AutoCloseable {
                                         var fingerprint = g.label(s, 16, false);
                                         fingerprint.setTextIsSelectable(true);
                                         g.prompt(
-                                                "确认服务器指纹",
+                                                tr(R.string.ui_confirm_server_fingerprint),
                                                 fingerprint,
-                                                "信任",
+                                                tr(R.string.ui_trust),
                                                 () -> {
                                                     reply.complete(true);
                                                     return true;

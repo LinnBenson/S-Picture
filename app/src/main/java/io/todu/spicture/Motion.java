@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import static io.todu.spicture.AppLanguage.tr;
+
 import android.graphics.SurfaceTexture;
 import android.media.MediaPlayer;
 import android.view.*;
@@ -144,7 +146,7 @@ final class Motion implements TextureView.SurfaceTextureListener {
 
     private void failed() {
         viewer.endLive();
-        viewer.g.toast("无法播放实况");
+        viewer.g.toast(tr(R.string.ui_cannot_play_motion_photo));
     }
 
     void release() {
