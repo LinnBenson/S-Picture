@@ -18,7 +18,8 @@ final class DocumentFolder {
 
     DocumentFolder(ContentResolver resolver, Uri tree, TransferBytes bytes) throws IOException {
         this.resolver = resolver;
-        String id = DocumentsContract.getTreeDocumentId(tree);
+        String id = tree.getPathSegments().size() == 4 ? DocumentsContract.getDocumentId(tree)
+                : DocumentsContract.getTreeDocumentId(tree);
         parent = DocumentsContract.buildDocumentUriUsingTree(tree, id);
         var children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
         String[] columns = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME};

@@ -124,7 +124,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             int state = g.prefs.getInt(Backup.STATUS + path, Backup.WAIT);
             if (state == Backup.DONE) done++;
             if (state == Backup.BUSY) busy = true;
-            if (state == Backup.ERROR) error = true;
+            if (state == Backup.ERROR || state == Backup.ACCESS) error = true;
         }
         if (vault) {
             int state = g.prefs.getInt(VaultBackup.STATUS, Backup.WAIT);
@@ -312,6 +312,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             });
             SheetMenu.group(g, body).addView(row, -1, -2);
         }
+        var access = new AlbumAccess(g);
         for (String path : paths) {
             var card = SheetMenu.group(g, body);
             var row = g.box(false);
@@ -330,6 +331,19 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             row.addView(remove, g.dp(48), g.dp(48));
             card.addView(row, -1, -2);
 
+            if (BackupAccess.needed(g.prefs, access, path)) {
+                var grant = SheetMenu.row(g, "授权写入", g.menuDrawable(R.drawable.ic_folder), false);
+                g.taps.bind(grant, v -> g.security.access(path, () -> {
+                    if (!dialog.isShowing()) return;
+                    BackupAccess.authorize(g, path, () -> {
+                        dialog.dismiss();
+                        g.prefs.edit().putBoolean("backupImport:" + Backup.source(g.prefs, path), true).apply();
+                        BackupJob.configure(g);
+                        g.toast("已授权写入");
+                    });
+                }));
+                card.addView(grant, -1, -2);
+            }
             // 全部释放后首页可能已没有该相册，设置页仍保留恢复入口。
             var released = records.get(Backup.source(g.prefs, path));
             if (released == null || released.count() == 0) continue;

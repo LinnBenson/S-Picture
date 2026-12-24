@@ -1,8 +1,6 @@
 package io.todu.spicture;
 
-import android.content.Intent;
 import android.net.Uri;
-import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.widget.TextView;
 import android.widget.ProgressBar;
@@ -65,21 +63,25 @@ final class AlbumTransfer {
 
     void pickFolder(String path, String volume) {
         if (g.folderTransfer != null) return;
+        if (path != null) {
+            String disk = volume == null ? AlbumAccess.volume(g, path) : volume;
+            if (MediaDestination.downloads(path)) {
+                toLocal(path);
+                return;
+            }
+            Runnable start = () -> {
+                Uri folder = new AlbumAccess(g).folder(disk, path);
+                if (folder != null) toFolder(folder);
+                else g.toast("请重新授权目录");
+            };
+            Uri granted = new AlbumAccess(g).folder(disk, path);
+            if (granted != null) toFolder(granted);
+            else AlbumAccess.request(g, disk, path, start);
+            return;
+        }
         g.folderTransfer = this;
         try {
-            var intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            var album = path == null ? null : g.albums.get(path);
-            if (volume == null && album != null && !album.isEmpty())
-                volume = MediaStore.getVolumeName(album.get(0).uri);
-            if (volume != null) {
-                String root = MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volume)
-                        ? "primary" : volume.toUpperCase(java.util.Locale.ROOT);
-                String folder = path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
-                intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
-                        "com.android.externalstorage.documents", root + ":" + folder));
-            }
-            g.startActivityForResult(intent, PICK_FOLDER);
+            g.startActivityForResult(AlbumAccess.picker(null, null), PICK_FOLDER);
         } catch (RuntimeException error) {
             g.folderTransfer = null;
             g.toast("无法打开文件夹选择器");
@@ -325,7 +327,7 @@ final class AlbumTransfer {
                     else if (folder != null) folder.copy(item, input, bytes);
                     else if (g instanceof ShareReceiver receiver)
                         receiver.save(item, destination, input, bytes);
-                    else MediaDestination.save(g, item, destination, targetVolume, input, bytes, false);
+                    else MediaDestination.save(g, item, destination, targetVolume, input, bytes, null);
                 }
             });
         } finally {

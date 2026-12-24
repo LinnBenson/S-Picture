@@ -186,16 +186,15 @@ final class BackupTarget implements AutoCloseable {
         }
 
         android.net.Uri replace(Media remote, Media local, String album, TransferBytes bytes,
-                TransferRead read) throws Exception {
-            try (var input = read.open(server, remote)) {
-                return MediaDestination.replace(context, remote, local, album, input, bytes);
-            }
+                TransferRead read, android.net.Uri directory) throws Exception {
+            return BackupReplacement.replace(context, remote, local, album, bytes, directory,
+                    () -> read.open(server, remote));
         }
 
         android.net.Uri download(Media item, String album, String volume, TransferBytes bytes,
-                TransferRead read) throws Exception {
+                TransferRead read, android.net.Uri directory) throws Exception {
             try (var input = read.open(server, item)) {
-                return MediaDestination.save(context, item, album, volume, input, bytes, true);
+                return MediaDestination.save(context, item, album, volume, input, bytes, directory);
             }
         }
 

@@ -197,15 +197,11 @@ final class Actions {
     void chooseDestination(List<Media> items, boolean move) {
         var networks = SavedConnection.destinations(g);
         var paths = new ArrayList<String>();
-        boolean allFiles = android.os.Environment.isExternalStorageManager();
-        boolean photo = items.stream().anyMatch(item -> !item.video());
-        boolean video = items.stream().anyMatch(Media::video);
         // 跨相册选取时，不因首项所在目录而隐藏其他项目可用的目标。
         boolean sameFolder = m.remote == null && items.stream().allMatch(item -> m.path.equals(item.path));
         for (String path : g.albums.keySet()) {
             if (path.startsWith("net:") || !path.contains("/") || (sameFolder && path.equals(m.path)))
                 continue;
-            if (!allFiles && (video && path.startsWith("Pictures/") || photo && path.startsWith("Movies/"))) continue;
             paths.add(path);
         }
         var labels = new ArrayList<String>();
@@ -298,8 +294,7 @@ final class Actions {
         var transfer = new AlbumTransfer(g, items, move);
         if (!MediaDestination.mediaFolder(path, items.stream().anyMatch(item -> !item.video()),
                 items.stream().anyMatch(Media::video))) {
-            if (!android.os.Environment.isExternalStorageManager()) transfer.pickFolder(path);
-            else transfer.toLocal(path);
+            transfer.pickFolder(path);
             return;
         }
         if (move && m.remote == null) {

@@ -2,43 +2,29 @@ package io.todu.spicture;
 
 import android.graphics.Bitmap;
 
-import java.io.IOException;
 import java.io.OutputStream;
-import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 
-/** 网络缩略图以无损编码的实际字节数为准，超过上限才采用有损 WebP。 */
-final class PreviewEncoding extends OutputStream {
-    private static final int LIMIT = 256 * 1024;
-    private final byte[] data = new byte[LIMIT];
-    private int size;
+/** 网络列表和封面共用一次编码，原图与大图显示缓存不经过这里。 */
+final class PreviewEncoding {
+    // 仅匹配文件名和直接父目录，不扫描像素或读取额外的远端元数据。
+    private static final Pattern TEXT_IMAGE = Pattern.compile(
+            "截图|截圖|截屏|屏幕快照|螢幕快照|屏幕捕获|文字|文档|文檔|扫描件|掃描件|二维码|二維碼"
+                    + "|screen[ _-]?(?:shot|capture|grab)|snipping[ _-]?tool"
+                    + "|(?:^|[/_. -])(?:text|documents?|scans?|scanned|qr[ _-]?code)(?=$|[^a-z])",
+            Pattern.CASE_INSENSITIVE);
 
-    static boolean write(Bitmap bitmap, long originalSize, OutputStream output,
-            BooleanSupplier cancelled) throws IOException {
-        if (originalSize <= LIMIT)
-            return bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
-        var probe = new PreviewEncoding();
-        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, probe) || cancelled.getAsBoolean())
-            return false;
-        if (probe.size <= LIMIT) {
-            output.write(probe.data, 0, probe.size);
-            return true;
+    static boolean write(Bitmap bitmap, String path, boolean video, boolean cover, OutputStream output) {
+        if (!video && (bitmap.hasAlpha() || textImage(path))) {
+            // 无损模式的参数控制编码工作量，较低的值可减少批量生成时的耗时。
+            return bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 20, output);
         }
-        // 透明区域仍保留 alpha 通道，缩略图不会被填上黑底。
-        return bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, output);
+        return bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, cover ? 95 : 92, output);
     }
 
-    // 超过阈值后只保留溢出标志，避免让高分辨率预览撑大缓冲区。
-    @Override public void write(byte[] bytes, int offset, int length) {
-        if (length > LIMIT - size) {
-            size = LIMIT + 1;
-            return;
-        }
-        System.arraycopy(bytes, offset, data, size, length);
-        size += length;
-    }
-
-    @Override public void write(int value) {
-        if (size < LIMIT) data[size++] = (byte) value;
-        else size = LIMIT + 1;
+    private static boolean textImage(String path) {
+        int separator = path.lastIndexOf('/');
+        int start = path.lastIndexOf('/', separator - 1) + 1;
+        return TEXT_IMAGE.matcher(path).region(start, path.length()).find();
     }
 }

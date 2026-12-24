@@ -196,8 +196,11 @@ final class CacheCleanup {
             row.addView(value, -2, -2);
             list.addView(row, -1, -2);
         }
-        g.prompt("清除缓存", list, "全部清除", () -> clear(g, refresh, false), null,
-                "清除下载", () -> clear(g, refresh, true));
+        g.prompt("清除缓存", list, "全部清除", () -> {
+            g.prompt("清除缓存", g.label("是否清除应用的所有缓存数据？", 16, false),
+                    "确认清除", () -> clear(g, refresh, false), null);
+            return true;
+        }, null, "清除下载", () -> clear(g, refresh, true));
     }
 
     private static boolean clear(Gallery g, Runnable refresh, boolean downloadsOnly) {

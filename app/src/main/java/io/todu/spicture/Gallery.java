@@ -74,6 +74,7 @@ public class Gallery extends Screen {
     ImageView orderIcon;
     final Set<AppSheet> securitySheets = new HashSet<>();
     AlbumTransfer folderTransfer;
+    AlbumAccess.Request directoryRequest;
     Runnable approved;
     int anchor = -1;
 
@@ -201,7 +202,7 @@ public class Gallery extends Screen {
             deferredReload = true;
             return;
         }
-        updates.reading();
+        updates.cancelPending();
         updates.listen();
         int token = ++epoch;
         boolean preserveWaterfall = (previous != null || deferredReload || notify)
@@ -256,6 +257,10 @@ public class Gallery extends Screen {
                             () -> {
                                 if (token != epoch || isDestroyed()) return;
                                 refreshing = false;
+                                if (previous != null && !canAutoRefresh()) {
+                                    updates.defer();
+                                    return;
+                                }
                                 // 大图、多选和网络浏览仍持有旧媒体对象，退出后再读取最新状态。
                                 if (viewer != null
                                         || browsingNetwork()
@@ -384,8 +389,8 @@ public class Gallery extends Screen {
         if (this instanceof ShareReceiver) return;
         if (prefs.contains(Backup.TARGET)) root.post(() -> BackupJob.ensure(getApplicationContext()));
         root.postDelayed(cacheSweep, 3000);
-        updates.start();
         started = true;
+        updates.start();
         if (net.server != null && album != null && album.startsWith("net:"))
             BackupJob.browsing(this, true);
         updatePreviewVisibility();
@@ -411,6 +416,7 @@ public class Gallery extends Screen {
     @Override
     protected void onStop() {
         started = false;
+        updates.stop();
         BackupJob.browsing(this, false);
         if (viewer != null) {
             viewer.pauseNeighbors();
@@ -425,12 +431,11 @@ public class Gallery extends Screen {
         net.pauseForm();
         recent.clear();
         net.setScanVisible(false);
-        updates.stop();
         super.onStop();
     }
 
     boolean canAutoRefresh() {
-        return !deletion.busy()
+        return started && floatingViewer == null && !deletion.busy()
                 && !refreshing
                 && (grid == null || grid.getScrollState() == RecyclerView.SCROLL_STATE_IDLE)
                 && !settingsVisible
@@ -474,6 +479,10 @@ public class Gallery extends Screen {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == AlbumAccess.REQUEST) {
+            AlbumAccess.result(this, result == RESULT_OK ? data : null);
+            return;
+        }
         if (request == AlbumScan.PICK_DIRECTORY) {
             if (result == RESULT_OK && data != null && data.getData() != null) {
                 AlbumScan.selected(this, data.getData(), () -> {

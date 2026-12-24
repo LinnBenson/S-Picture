@@ -118,15 +118,14 @@ public final class ShareReceiver extends Gallery {
 
     private void select(String path) {
         var transfer = new AlbumTransfer(this, items, false);
-        if (MediaDestination.mediaFolder(path, photos, videos)
-                || android.os.Environment.isExternalStorageManager()) transfer.toLocal(path);
+        if (MediaDestination.mediaFolder(path, photos, videos) || MediaDestination.downloads(path)) transfer.toLocal(path);
         else transfer.pickFolder(path, volumes.get(path));
     }
 
     void save(Media item, String path, InputStream input, TransferBytes bytes) throws Exception {
         String volume = path == null ? MediaStore.VOLUME_EXTERNAL_PRIMARY : volumes.get(path);
         if (path == null) path = item.video() ? VIDEOS : PHOTOS;
-        MediaDestination.save(this, item, path, volume, input, bytes, false);
+        MediaDestination.save(this, item, path, volume, input, bytes, null);
     }
 
     // 少数云端提供方只给流。选定目标后才暂存，取到实际长度后仍走原有完整性检查。

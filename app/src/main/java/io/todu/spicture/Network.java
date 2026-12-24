@@ -325,7 +325,7 @@ final class Network {
         lp.leftMargin = g.dp(12);
         address.addView(portColumn, lp);
         connection.addView(address, -1, -2);
-        httpWarning = g.label("HTTP 会明文传输账号、密码和文件", 13, false);
+        httpWarning = g.label("请使用 HTTPS 地址，HTTP 会明文传输账号、密码和文件", 13, false);
         httpWarning.setTextColor(0xffb3261e);
         httpWarning.setVisibility(View.GONE);
         connection.addView(httpWarning, -1, -2);

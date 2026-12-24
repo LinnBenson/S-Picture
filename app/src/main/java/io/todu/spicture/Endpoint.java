@@ -3,11 +3,18 @@ package io.todu.spicture;
 /** 新表单和旧相册共用同一解析规则。配置仍在原地址字段保存主机及非默认端口。 */
 record Endpoint(String host, int port, okhttp3.HttpUrl base) {
     static Endpoint saved(String address, boolean ssh) {
-        return address.contains("://") ? web(address, "") : parse(address, "", ssh);
+        return address.contains("://") ? parseWeb(address, "") : parse(address, "", ssh);
     }
 
     // 服务器路径是相册的虚拟根，目录选择器只能在根以下浏览。
     static Endpoint web(String address, String input) {
+        Endpoint endpoint = parseWeb(address, input);
+        if (!endpoint.base().isHttps()) throw new IllegalArgumentException("WebDAV 仅支持 HTTPS 地址");
+        return endpoint;
+    }
+
+    // 已保存的地址仍按原协议读取，避免自动变更服务器或登录凭据的发送目标。
+    private static Endpoint parseWeb(String address, String input) {
         String url = address.contains("://") ? address : "https://" + address;
         var base = okhttp3.HttpUrl.parse(url);
         if (base == null || !base.username().isEmpty() || !base.password().isEmpty()

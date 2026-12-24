@@ -566,7 +566,8 @@ final class ThumbnailStore {
             File dest = new File(directory, prefix + job.name);
             try (OutputStream out = new BufferedOutputStream(CacheCipher.output(temp, dest))) {
                 if (remoteTile) {
-                    if (!PreviewEncoding.write(bitmap, job.item.size, out, cancelled)) return;
+                    if (!PreviewEncoding.write(bitmap, job.item.remote, job.item.video(),
+                            job.cover || job.item.autoCoverAlbum != null, out)) return;
                 } else {
                     Bitmap.CompressFormat format = display(job.name) || (!job.item.video() && bitmap.hasAlpha())
                             ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
@@ -605,6 +606,14 @@ final class ThumbnailStore {
         }
 
         private java.util.function.BooleanSupplier cancelled = () -> false;
+
+        private boolean cover;
+
+        // 新建网络相册时，同一帧会同时用作封面和列表缩略图。
+        Writer forCover() {
+            cover = true;
+            return this;
+        }
 
         Writer during(PreviewQueue.Session session) {
             cancelled = session;

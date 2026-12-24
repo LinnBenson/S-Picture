@@ -8,7 +8,7 @@ import android.os.storage.StorageManager;
 import android.provider.MediaStore;
 
 import java.io.*;
-import java.nio.file.*;
+import android.provider.DocumentsContract;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -23,87 +23,58 @@ final class MediaDestination {
         return path.startsWith(Environment.DIRECTORY_DOWNLOADS + "/");
     }
 
-    static boolean needsAccess(String path) {
-        return !downloads(path) && !mediaFolder(path, false, false)
-                && !Environment.isExternalStorageManager();
+    static boolean custom(String path) {
+        return !downloads(path) && !mediaFolder(path, false, false);
     }
 
     static Uri save(Context context, Media item, String album, String volume, InputStream input,
-            TransferBytes bytes, boolean exactName) throws Exception {
-        if (mediaFolder(album, false, false) || downloads(album)) {
+            TransferBytes bytes, Uri folder) throws Exception {
+        if (!custom(album)) {
             try {
                 return Actions.copy(context.getContentResolver(), item, album, input, bytes, false, volume);
             } catch (IllegalArgumentException rejected) {
-                // 媒体库拒绝插入时尚未读取网络流，例如部分设备不允许在图片目录中创建视频。
-                if (!Environment.isExternalStorageManager()) throw rejected;
+                // 媒体库拒绝插入时尚未消费输入流，允许使用已授权的目录。
+                if (folder == null) throw new SecurityException("需要目录授权", rejected);
             }
         }
-        if (!Environment.isExternalStorageManager()) throw new SecurityException();
-        Path dir = directory(context, volume, album);
-        if (item.name.isEmpty() || item.name.startsWith(".") || item.name.contains("/")
-                || item.name.contains("\\")) throw new IOException("文件名无效");
-        Path file;
-        // 独占创建，避免覆盖尚未被媒体库收录的本机文件。
-        for (int suffix = 0; ; suffix++) {
-            bytes.check();
-            file = dir.resolve(ServerUpload.candidate(item.name, suffix));
-            OutputStream output;
-            try {
-                output = Files.newOutputStream(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-            } catch (FileAlreadyExistsException conflict) {
-                if (exactName || suffix >= 9999) throw conflict;
-                continue;
-            }
-            try (output) {
-                bytes.copy(input, output);
-                bytes.check();
-            } catch (IOException | RuntimeException failure) {
-                Files.deleteIfExists(file);
-                throw failure;
-            }
-            break;
-        }
-        if (Files.size(file) != item.size) {
-            Files.deleteIfExists(file);
-            throw new IOException("写入大小不符");
-        }
-        return scan(context, file, item.mime);
+        if (folder == null) throw new SecurityException("需要目录授权");
+        return publish(context, item, album, volume, input, bytes, folder);
     }
 
-    // 只在原件所在目录发布。网络中断、空间不足或系统拒绝原子替换时，不能截断原件。
-    static Uri replace(Context context, Media remote, Media local, String album, InputStream input,
-            TransferBytes bytes) throws Exception {
-        String volume = MediaStore.getVolumeName(local.uri);
-        Path dir = directory(context, volume, album);
-        Path file = dir.resolve(local.name);
-        if (!dir.equals(file.getParent()) || !local.name.equals(remote.name)
-                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
-        var before = android.system.Os.stat(file.toString());
-        if (before.st_size != local.size || local.fileModified > 0 && before.st_mtime != local.fileModified)
-            throw new IOException("本机文件已变化");
-        Path temp = Files.createTempFile(dir, ".spicture-", ".tmp");
+    // 使用提供方独占创建的临时文档，传输成功后才发布原名，绝不接受自动编号的重名文件。
+    private static Uri publish(Context context, Media item, String album, String volume,
+            InputStream input, TransferBytes bytes, Uri folder) throws Exception {
+        var resolver = context.getContentResolver();
+        if (item.name.startsWith(".")) throw new IOException("文件名无效");
+        Uri expected = AlbumAccess.child(folder, item.name);
+        Uri temp = DocumentsContract.createDocument(resolver, folder, "application/octet-stream",
+                ".spicture-" + java.util.UUID.randomUUID() + ".tmp");
+        if (temp == null) throw new IOException("无法创建文件");
         try {
-            try (var out = new FileOutputStream(temp.toFile())) {
-                bytes.copy(input, out);
-                out.getFD().sync();
+            try (var output = resolver.openOutputStream(temp, "w")) {
+                bytes.copy(input, output);
             }
-            if (Files.size(temp) != remote.size) throw new IOException("写入大小不符");
-            // 即使文件名没变，下载期间原件也可能已被编辑或换成另一份文件。
-            checkOriginal(context, local, album);
-            var now = android.system.Os.stat(file.toString());
-            if (before.st_ino != now.st_ino || before.st_size != now.st_size
-                    || !before.st_mtim.equals(now.st_mtim) || !before.st_ctim.equals(now.st_ctim))
-                throw new IOException("本机文件已变化");
             bytes.check();
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            DocumentFolder.checkSize(resolver, temp, item.size);
+            Uri result = DocumentsContract.renameDocument(resolver, temp, item.name);
+            if (result == null) throw new IOException("文件改名失败");
+            temp = result;
+            if (!expected.equals(result)) throw new java.nio.file.FileAlreadyExistsException(item.name);
+            temp = null;
         } finally {
-            Files.deleteIfExists(temp);
+            if (temp != null) DocumentsContract.deleteDocument(resolver, temp);
         }
-        return scan(context, file, remote.mime);
+        try {
+            Uri media = MediaStore.getMediaUri(context, expected);
+            if (media != null) return media;
+        } catch (IllegalArgumentException unavailable) {
+            // 部分设备在改名后尚未登记新文档。
+        }
+        return scan(context, volume, album, item);
     }
 
     // 同名新文件可能恰好与旧文件等大且在同一秒内写入，发布前再核对媒体库身份。
-    private static void checkOriginal(Context context, Media local, String album) throws IOException {
+    static void checkOriginal(Context context, Media local, String album) throws IOException {
         try (var row = context.getContentResolver().query(local.uri,
                 new String[]{"_display_name", "relative_path", "generation_modified", "is_pending", "is_trashed"},
                 null, null, null)) {
@@ -113,41 +84,18 @@ final class MediaDestination {
         }
     }
 
-    private static Uri scan(Context context, Path file, String mime) throws Exception {
-        // 文件已完整写入，扫描超时也保留成品，后续媒体通知可继续登记。
+    // 只通知媒体库更新，不通过存储路径打开文件。
+    static Uri scan(Context context, String volume, String album, Media item) throws Exception {
+        File root = null;
+        for (var disk : context.getSystemService(StorageManager.class).getStorageVolumes())
+            if (volume.equals(disk.getMediaStoreVolumeName())) root = disk.getDirectory();
+        if (root == null) throw new IOException("原存储不可用");
+        File file = new File(new File(root, album), item.name);
         var indexed = new CompletableFuture<Uri>();
-        MediaScannerConnection.scanFile(context, new String[]{file.toString()}, new String[]{mime},
+        MediaScannerConnection.scanFile(context, new String[]{file.toString()}, new String[]{item.mime},
                 (path, uri) -> indexed.complete(uri));
         Uri result = indexed.get(10, TimeUnit.SECONDS);
         if (result == null) throw new IOException("媒体库未收录");
         return result;
-    }
-
-    private static Path directory(Context context, String volume, String album) throws IOException {
-        if (album.regionMatches(true, 0, "Android/", 0, 8)
-                && !album.regionMatches(true, 0, "Android/media/", 0, 14))
-            throw new IOException("目录不可用");
-        for (var disk : context.getSystemService(StorageManager.class).getStorageVolumes()) {
-            if (!volume.equals(disk.getMediaStoreVolumeName()) || disk.getDirectory() == null) continue;
-            Path root = disk.getDirectory().toPath().toRealPath();
-            Path dir = root;
-            for (String part : album.split("/")) {
-                if (part.isEmpty() || part.startsWith(".") || part.contains("\\")
-                        || dir.equals(root) && album.equalsIgnoreCase("Android"))
-                    throw new IOException("目录不可用");
-                dir = dir.resolve(part);
-                if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
-                    try {
-                        Files.createDirectory(dir);
-                    } catch (FileAlreadyExistsException concurrent) {
-                        // 同批文件可能同时恢复到刚被清空的相册。
-                    }
-                }
-                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || !dir.toRealPath().equals(dir))
-                    throw new IOException("目录不可用");
-            }
-            if (!dir.equals(root)) return dir;
-        }
-        throw new IOException("原存储不可用");
     }
 }

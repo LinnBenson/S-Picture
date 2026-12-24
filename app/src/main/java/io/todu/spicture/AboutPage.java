@@ -11,12 +11,11 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 
-/** 关于页随设置栏切换，展开组件列表时保留当前阅读位置。 */
+/** 关于页只展示入口，文档和许可在用户点开时加载。 */
 final class AboutPage {
     private final Gallery g;
     private static final String SOURCE = "https://github.com/LinnBenson/S-Picture";
-    private static final String LICENSE = "https://www.apache.org/licenses/LICENSE-2.0";
-    boolean expanded;
+    private static final String ISSUES = SOURCE + "/issues";
 
     AboutPage(Gallery gallery) {
         g = gallery;
@@ -27,11 +26,17 @@ final class AboutPage {
         identity.setGravity(CENTER_HORIZONTAL);
         content.addView(identity, -1, -2);
         addIdentity(identity);
+        var info = card(content);
+        row(info, R.drawable.ic_lock, "隐私政策", "",
+                () -> AboutDocument.show(g, "隐私政策", "about/privacy.txt"));
+        row(info, R.drawable.ic_edit, "用户协议", "",
+                () -> AboutDocument.show(g, "用户协议", "about/terms.txt"));
+        row(info, R.drawable.ic_file, "第三方许可", "", this::licenses);
+        row(info, R.drawable.ic_backup_inbox, "联系开发者", "GitHub Issues", () -> open(ISSUES));
         var links = card(content);
-        link(links, R.drawable.ic_code, "项目源码", "GitHub", SOURCE);
-        g.divider(links, 48);
-        link(links, R.drawable.ic_file, "开源协议", "Apache-2.0", LICENSE);
-        components(card(content));
+        row(links, R.drawable.ic_code, "项目源码", "GitHub", () -> open(SOURCE));
+        row(links, R.drawable.ic_file, "开源协议", "Apache-2.0",
+                () -> AboutDocument.show(g, "Apache-2.0", "licenses/apache-2.0.txt"));
         credit(card(content));
     }
 
@@ -70,7 +75,8 @@ final class AboutPage {
         return card;
     }
 
-    private void link(LinearLayout card, int symbol, String title, String value, String url) {
+    private void row(LinearLayout card, int symbol, String title, String value, Runnable action) {
+        if (card.getChildCount() > 0) g.divider(card, 48);
         var row = g.box(false);
         row.setMinimumHeight(g.dp(60));
         g.pad(row, 16, 0);
@@ -90,67 +96,42 @@ final class AboutPage {
         arrow.setPadding(g.dp(6), 0, 0, 0);
         row.addView(arrow, g.dp(24), g.dp(18));
         g.feedback(row);
-        g.taps.bind(row, v -> {
-            try {
-                g.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            } catch (ActivityNotFoundException e) {
-                g.toast("未找到浏览器");
-            }
-        });
+        g.taps.bind(row, v -> action.run());
         card.addView(row, -1, -2);
     }
 
-    private void components(LinearLayout card) {
-        var heading = g.label("开源组件", CAPTION, true);
-        heading.setAccessibilityHeading(true);
-        heading.setTextColor(MUTED);
-        heading.setPadding(g.dp(18), g.dp(16), 0, g.dp(2));
-        card.addView(heading);
-        component(card, "AndroidX Media3 · Transformer", "Apache-2.0");
-        component(card, "LibVLC 3.7.8", "VideoLAN · LGPL-2.1");
-        var more = g.box(true);
-        card.addView(more, -1, -2);
-        if (expanded) remaining(more);
-        var toggle = g.label(expanded ? "收起" : "查看全部组件", 14, true);
-        toggle.setTextColor(BLUE);
-        toggle.setGravity(CENTER);
-        toggle.setMinHeight(g.dp(48));
-        g.feedback(toggle);
-        g.taps.bind(toggle, v -> {
-            expanded = !expanded;
-            if (expanded) remaining(more);
-            else more.removeAllViews();
-            toggle.setText(expanded ? "收起" : "查看全部组件");
-        });
-        g.divider(card, 18);
-        card.addView(toggle, -1, -2);
+    private void open(String url) {
+        try {
+            g.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            g.toast("未找到浏览器");
+        }
     }
 
-    private void remaining(LinearLayout more) {
-        g.divider(more, 18);
-        component(more, "Glide", "BSD-2-Clause · Apache-2.0");
-        component(more, "jcifs-ng", "LGPL");
-        component(more, "JSch", "BSD-3-Clause · ISC");
-        component(more, "JXL Coder", "Apache-2.0 · BSD-3-Clause");
-        component(more, "libtiff · IJG JPEG", "libtiff · IJG");
-        component(more, "APNG", "Apache-2.0");
-        component(more, "libavif", "BSD-2-Clause");
-        component(more, "AndroidSVG", "Apache-2.0");
-        component(more, "Tink", "Apache-2.0");
-        component(more, "Material Components", "Apache-2.0");
-        component(more, "AndroidX ExifInterface · RecyclerView", "Apache-2.0");
+    private void licenses() {
+        var dialog = g.sheet();
+        var body = g.sheetBody(dialog, "第三方许可");
+        var list = card(body);
+        license(list, "AndroidX · Media3 · ExifInterface · RecyclerView · HeifWriter", "Apache-2.0", "apache-2.0");
+        license(list, "Material Components · Tink · APNG · JXL Coder", "Apache-2.0", "apache-2.0");
+        license(list, "OkHttp · Okio · Kotlin", "Apache-2.0", "apache-2.0");
+        license(list, "Glide", "BSD · Apache-2.0", "glide");
+        license(list, "jcifs-ng", "LGPL-2.1", "jcifs-ng");
+        license(list, "JSch · JZlib · jBCrypt", "BSD · ISC", "jsch");
+        license(list, "LibVLC 3.7.8", "VideoLAN", "libvlc");
+        license(list, "LibVLC 许可", "LGPL-2.1", "libvlc-LGPL-2.1");
+        license(list, "JXL Coder", "BSD-3-Clause", "jxl-coder");
+        license(list, "libjxl", "BSD-3-Clause", "libjxl");
+        license(list, "Brotli", "MIT", "brotli");
+        license(list, "libavif", "BSD-2-Clause", "libavif");
+        license(list, "LibTIFF", "LibTIFF", "libtiff");
+        license(list, "IJG JPEG", "IJG", "ijg");
+        g.showScrollable(dialog, body);
     }
 
-    private void component(LinearLayout card, String title, String license) {
-        if (card.getChildCount() > 1) g.divider(card, 18);
-        var row = g.box(true);
-        g.pad(row, 18, 12);
-        row.addView(g.label(title, 15, true));
-        var detail = g.label(license, CAPTION, false);
-        detail.setTextColor(MUTED);
-        detail.setPadding(0, g.dp(6), 0, 0);
-        row.addView(detail);
-        card.addView(row, -1, -2);
+    private void license(LinearLayout list, String name, String type, String file) {
+        row(list, R.drawable.ic_file, name, type,
+                () -> AboutDocument.show(g, name, "licenses/" + file + ".txt"));
     }
 
     private void credit(LinearLayout card) {

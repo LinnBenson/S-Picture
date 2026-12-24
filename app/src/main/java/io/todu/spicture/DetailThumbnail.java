@@ -3,6 +3,7 @@ package io.todu.spicture;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
@@ -38,13 +39,22 @@ final class DetailThumbnail {
             int edge = edge(g, item);
             Bitmap frame = target(width, height, edge);
             drawable.setBounds(0, 0, frame.getWidth(), frame.getHeight());
-            drawable.draw(new Canvas(frame));
+            drawPhoto(drawable, frame, item.remote != null);
             save(g, item, frame, edge);
         } catch (RuntimeException unavailable) {
             // 不能在软件画布绘制的资源交回列表按原流程生成。
         } finally {
             drawable.setBounds(old);
         }
+    }
+
+    private static void drawPhoto(Drawable drawable, Bitmap frame, boolean remote) {
+        drawable.draw(new Canvas(frame));
+        // ARGB 画布默认带透明通道。仅在原位图确定不透明且铺满画布时沿用其标记。
+        if (remote && drawable instanceof BitmapDrawable photo && photo.getBitmap() != null
+                && !photo.getBitmap().hasAlpha() && photo.getAlpha() == 255
+                && photo.getGravity() == android.view.Gravity.FILL && photo.getColorFilter() == null)
+            frame.setHasAlpha(false);
     }
 
     static void video(Gallery g, Media item, View view) {

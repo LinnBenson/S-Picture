@@ -24,7 +24,7 @@ final class Backup {
     // 进度不写入偏好文件，只有设置页可见时才刷新进度条。
     record Progress(int percent, String detail) {}
     static volatile Progress progress;
-    static final int WAIT = 0, BUSY = 1, DONE = 2, ERROR = 3;
+    static final int WAIT = 0, BUSY = 1, DONE = 2, ERROR = 3, ACCESS = 4;
 
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("gallery", Context.MODE_PRIVATE);
@@ -55,7 +55,10 @@ final class Backup {
             VaultBackup.clear(edit);
             edit.putString(SESSION, UUID.randomUUID().toString()).remove("backupDiscovery");
         }
-        if (key == null) edit.remove(ALBUMS);
+        if (key == null) {
+            for (String path : albums(prefs)) BackupAccess.clear(edit, path);
+            edit.remove(ALBUMS);
+        }
         edit.apply();
         changed(context);
     }
@@ -66,16 +69,26 @@ final class Backup {
             g.toast("该目录已保留给加密相册，请先修改相册名称");
             return;
         }
-        if (!selected.add(path)) {
+        if (selected.contains(path)) {
             disable(g, path);
             g.render();
             return;
         }
-        var media = g.albums.get(path);
-        var edit = g.prefs.edit().remove(MODE).remove(BackupRestore.PATH);
-        if (media != null && !media.isEmpty())
-            edit.putString("backupVolume:" + path,
-                    android.provider.MediaStore.getVolumeName(media.get(0).uri));
+        String volume = AlbumAccess.volume(g, path);
+        String session = g.prefs.getString(SESSION, null);
+        BackupAccess.enable(g, path, volume, writable -> {
+            if (session == null || !session.equals(g.prefs.getString(SESSION, null))
+                    || !g.prefs.contains(TARGET) || !volume.equals(AlbumAccess.volume(g, path))) return;
+            enable(g, path, volume, writable);
+        });
+    }
+
+    private static void enable(Gallery g, String path, String volume, boolean writable) {
+        var selected = new HashSet<>(albums(g.prefs));
+        if (!selected.add(path)) return;
+        var edit = g.prefs.edit().remove(MODE).remove(BackupRestore.PATH)
+                .putString("backupVolume:" + path, volume);
+        BackupAccess.setMode(edit, path, volume, writable);
         // 同一目标重新启用时沿用成功记录，但不追溯停用期间的删除和文件改名。
         String source = "backupSource:" + path;
         if (!g.prefs.contains(source)) edit.putString(source, UUID.randomUUID().toString());
@@ -91,6 +104,7 @@ final class Backup {
         if (!selected.remove(path)) return;
         var edit = g.prefs.edit().putStringSet(ALBUMS, selected).remove(STATUS + path)
                 .putString(RESUME + path, UUID.randomUUID().toString());
+        BackupAccess.clear(edit, path);
         BackupAlbums.exclusion(g.prefs, edit, path, true);
         BackupJob.clearReleased(g, source(g.prefs, path));
         if (selected.isEmpty() || path.equals(g.prefs.getString(BackupRestore.PATH, null)))
@@ -132,6 +146,7 @@ final class Backup {
                             ? "同名文件大小不同或任一端有编辑时，服务器文件会覆盖本机原件。"
                             : "同名文件大小不同或任一端有编辑时，以本机为准。");
             SheetMenu.detail(g, details, R.drawable.ic_trash, "本机删除文件时，服务器副本也可能被删除。");
+            BackupAccess.addRows(g, details, selected);
             g.prompt("同步相册？", details, "开始同步", () -> {
                 if (!target.equals(g.prefs.getString(TARGET, null)) || !selected.equals(albums(g.prefs))
                         || BackupJob.releasing != null) g.toast("备份状态已变化，请重试");

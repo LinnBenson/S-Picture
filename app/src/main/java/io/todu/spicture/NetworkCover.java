@@ -254,14 +254,15 @@ final class NetworkCover {
                 File preview = null;
                 if (automatic != null) {
                     String name = MediaLoad.name(automatic, EDGE);
-                    g.thumbnails.previewWriter(automatic, name).savePreview(frame, cancelled);
+                    g.thumbnails.previewWriter(automatic, name).forCover().savePreview(frame, cancelled);
                     preview = g.thumbnails.find(name, automatic);
                 }
                 if (preview != null) {
                     try (var in = CacheCipher.input(preview)) {
                         CacheCipher.copy(in, out);
                     }
-                } else if (!PreviewEncoding.write(frame, entry.size(), out, cancelled)) return false;
+                } else if (cancelled.getAsBoolean() || !PreviewEncoding.write(frame, remote,
+                        entry.mime().startsWith("video/"), true, out)) return false;
             } finally {
                 frame.recycle();
             }

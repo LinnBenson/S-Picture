@@ -9,8 +9,8 @@ final class FolderActions {
         String name = AlbumFolders.name(path);
         String album = g.album;
         int token = g.net.generation;
-        g.choose(name, new String[]{"还原封面", "清除缩略图缓存", "重命名"},
-                g.menuIcons(R.drawable.ic_restore, R.drawable.ic_trash, R.drawable.ic_edit), index -> {
+        g.choose(name, new String[]{"还原封面", "重命名", "清除缩略图"},
+                g.menuIcons(R.drawable.ic_restore, R.drawable.ic_edit, R.drawable.ic_trash), index -> {
             if (token != g.net.generation || !album.equals(g.album)) return;
             if (index == 0) {
                 g.net.folderPreview.resetCover(g, path);
@@ -18,7 +18,7 @@ final class FolderActions {
                 g.toast("已重置目录封面");
                 return;
             }
-            if (index == 1) {
+            if (index == 2) {
                 g.generating.confirmClear(album, path);
                 return;
             }

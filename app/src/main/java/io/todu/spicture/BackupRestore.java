@@ -31,14 +31,17 @@ final class BackupRestore {
     static void confirm(Gallery g, String path, Summary summary) {
         String source = Backup.source(g.prefs, path);
         if (!ready(g, path, source)) return;
-        if (MediaDestination.needsAccess(path)) {
-            g.prompt("需要所有文件管理权限", g.label("授权后可将文件恢复到原目录。", 16, false),
-                    "去授权", () -> {
-                        FileAccess.open(g);
-                        return true;
-                    }, null);
+        if (MediaDestination.custom(path) && new AlbumAccess(g).folder(
+                BackupAccess.volume(g.prefs, path), path) == null) {
+            AlbumAccess.request(g, BackupAccess.volume(g.prefs, path), path, () -> {
+                if (ready(g, path, source)) showConfirmation(g, path, summary, source);
+            });
             return;
         }
+        showConfirmation(g, path, summary, source);
+    }
+
+    private static void showConfirmation(Gallery g, String path, Summary summary, String source) {
         String text = "「" + BackupAlbums.name(g.prefs, path) + "」已释放 " + summary.count()
                 + " 项，约 " + Formatter.formatFileSize(g, summary.bytes()) + "。\n只下载缺少的文件，跳过本机同名文件。";
         g.prompt(LABEL + "？", g.label(text, 16, false), "恢复", () -> {

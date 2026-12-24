@@ -91,7 +91,8 @@ final class BackupMedia {
     }
 
     boolean changed(String path) {
-        return changed.contains(path) || prefs.getInt(Backup.STATUS + path, Backup.WAIT) != Backup.DONE;
+        int status = prefs.getInt(Backup.STATUS + path, Backup.WAIT);
+        return changed.contains(path) || status != Backup.DONE && status != Backup.ACCESS;
     }
 
     // 时间点取自查询之前，传输期间其它应用的写入留到下一轮处理。

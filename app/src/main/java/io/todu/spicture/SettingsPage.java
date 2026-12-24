@@ -51,7 +51,6 @@ final class SettingsPage {
         remember();
         state.putString("settingsSection", section.name());
         state.putBundle("settingsOffsets", new Bundle(offsets));
-        state.putBoolean("settingsComponents", about.expanded);
     }
 
     void restore(Bundle state) {
@@ -60,7 +59,6 @@ final class SettingsPage {
             if (item.name().equals(state.getString("settingsSection"))) section = item;
         Bundle saved = state.getBundle("settingsOffsets");
         if (saved != null) offsets.putAll(saved);
-        about.expanded = state.getBoolean("settingsComponents");
     }
 
     // 分栏时只滚动当前设置内容，保留左侧分类的位置。
@@ -84,7 +82,6 @@ final class SettingsPage {
         if (leaving) {
             section = Section.BROWSE;
             offsets.clear();
-            about.expanded = false;
         }
     }
 
@@ -210,8 +207,6 @@ final class SettingsPage {
         TextView permission = pane.findViewWithTag(MediaAccess.class);
         if (permission != null) permission.setText(options.accessLabel());
         MediaManagement.refresh(g);
-        TextView files = pane.findViewWithTag(FileAccess.class);
-        if (files != null) files.setText(FileAccess.status());
     }
 
     // 旧页只参与绘制，不再接收点击。快速切换时先清理上一轮过渡。

@@ -101,9 +101,10 @@ final class VaultStore {
         byte[] key = Base64.decode(json.getString("key"), Base64.NO_WRAP);
         var cipher = new AesGcmHkdfStreaming(key, "HmacSha256", 32, 65536, 0);
         Arrays.fill(key, (byte) 0);
+        long albumTime = json.optLong("time", 0);
         var entry = new Entry(dir, json.getString("path"), json.getString("volume"),
                 json.getString("album"), json.getString("source"), json.optLong("taken", 0),
-                json.optLong("modified", json.getString("album").isEmpty() ? 0 : json.getLong("time")), cipher);
+                json.optLong("modified", json.getString("album").isEmpty() ? 0 : albumTime), cipher);
         // 旧相册只在首次缺尺寸时补读，在提交列表前确定卡片高度。
         if (gallery != null && (json.getInt("width") <= 0 || json.getInt("height") <= 0)
                 && dimensions(gallery, entry, entry.data(), json)) {
@@ -119,9 +120,11 @@ final class VaultStore {
                 if (temp != null) temp.delete();
             }
         }
+        // 保留导入前的相册时间，缺失时只用原件的修改时间，不使用密文的写入时间。
+        if (albumTime <= 0) albumTime = entry.taken() > 0 ? entry.taken() : entry.modified();
         Uri uri = VaultProvider.uri();
         var item = new Media(uri, json.getString("name"), TITLE, json.getString("mime"),
-                json.getLong("time"), json.getLong("size"), json.getInt("width"),
+                albumTime, json.getLong("size"), json.getInt("width"),
                 json.getInt("height"), json.optBoolean("favorite"), false);
         item.hasCaptureTime = entry.taken() > 0;
         item.duration = json.getLong("duration");

@@ -20,13 +20,6 @@ final class SettingsOptions {
     }
 
     void browsing(LinearLayout card) {
-        var update = option(card, "自动刷新", LibraryUpdates.LABELS[g.updates.mode()], R.drawable.ic_replay);
-        g.taps.bind((View) update.getParent(), v ->
-                g.sortSheet("自动刷新", LibraryUpdates.LABELS, index -> index == 0 ? R.drawable.ic_close
-                        : index == 1 ? R.drawable.ic_replay : R.drawable.ic_clock, g.updates.mode(), i -> {
-                    g.updates.setMode(i);
-                    update.setText(LibraryUpdates.LABELS[i]);
-                }));
         toggle(card, "触感反馈", TapFeedback.HAPTIC, true, null, R.drawable.ic_haptic);
     }
 
@@ -43,9 +36,6 @@ final class SettingsOptions {
             management.setTag(MediaManagement.class);
             g.taps.bind((View) management.getParent(), v -> MediaManagement.open(g));
         }
-        var files = option(card, "所有文件管理权限", FileAccess.status());
-        files.setTag(FileAccess.class);
-        g.taps.bind((View) files.getParent(), v -> FileAccess.open(g));
         var scan = option(card(block), "扫描本机文件夹", "选择目录");
         g.taps.bind((View) scan.getParent(), v -> AlbumScan.pick(g));
     }
