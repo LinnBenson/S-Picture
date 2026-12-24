@@ -374,6 +374,7 @@ public class Gallery extends Screen {
             if (!started || io.isShutdown()) return;
             io.execute(() -> {
                 long delay = CacheCleanup.sweep(Gallery.this, net);
+                DownloadCache.recover(Gallery.this);
                 runOnUiThread(() -> {
                     if (!started || isDestroyed()) return;
                     root.removeCallbacks(this);

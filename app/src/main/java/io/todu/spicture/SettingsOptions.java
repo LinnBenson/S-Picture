@@ -62,7 +62,7 @@ final class SettingsOptions {
         timeOption(card, "双击跳转", Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
                 "关闭", new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
         timeOption(card(block), "网络视频预缓冲", Media3Video.BUFFER_KEY,
-                Media3Video.DEFAULT_BUFFER_SECONDS, "自动", new int[] {0, 5, 10, 15, 30, 60, 120},
+                Media3Video.DEFAULT_BUFFER_SECONDS, "自动", new int[] {0, 30, 60, 120, 300},
                 Media3Video.MIN_BUFFER, Media3Video.MAX_BUFFER);
     }
 

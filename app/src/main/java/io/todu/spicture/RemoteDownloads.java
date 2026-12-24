@@ -312,14 +312,14 @@ final class RemoteDownloads {
             releasePriority();
             // 下载完成至主线程交付之间，用户仍可能离页或重新绑定同一张照片。
             if (!pending.remove(media, this) || cancelled || gallery.isDestroyed()) {
-                if (file != null) file.delete();
+                if (file != null) DownloadCache.discard(gallery, file);
                 return;
             }
             if (file != null && stopped()) {
-                file.delete();
+                DownloadCache.discard(gallery, file);
                 file = null;
             }
-            if (file != null) DownloadCache.attach(media, file);
+            if (file != null) DownloadCache.attach(gallery, media, file);
             for (Listener listener : new ArrayList<>(listeners)) {
                 if (listeners.remove(listener))
                     (file == null ? listener.failed() : listener.done()).run();

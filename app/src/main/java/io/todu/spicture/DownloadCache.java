@@ -11,7 +11,17 @@ final class DownloadCache {
     private static final String PREFIX = "remote-";
     private static final Map<File, Integer> held = new HashMap<>();
     private static final Set<File> deferred = new HashSet<>();
-    private static final Map<File, WeakReference<Media>> owners = new HashMap<>();
+    private static final Map<File, Owner> owners = new HashMap<>();
+
+    private static final class Owner extends WeakReference<Media> {
+        boolean viewed;
+
+        Owner(Media item, boolean viewed) {
+            super(item);
+            this.viewed = viewed;
+        }
+    }
+
     // 只保留近期原件的版本索引，实际文件仍受容量、过期和手动清理约束。
     private static final LinkedHashMap<String, File> recent = new LinkedHashMap<>();
     private static final Object sweepLock = new Object();
@@ -43,20 +53,43 @@ final class DownloadCache {
         edit.apply();
     }
 
-    static synchronized void attach(Media item, File file) {
-        recent.remove(item.contentKey());
-        owners.put(file, new WeakReference<>(item));
+    static synchronized void attach(Gallery g, Media item, File file) {
+        File cached = recent.remove(item.contentKey());
+        // 再次预取命中的近期原图已经看过，不能因这次没有翻到而淘汰。
+        owners.put(file, new Owner(item, file.equals(cached)));
         item.uri = Uri.fromFile(file);
+        if (cached != null && !file.equals(cached)) retire(g, cached);
     }
 
-    static synchronized boolean park(Media item, File file) {
-        if (item.removed || item.video() || item.size <= 0 || deferred.contains(file)
-                || (item.time <= 0 && !WebDav.strong(item.remoteTag))) return false;
+    static synchronized void viewed(Gallery g, Media item) {
+        Owner owner = owners.get(RemoteActions.localFile(g, item));
+        if (owner != null && owner.get() == item) owner.viewed = true;
+    }
+
+    static synchronized boolean park(Gallery g, Media item, File file) {
+        Owner owner = owners.get(file);
+        if (owner == null || owner.get() != item) return false;
+        if (!owner.viewed || item.removed || item.video() || item.size <= 0 || deferred.contains(file)
+                || (item.time <= 0 && !WebDav.strong(item.remoteTag))) {
+            // 先解除未使用副本的关联，避免快速翻回时取到即将删除的地址。分享交接仍需原地址。
+            if (!held.containsKey(file)) invalidate(file);
+            return false;
+        }
         item.uri = null;
         owners.remove(file);
-        recent.put(item.contentKey(), file);
-        if (recent.size() > 128) recent.remove(recent.keySet().iterator().next());
+        File previous = recent.put(item.contentKey(), file);
+        if (previous != null && !previous.equals(file)) retire(g, previous);
+        if (recent.size() > 128) retire(g, recent.remove(recent.keySet().iterator().next()));
         return true;
+    }
+
+    // 索引替换后异步回收，下载交接期间可能已经重新关联，删除前再核对。
+    private static void retire(Gallery g, File file) {
+        if (!g.io.isShutdown()) g.io.execute(() -> {
+            synchronized (DownloadCache.class) {
+                if (!owners.containsKey(file) && !recent.containsValue(file)) discard(g, file);
+            }
+        });
     }
 
     // 调用方在后台复查服务器版本，持有期间不能被限额清理回收。
@@ -182,6 +215,14 @@ final class DownloadCache {
         trim(g, cutoff);
     }
 
+    // 进程重启后只有下载索引丢失。复用前台已有的清理任务，不重复扫描其他缓存。
+    static void recover(Gallery g) {
+        synchronized (DownloadCache.class) {
+            if (estimated >= 0) return;
+        }
+        trim(g, 0);
+    }
+
     // 保护中的文件计入总量，超额时只淘汰空闲副本，不打断播放和分享。
     static void trim(Gallery g, long cutoff) {
         // 定时清理和下载后的限额检查串行执行，避免按过时的总量重复淘汰。
@@ -207,8 +248,18 @@ final class DownloadCache {
         for (File file : files) {
             if (!file.getName().startsWith(PREFIX) || !file.isFile()) continue;
             if (file.getName().endsWith(".part")) {
-                if (cutoff > 0) CacheParts.remove(file, false);
+                CacheParts.remove(file, true);
                 continue;
+            }
+            // 复用索引只在进程内有效。借用已有容量扫描清除上次退出后的无主文件。
+            synchronized (DownloadCache.class) {
+                Owner owner = owners.get(file);
+                if ((owner == null || owner.get() == null) && !recent.containsValue(file)
+                        && !protectedFile(g, file) && discard(g, file)) {
+                    // 本轮自己删除的文件已从统计中排除，不必因此再次扫描。
+                    version++;
+                    continue;
+                }
             }
             long size = file.length();
             total += size;

@@ -487,6 +487,7 @@ final class Viewer {
         Uri uri = item.uri;
         if (!item.video() && item.sourceEdge <= 0 && uri != null && !MediaFormats.specialImage(item.mime))
             g.io.execute(() -> item.readSourceEdge(g.getContentResolver(), uri));
+        if (item.remote != null && !item.video()) DownloadCache.viewed(g, item);
         hdrBase = base;
         DetailThumbnail.photo(g, m, target.getDrawable());
         if (animation == null) animation = PhotoAnimation.open(this, item, target);

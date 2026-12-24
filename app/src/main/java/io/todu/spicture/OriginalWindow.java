@@ -27,7 +27,8 @@ final class OriginalWindow {
     private boolean started;
     private int lastIndex = -1, direction = 1;
     private long lastTurn, delay;
-    private boolean turned;
+    private static final long MIB = 1L << 20;
+    private static final long AHEAD_BYTES = 64 * MIB;
     private final ArrayDeque<Media> remote = new ArrayDeque<>();
     private final Runnable start = this::startAhead;
 
@@ -46,23 +47,18 @@ final class OriginalWindow {
         stopScheduling();
         long now = android.os.SystemClock.uptimeMillis();
         int delta = index - lastIndex;
-        boolean adjacent = lastIndex >= 0 && Math.abs(delta) == 1;
-        boolean continuing = turned && adjacent && delta == direction && now - lastTurn < 2500;
-        turned = adjacent;
         if (lastIndex >= 0 && delta != 0) direction = Integer.signum(delta);
-        delay = lastIndex >= 0 && now - lastTurn < 280 ? 180 : 40;
+        current = gallery.photos.get(index);
+        boolean fast = lastIndex >= 0 && now - lastTurn < 280;
+        // 当前页已接管需要的传输。快速翻页时暂停其余网络请求，停稳后只启动最后一页的窗口。
+        delay = fast ? 180 : 40;
+        if (fast && current.remote != null) {
+            pauseAhead();
+            delay = 300;
+        }
         lastIndex = index;
         lastTurn = now;
-        current = gallery.photos.get(index);
-        neighbors.clear();
-        // 连续同向翻页时只调整窗口内的顺序，仍保留反向邻图。
-        boolean forward = continuing && current.remote != null && distance >= 2;
-        for (int step = 1; step <= distance; step++) {
-            include(index + direction * step);
-            if (forward && step == 1) continue;
-            if (forward && step == 2) include(index - direction);
-            include(index - direction * step);
-        }
+        plan(index);
         cancellations.entrySet().removeIf(entry -> {
             if (neighbors.contains(entry.getKey())) return false;
             entry.getValue().run();
@@ -82,10 +78,44 @@ final class OriginalWindow {
         if (!current.video() && current.remote != null && current.uri == null) owned.add(current);
     }
 
-    private void include(int index) {
-        if (index < 0 || index >= gallery.photos.size()) return;
+    // 每次翻页重新计算整个窗口，包括仍在传输和已经预取的邻图。当前页不计入预算。
+    private void plan(int index) {
+        neighbors.clear();
+        long remaining = AHEAD_BYTES;
+        int nearest = -1;
+        for (int step = 1; step <= distance; step++) {
+            int ahead = index + direction * step;
+            Media item = candidate(ahead);
+            if (item != null && nearest < 0) nearest = ahead;
+            if (item != null && (item.remote == null || item.size <= 30 * MIB || nearest == ahead))
+                remaining = include(item, remaining);
+            Media behind = candidate(index - direction * step);
+            if (behind != null && (behind.remote == null || behind.size <= 10 * MIB))
+                remaining = include(behind, remaining);
+        }
+        // 反向中等图片只使用前进方向选完后剩余的容量。
+        if (current.remote == null) return;
+        for (int step = 1; step <= distance; step++) {
+            Media item = candidate(index - direction * step);
+            if (item != null && item.remote != null && item.size > 10 * MIB && item.size <= 30 * MIB)
+                remaining = include(item, remaining);
+        }
+    }
+
+    private Media candidate(int index) {
+        if (index < 0 || index >= gallery.photos.size()) return null;
         Media item = gallery.photos.get(index);
-        if (!item.video() && !item.removed) neighbors.add(item);
+        return item.video() || item.removed ? null : item;
+    }
+
+    private long include(Media item, long remaining) {
+        if (item.remote != null) {
+            // 单张超过窗口上限或大小未知时不主动下载。
+            if (item.size <= 0 || item.size > remaining) return remaining;
+            remaining -= item.size;
+        }
+        neighbors.add(item);
+        return remaining;
     }
 
     void ready() {
@@ -214,8 +244,7 @@ final class OriginalWindow {
             iterator.remove();
             File file = RemoteActions.localFile(gallery, item);
             if (file == null) continue;
-            if (!DownloadCache.park(item, file)) {
-                item.uri = null;
+            if (!DownloadCache.park(gallery, item, file)) {
                 gallery.io.execute(() -> DownloadCache.discard(gallery, file));
             }
         }

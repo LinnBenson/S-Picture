@@ -18,7 +18,7 @@ import androidx.media3.exoplayer.source.MediaSourceEventListener;
 
 /** 视频由独立加载线程预读，播放器根据剩余缓冲决定何时继续读取。 */
 final class Media3Video extends TextureView implements VideoControl, Player.Listener {
-    static final int DEFAULT_BUFFER_SECONDS = 60;
+    static final int DEFAULT_BUFFER_SECONDS = 120;
     static final String BUFFER_KEY = "networkBufferSeconds";
     static final int MIN_BUFFER = 5, MAX_BUFFER = 300;
     private final Viewer viewer;
