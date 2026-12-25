@@ -97,22 +97,31 @@ enum AlbumOrder {
     static Albums keys(Gallery g, boolean hidden) {
         List<String> keys = new ArrayList<>();
         int hiddenCount = 0;
+        // 相册页按展示名检索，包含移入“更多”的本机和网络相册，不查询内部文件。
+        boolean includeMore = !hidden && g.search.filtering();
         for (String key : g.albums.keySet()) {
             if (key.startsWith("net:") || !key.contains("/")) continue;
             boolean excluded = g.hidden(key);
             if (excluded) hiddenCount++;
-            if (excluded == hidden) keys.add(key);
+            if (includeMore || excluded == hidden) keys.add(key);
         }
         // 网络相册按已保存的配置分组，无需连接服务器或加载封面。
         for (String key : g.prefs.getAll().keySet()) {
             if (!key.startsWith("net:")) continue;
             boolean excluded = g.hidden(key);
             if (excluded) hiddenCount++;
-            if (excluded == hidden) keys.add(key);
+            if (includeMore || excluded == hidden) keys.add(key);
         }
         var order = current(g, null).comparator(g::title, k -> latest(g, k));
         keys.sort(order.thenComparing(Comparator.naturalOrder()));
         return new Albums(keys, hiddenCount);
+    }
+
+    List<Media> forDisplay(List<Media> newest) {
+        if (this == NEWEST) return newest;
+        var result = new ArrayList<>(newest);
+        result.sort(comparator((Media m) -> m.name, m -> m.time).thenComparing(m -> m.remote));
+        return result;
     }
 
     static void sortMedia(Gallery g, List<Media> items) {

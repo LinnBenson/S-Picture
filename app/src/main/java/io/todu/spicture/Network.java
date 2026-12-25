@@ -310,17 +310,15 @@ final class Network {
         if (!saved.isEmpty()) {
             var choose = g.label(tr(R.string.ui_saved_connections), 15, true);
             choose.setTextColor(Screen.BLUE);
-            choose.setBackground(g.shape(Screen.ACTIVE, 18));
+            choose.setBackground(ViewModes.controlBackground(g));
             choose.setGravity(CENTER);
             choose.setSingleLine();
             choose.setEllipsize(android.text.TextUtils.TruncateAt.END);
             choose.setMaxWidth(g.dp(148));
             g.pad(choose, 14, 0);
             g.taps.bind(choose, v -> chooseConnection(saved));
-            var slot = g.box(true);
-            slot.setGravity(CENTER);
-            slot.addView(choose, -2, g.dp(36));
-            header.addView(slot, -2, g.dp(48));
+            header.setPaddingRelative(header.getPaddingStart(), 0, g.dp(Screen.GUTTER), 0);
+            header.addView(choose, -2, g.dp(ViewModes.CONTROL_HEIGHT));
         }
         // 标题和已有连接入口固定在滚动区上方，键盘弹出时只压缩输入区。
         form.addView(header, -1, g.dp(56));
@@ -347,6 +345,7 @@ final class Network {
                         | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         port = field(portColumn, tr(R.string.ui_port_label));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        port.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         var clearError =
                 new android.text.TextWatcher() {
                     @Override
@@ -377,6 +376,7 @@ final class Network {
         var credentials = scroll.credentials;
         connection.addView(credentials, -1, -2);
         user = field(credentials.first, tr(R.string.ui_username));
+        user.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
         domainLogin = new CheckBox(g);
         domainLogin.setText(tr(R.string.ui_use_text_after_as_the_domain));
         domainLogin.setTextColor(Screen.INK);
@@ -625,7 +625,11 @@ final class Network {
 
     private boolean loadingAlbum;
     final ScanDisplay display;
-    private DirectoryScan scan;
+    private volatile DirectoryScan scan;
+    private String recentScope;
+    private int recentDepth;
+    private long revisitAt;
+    private final Runnable revisit = this::resumeScan;
     volatile String readingAlbum;
     final AlbumFolders folders = new AlbumFolders();
     final FolderPreview folderPreview = new FolderPreview();
@@ -890,6 +894,10 @@ final class Network {
                             }
                             if (session != null) {
                                 session.restore(DirectoryIndex.read(g, session));
+                                if (session.cached != null) {
+                                    session.order = AlbumOrder.current(g, key);
+                                    session.ordered = session.order.forDisplay(session.cached.items());
+                                }
                                 session.collect(dir, session.parse(dir, entries));
                             }
                             String updated = sealed;
@@ -924,6 +932,13 @@ final class Network {
                                         if (!folders.inside()) path = dir;
                                         if (password != null) password.setText("");
                                         scan = session;
+                                        // 只合并短时间内的重复打开，根目录变化和手动刷新立即复核。
+                                        if (session.cached != null && !session.changed && recentDepth == session.depth
+                                                && session.scope.equals(recentScope) && session.hasNext()
+                                                && revisitAt > SystemClock.uptimeMillis()) {
+                                            session.pace.revisitAt = revisitAt;
+                                            g.root.postDelayed(revisit, Math.max(1, revisitAt - SystemClock.uptimeMillis()));
+                                        }
                                         display.begin(session);
                                         resumeScan();
                                     });
@@ -932,7 +947,13 @@ final class Network {
 
     // 下拉只更新当前浏览范围，不重建连接，也不清空父目录栈。
     boolean refreshAlbum(PullRefresh pull) {
-        if (loadingAlbum || fileOperation != null) return false;
+        if (fileOperation != null) return false;
+        if (loadingAlbum) {
+            if (scan == null || scan.pace.revisitAt == 0) return false;
+            g.root.removeCallbacks(revisit);
+            scan = null;
+            loadingAlbum = false;
+        }
         String key = g.album;
         if (server == null) {
             open(key);
@@ -942,7 +963,9 @@ final class Network {
         int depth = folders.inside() ? 0 : ScanRange.saved(g, key);
         var session = new DirectoryScan(key, cacheScope(key), g.prefs.getString(key, null),
                 server, generation, directory, depth);
-        var displayed = List.copyOf(g.photos);
+        session.manual = true;
+        var displayed = List.copyOf(g.albums.getOrDefault(key, g.photos));
+        session.indexedFolders = List.copyOf(folders.children);
         transfers().execute(() -> {
             if (pull.detached() || session.token != generation) return;
             try {
@@ -951,7 +974,7 @@ final class Network {
                 g.runOnUiThread(() -> {
                     if (pull.detached() || g.isDestroyed()) return;
                     pull.finish(true);
-                    pull.postDelayed(() -> applyRefresh(pull, session), 480);
+                    applyRefresh(pull, session);
                 });
             } catch (Exception unavailable) {
                 g.runOnUiThread(() -> {
@@ -1036,67 +1059,91 @@ final class Network {
         return scan != null;
     }
 
-    // 详情和多选期间不改变媒体下标。每批最多并行两个独立目录，SFTP 复用单通道。
+    // 详情和多选期间只收集在途结果，不改变列表下标。SFTP 始终串行使用原通道。
+    void resumeVisible(Tiles tiles) {
+        var session = scan;
+        if (session == null || g.grid.getAdapter() != tiles) return;
+        for (int i = 0; i < g.grid.getChildCount(); i++) {
+            int row = g.grid.getChildAdapterPosition(g.grid.getChildAt(i));
+            if (row < 0 || row >= tiles.rows.size()) continue;
+            int index = tiles.rows.get(row).index();
+            if (index >= 0) session.prefer(g.photos.get(index).path);
+        }
+        resumeScan();
+    }
+
     void resumeScan() {
         var session = scan;
         if (!scanVisible || fileOperation != null || session == null || session.reading
                 || g.viewer != null || g.selection.active || !session.key.equals(g.album)
                 || session.token != generation || g.isDestroyed()) return;
+        var pace = session.pace;
+        if (pace.revisitAt > SystemClock.uptimeMillis()) return;
+        pace.revisitAt = 0;
+        boolean moving = g.grid != null && g.grid.getScrollState() != androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE;
         if (session.result != null) {
-            finishScan(session);
+            if (!moving) finishScan(session);
             return;
         }
-        if (!session.hasNext()) {
-            session.reading = true;
-            boolean checkCover = folders.inside() && session.depth == 0 && !session.incomplete;
-            transfers().execute(() -> {
-                var result = session.snapshot();
-                Runnable cover = checkCover ? FolderPreview.check(g, session, result.items()) : null;
-                g.runOnUiThread(() -> {
-                    if (scan != session || g.isDestroyed()) return;
-                    if (cover != null) cover.run();
-                    session.result = result;
-                    session.reading = false;
-                    resumeScan();
-                });
-            });
-            return;
+        // 最后一页直接参加最终排序，避免先展示一次未排序的列表又立即重绑。
+        if (!moving && (session.hasNext() || pace.running > 0)) display.append(session, false);
+        // 滑动期间只接收在途结果，停稳后优先补齐可见分支。
+        if (moving && session.hasNext()) return;
+        int limit = pace.limit(session.server.parallelDirectories(), previews.videoPriority());
+        while (session.hasNext() && pace.running < limit) {
+            String dir = session.next();
+            pace.running++;
+            transfers().readDirectory(() -> readChild(session, dir));
         }
-        display.append(session, false);
-        String first = session.next();
-        String second = session.server.parallelDirectories() && session.hasNext() ? session.next() : null;
-        var other = second == null ? null : g.io.submit(() -> readChild(session, second));
+        if (pace.running == 0) completeScan(session);
+    }
+
+    private void readChild(DirectoryScan session, String dir) {
+        if (scan != session || session.token != generation || g.isDestroyed()) return;
+        long start = SystemClock.uptimeMillis();
+        DirectoryScan.Page page = null;
+        try {
+            page = session.parse(dir, session.server.list(dir));
+        } catch (Exception unavailable) {
+            // 单个目录失败不阻塞其他分支，保留原有重试入口。
+        }
+        var result = page;
+        long elapsed = SystemClock.uptimeMillis() - start;
+        g.runOnUiThread(() -> {
+            if (scan != session || generation != session.token || g.isDestroyed()) return;
+            session.pace.finished(elapsed, result != null);
+            session.collect(dir, result);
+            resumeScan();
+        });
+    }
+
+    private void completeScan(DirectoryScan session) {
+        session.reading = true;
+        boolean checkCover = folders.inside() && session.depth == 0 && !session.incomplete;
+        var order = AlbumOrder.current(g, session.key);
+        int columns = g.grid.getAdapter() instanceof Tiles tiles ? tiles.columns : 2;
+        int width = Math.max(1, g.grid.getWidth() / columns - g.dp(6));
+        boolean atTop = session.depth > 0 && PhotoAnchor.atTop(g.grid) && !g.search.filtering();
+        var first = atTop ? new ArrayList<>(g.photos.subList(0, Math.min(g.photos.size(), columns * 3))) : List.<Media>of();
         transfers().execute(() -> {
-            var page = readChild(session, first);
-            DirectoryScan.Page paired = null;
-            if (other != null) {
-                try {
-                    paired = other.get();
-                } catch (InterruptedException stopped) {
-                    Thread.currentThread().interrupt();
-                    return;
-                } catch (java.util.concurrent.ExecutionException ignored) {
-                    // 单个目录失败时保留另一侧的结果，允许单独重试。
-                }
-            }
-            var extra = paired;
+            var result = session.snapshot();
+            var ordered = session.changed || session.incomplete
+                    ? order.forDisplay(result.items()) : result.items();
+            if (atTop && session.changed && scan == session && !ordered.isEmpty()
+                    && !first.equals(ordered.subList(0, Math.min(ordered.size(), columns * 3))))
+                MediaLoad.prepareFirstRows(g, ordered, width, Math.min(12, columns * 3));
+            RandomFolderCover.rememberChildren(g, session.scope, result.folders());
+            Runnable cover = checkCover ? FolderPreview.check(g, session, result.items()) : null;
             g.runOnUiThread(() -> {
                 if (scan != session || generation != session.token || g.isDestroyed()) return;
-                session.collect(first, page);
-                if (second != null) session.collect(second, extra);
+                if (cover != null) cover.run();
+                session.order = order;
+                session.ordered = ordered;
+                session.result = result;
                 session.reading = false;
                 resumeScan();
             });
         });
-    }
-
-    private DirectoryScan.Page readChild(DirectoryScan session, String dir) {
-        if (session.token != generation || g.isDestroyed()) return null;
-        try {
-            return session.parse(dir, session.server.list(dir));
-        } catch (Exception unavailable) {
-            return null;
-        }
     }
 
     private void finishScan(DirectoryScan session) {
@@ -1104,6 +1151,11 @@ final class Network {
         loadingAlbum = false;
         var result = session.result;
         var items = result.items();
+        if (session.depth > 0 && !session.incomplete) {
+            recentScope = session.scope;
+            recentDepth = session.depth;
+            revisitAt = SystemClock.uptimeMillis() + 4000;
+        }
         // 分层浏览时只看到了部分文件，不能把其他目录的缩略图当作已删除。
         g.thumbnails.schedule(g.io, session.scope, items,
                 session.depth == ScanRange.ALL && !session.incomplete, Set.copyOf(session.listed));
@@ -1551,6 +1603,7 @@ final class Network {
     }
 
     void close() {
+        if (g.root != null) g.root.removeCallbacks(revisit);
         display.reset();
         folderPreview.enter();
         readingAlbum = null;

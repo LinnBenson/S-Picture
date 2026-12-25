@@ -314,8 +314,22 @@ final class Server implements AutoCloseable {
 
     boolean sftp() { return channel != null; }
 
+    private static final String HIDDEN_PREFIX = "ns_";
+
+    static boolean hiddenFolder(String name) {
+        return name.regionMatches(true, 0, HIDDEN_PREFIX, 0, HIDDEN_PREFIX.length());
+    }
+
+    // 路径末尾可能是文件名，只检查以斜杠结束的目录段。
+    static boolean hiddenDirectory(String path) {
+        for (int start = 0, end; (end = path.indexOf('/', start)) >= 0; start = end + 1) {
+            if (path.regionMatches(true, start, HIDDEN_PREFIX, 0, HIDDEN_PREFIX.length())) return true;
+        }
+        return false;
+    }
+
     boolean canDescend(String name) {
-        if (!backup && VaultBackup.FOLDER.equalsIgnoreCase(name)) return false;
+        if (!backup && hiddenFolder(name)) return false;
         if (name.isEmpty() || name.contains("\\") || name.contains("/") || name.startsWith("."))
             return false;
         return dav != null || sftp() || (!name.contains("#") && !name.contains("%") && !name.contains("?"));
@@ -359,6 +373,8 @@ final class Server implements AutoCloseable {
     }
 
     private List<Entry> readEntries(String path, BackupParts parts) throws Exception {
+        // 已保存的根路径和续扫任务也不能绕过目录过滤。备份会话需要访问加密目录。
+        if (!backup && hiddenDirectory(path)) throw new IOException("目录不可用");
         List<Entry> result;
         if (dav != null) result = dav.list(path, openingAlbum, backup);
         else if (channel != null) {
@@ -375,7 +391,9 @@ final class Server implements AutoCloseable {
                                         ? -1 : attr.getSize()));
             }
         } else if ("/".equals(path)) {
-            return SmbShares.list(endpoint, smb);
+            var shares = SmbShares.list(endpoint, smb);
+            if (!backup) shares.removeIf(entry -> hiddenFolder(entry.name()));
+            return shares;
         } else
             try (SmbFile dir = smbFile(path)) {
                 result = new ArrayList<>();
@@ -383,7 +401,8 @@ final class Server implements AutoCloseable {
             }
         if (parts != null) for (var entry : result)
             if (entry.name.startsWith(".spicture-")) parts.clean(this, path, entry);
-        result.removeIf(e -> e.name.startsWith(".") || e.name.contains("/")
+        result.removeIf(e -> (!backup && e.directory() && hiddenFolder(e.name))
+                || e.name.startsWith(".") || e.name.contains("/")
                 || (dav == null && !sftp() && e.name.endsWith("$")));
         return result;
     }
@@ -424,7 +443,8 @@ final class Server implements AutoCloseable {
     }
 
     void checkDirectory(String directory, String root) throws Exception {
-        if (!root.startsWith("/") || !root.endsWith("/") || !directory.startsWith(root)
+        if ((!backup && hiddenDirectory(directory)) || !root.startsWith("/") || !root.endsWith("/")
+                || !directory.startsWith(root)
                 || !directory.endsWith("/") || directory.contains("/../") || directory.contains("/./")
                 || directory.contains("\\") || directory.contains("//")) throw new RemoteActions.Changed();
         if (dav != null) return;

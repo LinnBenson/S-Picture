@@ -1,6 +1,7 @@
 package io.todu.spicture;
 
 import android.view.MotionEvent;
+import androidx.core.widget.NestedScrollView;
 import android.view.View;
 import android.widget.LinearLayout;
 import java.util.function.IntConsumer;
@@ -10,7 +11,11 @@ final class AddressDrag implements View.OnTouchListener, View.OnLongClickListene
     private final LinearLayout rows;
     private final View row;
     private final IntConsumer drop;
-    private float anchor;
+    private NestedScrollView scroll;
+    private float anchor, fingerY;
+    private int startScroll, scrollStep;
+    private final int[] location = new int[2];
+    private final Runnable scrollFrame = this::scrollAtEdge;
     private int source, target;
     private boolean dragging;
 
@@ -27,6 +32,13 @@ final class AddressDrag implements View.OnTouchListener, View.OnLongClickListene
         source = target = rows.indexOfChild(row);
         if (source < 0) return false;
         dragging = true;
+        for (var parent = rows.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof NestedScrollView viewport) {
+                scroll = viewport;
+                startScroll = scroll.getScrollY();
+                break;
+            }
+        }
         handle.getParent().requestDisallowInterceptTouchEvent(true);
         row.setTranslationZ(1f);
         return true;
@@ -40,13 +52,44 @@ final class AddressDrag implements View.OnTouchListener, View.OnLongClickListene
                 anchor = event.getRawY();
             return false;
         }
-        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)
-            follow(event.getRawY() - anchor);
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            fingerY = event.getRawY();
+            follow(offset());
+            if (scroll != null && action == MotionEvent.ACTION_MOVE) updateEdge();
+        }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
                 || action == MotionEvent.ACTION_POINTER_DOWN) {
             finish(handle, action == MotionEvent.ACTION_UP);
         }
         return true;
+    }
+
+    private float offset() {
+        return fingerY - anchor + (scroll == null ? 0 : scroll.getScrollY() - startScroll);
+    }
+
+    // 长列表拖到上下边缘时接续滚动，手指停在原地也能跨屏换位。
+    private void updateEdge() {
+        scroll.getLocationOnScreen(location);
+        float y = fingerY - location[1];
+        int edge = Math.min(row.getHeight() / 2, scroll.getHeight() / 4);
+        int direction = y < edge ? -1 : y > scroll.getHeight() - edge ? 1 : 0;
+        if (direction == 0 && scrollStep != 0) row.removeCallbacks(scrollFrame);
+        boolean idle = scrollStep == 0;
+        scrollStep = direction * Math.max(1, row.getHeight() / 14);
+        if (idle && scrollStep != 0) row.postOnAnimation(scrollFrame);
+    }
+
+    private void scrollAtEdge() {
+        if (!dragging || scrollStep == 0 || !row.isAttachedToWindow()) return;
+        int before = scroll.getScrollY();
+        scroll.scrollBy(0, scrollStep);
+        if (before == scroll.getScrollY()) {
+            scrollStep = 0;
+            return;
+        }
+        follow(offset());
+        row.postOnAnimation(scrollFrame);
     }
 
     private void follow(float offset) {
@@ -79,6 +122,9 @@ final class AddressDrag implements View.OnTouchListener, View.OnLongClickListene
 
     private void finish(View handle, boolean commit) {
         dragging = false;
+        row.removeCallbacks(scrollFrame);
+        scrollStep = 0;
+        scroll = null;
         handle.setPressed(false);
         handle.getParent().requestDisallowInterceptTouchEvent(false);
         row.setTranslationZ(0);

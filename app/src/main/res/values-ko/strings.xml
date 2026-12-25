@@ -51,7 +51,6 @@
     <string name="ui_reachable">연결 가능</string>
     <string name="ui_unreachable">연결 불가</string>
     <string name="ui_remove_address">%1$d번째 주소 삭제</string>
-    <string name="ui_port">"포트 "</string>
     <string name="ui_change_priority">우선순위 변경</string>
     <string name="ui_position">%1$d순위</string>
     <string name="ui_host">호스트</string>
@@ -100,6 +99,7 @@
     <string name="ui_clear_thumbnails_only_in">하위 폴더를 제외한 다음 폴더의 썸네일 삭제: “</string>
     <string name="ui_excluding_subfolders">”</string>
     <string name="ui_clear_cached_thumbnails">썸네일 캐시를 삭제할까요?</string>
+    <string name="ui_clear_random_cover_note">.\n무작위 표지도 삭제됩니다. 원본 파일은 유지됩니다.</string>
     <string name="ui_clear_thumbnails_note">.\n원본과 표지 설정은 유지됩니다.</string>
     <string name="ui_clear">삭제</string>
     <string name="ui_stop_generating_thumbnails_first">먼저 썸네일 생성을 중지하세요</string>
@@ -335,6 +335,8 @@
     <string name="ui_allow_display_over_other_apps_in">시스템 설정에서 다른 앱 위에 표시 권한을 허용하세요</string>
     <string name="ui_overlay_permission_not_granted">다른 앱 위에 표시 권한이 없습니다</string>
     <string name="ui_cannot_open_floating_window">플로팅 창을 열 수 없습니다</string>
+    <string name="ui_random_folder_cover">무작위 표지 선택</string>
+    <string name="ui_no_available_thumbnail">사용 가능한 썸네일이 없습니다</string>
     <string name="ui_restore_cover">표지 복원</string>
     <string name="ui_clear_thumbnails">썸네일 삭제</string>
     <string name="ui_folder_cover_reset">폴더 표지를 초기화했습니다</string>
@@ -638,7 +640,6 @@
     <string name="ui_clear_all_connection_settings">모든 연결 설정을 삭제할까요?</string>
     <string name="ui_clear_connections_question">연결 설정을 삭제할까요?</string>
     <string name="ui_clear_complete">삭제했습니다</string>
-    <string name="ui_check_for_updates">업데이트 확인</string>
     <string name="ui_retry_prefix">"다시 시도 "</string>
     <string name="ui_retry_all">모두 다시 시도</string>
     <string name="ui_unreadable_folders">읽지 못한 폴더</string>
@@ -871,4 +872,11 @@
     <string name="retry_denied">백업 폴더를 읽을 수 없습니다. 계정 권한을 확인하세요</string>
     <string name="retry_fingerprint">네트워크 앨범에서 서버 지문을 확인하세요</string>
     <string name="retry_count">%1$d회 연속 실패</string>
+    <string name="search_action">검색</string>
+    <string name="search_filename">파일 이름 검색</string>
+    <string name="search_albums">앨범 이름 검색</string>
+    <string name="search_empty_albums">일치하는 앨범이 없습니다</string>
+    <string name="search_empty_files">일치하는 파일이 없습니다</string>
+    <string name="search_empty">일치하는 파일이나 폴더가 없습니다</string>
+    <string name="search_reset">검색어 지우기</string>
 </resources>

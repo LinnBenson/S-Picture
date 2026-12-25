@@ -76,9 +76,8 @@ final class SortMenu {
         g.taps.bind(label, v -> select(!active ? initial : current == up ? down : up));
         g.flex(line, label);
         for (var option : new AlbumOrder[]{up, down}) {
-            var arrow = g.button(R.drawable.ic_sort,
+            var arrow = g.button(option.icon,
                     tr(option.title) + (option.ascending ? tr(R.string.ui_ascending) : tr(R.string.ui_descending)), () -> select(option));
-            arrow.setRotation(option.ascending ? 0 : 180);
             arrow.setSelected(current == option);
             g.tint(arrow, current == option ? Screen.BLUE : Screen.MUTED);
             if (current == option) arrow.setBackground(g.shape(Screen.ACTIVE, 16));

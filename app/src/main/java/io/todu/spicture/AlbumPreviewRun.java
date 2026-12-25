@@ -72,9 +72,11 @@ final class AlbumPreviewRun {
     // 分组扫描和生成，首批可立即显示。只有整组结束才推进目录检查点。
     private void process(String root, List<Server.Entry> first, PreviewCheckpoint state) throws Exception {
         var scan = new DirectoryScan(album.key(), scope, album.data(), server, 0, root, ScanRange.ALL);
+        var covers = new FolderCoverBatch(g, album.key(), scope, root, state.samples, ticket, this::stopped);
         var restored = new HashSet<>(state.paths);
         while (!stopped() && !state.paths.isEmpty()) {
             var group = new ArrayList<String>();
+            var pages = new java.util.LinkedHashMap<String, DirectoryScan.Page>();
             var missing = new ArrayList<Media>();
             var seen = new HashSet<String>();
             var iterator = state.paths.iterator();
@@ -86,6 +88,7 @@ final class AlbumPreviewRun {
                     // 中断期间目录可能被替换为链接，恢复时重新检查路径。
                     if (!root.equals(path) && restored.remove(path)) server.checkDirectory(path, root);
                     var page = scan.parse(path, root.equals(path) ? first : list(path));
+                    if (covers.includes(page)) pages.put(path, page);
                     for (var child : page.children()) children.add(child.path());
                     for (var item : page.media()) {
                         if (stopped()) return;
@@ -108,6 +111,8 @@ final class AlbumPreviewRun {
                 state.failed += failed;
                 state.generated += missing.size() - failed;
             }
+            pages.forEach(covers::collect);
+            covers.flush();
             for (String path : group) state.paths.remove(path);
             state.folders += group.size();
             long now = android.os.SystemClock.elapsedRealtime();
@@ -116,6 +121,7 @@ final class AlbumPreviewRun {
                 nextCheckpoint = now + 3000;
             }
         }
+        covers.finish();
     }
 
     // 目录读取也只重试一次，取消后不再发送请求。

@@ -271,7 +271,11 @@ final class PhotoEditor {
             g.flex(parent, row);
             var title = g.label(intensity ? tr(R.string.ui_strength) : tr(R.string.ui_size), 13, false);
             title.setGravity(CENTER);
-            row.addView(title, g.dp(36), -1);
+            // 两行滑杆共用标签宽度，避免英文强度和日文尺寸被拆开。
+            float width = Math.max(title.getPaint().measureText(tr(R.string.ui_strength)),
+                    title.getPaint().measureText(tr(R.string.ui_size)));
+            title.setSingleLine();
+            row.addView(title, Math.max(g.dp(36), (int) Math.ceil(width) + g.dp(2)), -1);
         }
         var bar = new SeekBar(g);
         bar.setContentDescription(intensity ? tr(R.string.ui_blur_strength) : tr(R.string.ui_brush_size));

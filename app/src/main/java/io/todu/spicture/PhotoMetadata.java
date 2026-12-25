@@ -36,6 +36,10 @@ final class PhotoMetadata {
         TAG_GPS_LATITUDE, TAG_GPS_LATITUDE_REF, TAG_GPS_LONGITUDE, TAG_GPS_LONGITUDE_REF,
         TAG_GPS_ALTITUDE, TAG_GPS_ALTITUDE_REF, TAG_GPS_TIMESTAMP, TAG_GPS_DATESTAMP,
         TAG_GPS_IMG_DIRECTION, TAG_GPS_IMG_DIRECTION_REF, TAG_GPS_SPEED, TAG_GPS_SPEED_REF,
+        TAG_GPS_SATELLITES, TAG_GPS_DEST_LATITUDE, TAG_GPS_DEST_LATITUDE_REF,
+        TAG_GPS_DEST_LONGITUDE, TAG_GPS_DEST_LONGITUDE_REF, TAG_GPS_DEST_BEARING,
+        TAG_GPS_DEST_BEARING_REF, TAG_GPS_DEST_DISTANCE, TAG_GPS_DEST_DISTANCE_REF,
+        TAG_CUSTOM_RENDERED, TAG_SCENE_TYPE, TAG_FILE_SOURCE, TAG_FLASH_ENERGY,
         TAG_GPS_STATUS, TAG_GPS_MEASURE_MODE, TAG_GPS_DOP, TAG_GPS_DIFFERENTIAL,
         TAG_GPS_TRACK, TAG_GPS_TRACK_REF, TAG_GPS_MAP_DATUM, TAG_GPS_H_POSITIONING_ERROR
     };
@@ -62,12 +66,7 @@ final class PhotoMetadata {
             try (var in = resolver.openInputStream(uri)) {
                 if (in == null) throw new IOException();
                 var saved = new ExifInterface(in);
-                for (String tag : new String[]{TAG_DATETIME_ORIGINAL, TAG_OFFSET_TIME_ORIGINAL,
-                        TAG_SUBSEC_TIME_ORIGINAL, TAG_GPS_LATITUDE, TAG_GPS_LATITUDE_REF,
-                        TAG_GPS_LONGITUDE, TAG_GPS_LONGITUDE_REF, TAG_GPS_ALTITUDE, TAG_GPS_ALTITUDE_REF,
-                        TAG_GPS_DATESTAMP, TAG_GPS_TIMESTAMP}) {
-                    verifyField(source, saved, tag);
-                }
+                verify(source, saved, taken);
             }
         }
     }
@@ -103,6 +102,13 @@ final class PhotoMetadata {
             } else if (time > 0) {
                 writeFallbackTime(target, time);
             }
+        }
+        target.setAttribute(TAG_ORIENTATION, Integer.toString(ORIENTATION_NORMAL));
+        int width = target.getAttributeInt(TAG_IMAGE_WIDTH, 0);
+        int height = target.getAttributeInt(TAG_IMAGE_LENGTH, 0);
+        if (width > 0 && height > 0) {
+            target.setAttribute(TAG_PIXEL_X_DIMENSION, Integer.toString(width));
+            target.setAttribute(TAG_PIXEL_Y_DIMENSION, Integer.toString(height));
         }
         target.saveAttributes();
     }
@@ -158,7 +164,8 @@ final class PhotoMetadata {
                     TAG_FOCAL_PLANE_Y_RESOLUTION, TAG_FOCAL_LENGTH, TAG_EXPOSURE_TIME, TAG_F_NUMBER, TAG_APERTURE_VALUE,
                     TAG_EXPOSURE_BIAS_VALUE, TAG_LENS_SPECIFICATION, TAG_GPS_LATITUDE,
                     TAG_GPS_LONGITUDE, TAG_GPS_ALTITUDE, TAG_GPS_IMG_DIRECTION,
-                    TAG_GPS_SPEED, TAG_GPS_TRACK, TAG_GPS_H_POSITIONING_ERROR -> { }
+                    TAG_GPS_DEST_LATITUDE, TAG_GPS_DEST_LONGITUDE, TAG_GPS_DEST_DISTANCE,
+                    TAG_GPS_DEST_BEARING, TAG_FLASH_ENERGY, TAG_GPS_SPEED, TAG_GPS_TRACK, TAG_GPS_H_POSITIONING_ERROR -> { }
             default -> { return false; }
         }
         String[] a = before.split(",", -1), b = after.split(",", -1);

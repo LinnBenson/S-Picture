@@ -4,8 +4,10 @@ import static io.todu.spicture.AppLanguage.tr;
 
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.core.view.ViewCompat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
@@ -160,12 +162,19 @@ final class AddressList {
         for (int i = 0; i < items.size(); i++) {
             int index = i;
             var row = g.box(false);
-            row.setMinimumHeight(g.dp(72));
+            row.setMinimumHeight(g.dp(52));
+            row.setBaselineAligned(false);
+            row.setPaddingRelative(0, 0, items.size() == 1 ? g.dp(16) : 0, 0);
             row.setBackground(g.shape(Screen.BG, 16));
-            if (items.size() > 1) addHandle(rows, items, row, index);
-            else g.pad(row, 16, 0);
-            addAddress(row, items.get(i), () -> edit(rows, items, index));
+            var icon = new ImageView(g);
+            g.icon(icon, R.drawable.ic_cloud);
+            g.tint(icon, Screen.MUTED);
+            g.pad(icon, 12, 12);
+            row.addView(icon, g.dp(48), g.dp(48));
+            addAddress(row, items.get(i));
+            g.taps.bind(row, v -> edit(rows, items, index));
             if (items.size() > 1) {
+                bindDrag(rows, items, row, index);
                 var remove = g.button(R.drawable.ic_remove, tr(R.string.ui_remove_address, i + 1), () -> {
                     items.remove(index);
                     apply(rows, items);
@@ -179,19 +188,14 @@ final class AddressList {
         }
     }
 
-    private void addAddress(LinearLayout row, Endpoint item, Runnable edit) {
-        var content = g.box(true);
-        g.pad(content, 0, 11);
-        var name = g.label(item.host(), 16, true);
+    private void addAddress(LinearLayout row, Endpoint item) {
+        // 主机和端口共用一行，中间省略时保留末尾端口。IPv6 地址用方括号分隔。
+        String host = item.host().contains(":") ? "[" + item.host() + "]" : item.host();
+        var name = g.label(host + ":" + item.port(), 16, false);
         name.setSingleLine();
+        name.setTextDirection(View.TEXT_DIRECTION_LTR);
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        content.addView(name, -1, -2);
-        var detail = g.label(tr(R.string.ui_port) + item.port(), 14, false);
-        detail.setPadding(0, g.dp(4), 0, 0);
-        detail.setTextColor(Screen.MUTED);
-        content.addView(detail, -1, -2);
-        g.taps.bind(content, v -> edit.run());
-        row.addView(content, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
 
         // 状态独占一列，与两侧图标共用卡片中线，按当前字号预留三个字的宽度。
         var status = g.label("", 13, true);
@@ -209,19 +213,19 @@ final class AddressList {
         showResult(status, item);
     }
 
-    private void addHandle(LinearLayout rows, ArrayList<Endpoint> items, LinearLayout row, int index) {
-        var handle = g.button(R.drawable.ic_drag, tr(R.string.ui_change_priority), () -> {
-            // 长列表可直接点选目标位置，无需跨屏拖动。
-            String[] positions = new String[items.size()];
-            for (int i = 0; i < items.size(); i++) positions[i] = tr(R.string.ui_position, i + 1);
-            g.choose(tr(R.string.ui_change_priority), positions, i -> g.menuDrawable(R.drawable.ic_drag),
-                    target -> move(rows, items, index, target));
-        });
+    private void bindDrag(LinearLayout rows, ArrayList<Endpoint> items, LinearLayout row, int index) {
         var drag = new AddressDrag(rows, row, target -> move(rows, items, index, target));
-        handle.setOnTouchListener(drag);
-        g.taps.longClick(handle, drag);
-        g.tint(handle, Screen.MUTED);
-        row.addView(handle, g.dp(48), g.dp(48));
+        row.setOnTouchListener(drag);
+        g.taps.longClick(row, drag);
+        // 无障碍用户可直接逐项调整，无需打开位置选择菜单。
+        for (int target : new int[]{index - 1, index + 1}) {
+            if (target < 0 || target >= items.size()) continue;
+            String label = tr(R.string.ui_change_priority) + " · " + tr(R.string.ui_position, target + 1);
+            ViewCompat.addAccessibilityAction(row, label, (view, args) -> {
+                move(rows, items, index, target);
+                return true;
+            });
+        }
     }
 
     private void move(LinearLayout rows, ArrayList<Endpoint> items, int from, int to) {

@@ -83,6 +83,7 @@ abstract class Screen extends Activity {
                     if (getWindow().isNavigationBarContrastEnforced() != contrast)
                         getWindow().setNavigationBarContrastEnforced(contrast);
                     var edges = android.graphics.Insets.max(safe, insets.getInsets(WindowInsets.Type.ime()));
+                    keyboardChanged(edges.bottom > safe.bottom);
                     boolean bottomChanged = edges.bottom != v.getPaddingBottom();
                     v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
                     if (bottomChanged) v.invalidate();
@@ -90,6 +91,8 @@ abstract class Screen extends Activity {
                 });
         setContentView(root);
     }
+
+    abstract void keyboardChanged(boolean visible);
 
     private boolean wideGestures(WindowInsets insets) {
         return wide() && insets.getInsets(WindowInsets.Type.tappableElement()).bottom == 0;

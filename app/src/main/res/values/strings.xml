@@ -51,7 +51,6 @@
     <string name="ui_reachable">可达</string>
     <string name="ui_unreachable">不可达</string>
     <string name="ui_remove_address">移除第%1$d个地址</string>
-    <string name="ui_port">"端口 "</string>
     <string name="ui_change_priority">调整优先级</string>
     <string name="ui_position">第 %1$d 位</string>
     <string name="ui_host">主机</string>
@@ -100,6 +99,7 @@
     <string name="ui_clear_thumbnails_only_in">仅清除「</string>
     <string name="ui_excluding_subfolders">」内的缩略图，不含子目录</string>
     <string name="ui_clear_cached_thumbnails">清除缩略图缓存？</string>
+    <string name="ui_clear_random_cover_note">。\n随机封面也会清除，原文件会保留。</string>
     <string name="ui_clear_thumbnails_note">。\n原文件和封面设置会保留。</string>
     <string name="ui_clear">清除</string>
     <string name="ui_stop_generating_thumbnails_first">请先停止生成相册缩略图</string>
@@ -335,6 +335,8 @@
     <string name="ui_allow_display_over_other_apps_in">请在系统设置中开启悬浮窗权限</string>
     <string name="ui_overlay_permission_not_granted">未开启悬浮窗权限</string>
     <string name="ui_cannot_open_floating_window">无法打开悬浮窗</string>
+    <string name="ui_random_folder_cover">随机获取封面</string>
+    <string name="ui_no_available_thumbnail">未找到可用的缩略图</string>
     <string name="ui_restore_cover">还原封面</string>
     <string name="ui_clear_thumbnails">清除缩略图</string>
     <string name="ui_folder_cover_reset">已重置目录封面</string>
@@ -638,7 +640,6 @@
     <string name="ui_clear_all_connection_settings">清除全部连接配置？</string>
     <string name="ui_clear_connections_question">清除连接配置？</string>
     <string name="ui_clear_complete">已清除</string>
-    <string name="ui_check_for_updates">查看更新</string>
     <string name="ui_retry_prefix">"重试 "</string>
     <string name="ui_retry_all">重试全部</string>
     <string name="ui_unreadable_folders">读取失败的目录</string>
@@ -871,4 +872,11 @@
     <string name="retry_denied">无权读取备份目录，请检查账号权限</string>
     <string name="retry_fingerprint">请打开网络相册核对服务器指纹</string>
     <string name="retry_count">连续失败 %1$d 次</string>
+    <string name="search_action">搜索</string>
+    <string name="search_filename">搜索文件名</string>
+    <string name="search_albums">搜索相册名</string>
+    <string name="search_empty_albums">未找到匹配的相册</string>
+    <string name="search_empty_files">未找到匹配的文件</string>
+    <string name="search_empty">未找到匹配的文件或目录</string>
+    <string name="search_reset">清空搜索</string>
 </resources>

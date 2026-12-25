@@ -156,6 +156,10 @@ final class Viewer {
         resumeTime = 0;
     }
 
+    void videoSeeking() {
+        loading.restartTimeout();
+    }
+
     void waitForVideo() {
         if (video != null) loading.waitFor(350);
     }

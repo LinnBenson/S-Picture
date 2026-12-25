@@ -36,12 +36,15 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     // 相邻卡片各留一半间距，列表外侧由页面补齐。
     static final int TILE_INSET = 3;
-    private static final int TILE_RADIUS = 10;
+    static final int TILE_RADIUS = 10;
     private static final int FOLDER = 3;
     final List<Item> rows;
     final Gallery g;
     final boolean albums, water, timeline;
-    final int level, columns, windowWidth, windowHeight;
+    final int level, windowWidth, windowHeight;
+    final int baseColumns;
+    private WaterfallZoom zoom;
+    int columns;
     private final int contentWidth;
 
     final boolean hiddenOnly;
@@ -71,18 +74,19 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         albums = g.tab && g.album == null;
         hiddenOnly = albums && g.inMore;
         water = g.tab ? g.album != null : g.flow;
-        timeline = !g.tab && !g.flow;
+        timeline = !g.tab && !water;
         contentWidth = WaterfallTile.contentWidth(windowWidth);
         if (albums || water) {
             boolean foldableLandscape = windowWidth >= windowHeight && windowHeight >= 600
                     && g.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE);
-            columns = WaterfallTile.columns(contentWidth, foldableLandscape);
+            baseColumns = WaterfallTile.columns(contentWidth, foldableLandscape);
+            columns = baseColumns;
         } else {
-            columns = g.wide() ? Math.max(4, windowWidth / 135) : 3;
+            baseColumns = columns = g.wide() ? Math.max(4, windowWidth / 135) : 3;
         }
         level = g.level;
         boolean remoteAlbum = g.album != null && g.album.startsWith("net:");
-        if (water && !remoteAlbum) {
+        if (water && (!remoteAlbum || g.net.folders.children.isEmpty())) {
             rows = new MediaRows(g.photos.size());
             return;
         }
@@ -95,22 +99,24 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 movableCount = rows.size();
                 hiddenCount = ordered.hiddenCount();
                 if (g.security.enabled()) add(VaultStore.TITLE);
-                if (hiddenCount > 0) add("更多");
+                if (hiddenCount > 0 && !g.search.filtering()) add("更多");
                 add("已删除");
-                if (AlbumOrder.current(g, null) == AlbumOrder.MANUAL) {
+                if (!g.search.filtering() && AlbumOrder.current(g, null) == AlbumOrder.MANUAL) {
                     AlbumDrag.restore(this);
                     manualOrder = new AlbumDrag(this);
                     drag = new ItemTouchHelper(manualOrder);
                 }
+            }
+            if (g.search.filtering()) {
+                movableCount = rows.size();
             }
             return;
         }
         // 瀑布流和相册按媒体顺序连续排布，只有时间线需要日期标题。
         if (water) {
             // 目录独立于媒体下标，详情翻页和全选只访问当前层的照片与视频。
-            if (!g.net.display.foldersLast) addFolders();
+            addFolders();
             for (int i = 0; i < g.photos.size(); i++) rows.add(new Item(null, null, i));
-            if (g.net.display.foldersLast) addFolders();
             return;
         }
         Timeline.layout(
@@ -132,7 +138,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     private void addFolders() {
         for (var child : g.net.folders.children)
-            rows.add(new Item(child.name(), child.path(), -1));
+            if (g.search.matches(AlbumFolders.name(child.path())))
+                rows.add(new Item(child.name(), child.path(), -1));
     }
 
     void folderChanged(String path, AlbumFolders.Child next) {
@@ -140,10 +147,10 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (!path.equals(rows.get(i).key())) continue;
             int target = i;
             if (next != null) {
-                // 扫描中追加的目录可能位于媒体之后，改名时只在目录区内移动。
+                // 子目录始终排在媒体前面，改名时只在目录区内移动。
                 int position = g.net.folders.children.indexOf(next);
                 if (position < 0) return;
-                target = position + (g.net.display.foldersLast ? g.photos.size() : 0);
+                target = position;
                 rows.remove(i);
                 rows.add(target, new Item(next.name(), next.path(), -1));
                 if (rail != null) rail.invalidateIndex();
@@ -154,15 +161,10 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         }
     }
 
-    void appendFolders() {
-        int start = rows.size();
-        addFolders();
-        notifyItemRangeInserted(start, rows.size() - start);
-    }
-
     void appendMedia(int index) {
         int start = rows.size();
-        for (int i = index; i < g.photos.size(); i++) rows.add(new Item(null, null, i));
+        if (rows instanceof MediaRows media) media.resize(g.photos.size());
+        else for (int i = index; i < g.photos.size(); i++) rows.add(new Item(null, null, i));
         notifyItemRangeInserted(start, rows.size() - start);
         refreshViewport();
     }
@@ -188,8 +190,9 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         notifyItemRemoved(index);
     }
 
-    void add(String key) {
-        rows.add(new Item(g.title(key), key, -1));
+    private void add(String key) {
+        String title = g.title(key);
+        if (g.search.matches(title)) rows.add(new Item(title, key, -1));
     }
 
     // 仅用于恢复同一列表中已展示过的网络封面。
@@ -199,6 +202,43 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     void cancelDrag() {
         if (manualOrder != null) manualOrder.cancel();
+    }
+
+    int multiplier() {
+        return columns / baseColumns;
+    }
+
+    // 分列由布局管理器完成。仅调整当前卡片，离屏缓存重新挂载时再更新。
+    void resizeColumns(int multiplier) {
+        columns = baseColumns * multiplier;
+        container.getRecycledViewPool().setMaxRecycledViews(0,
+                multiplier == 1 ? 5 : Math.min(18, columns * 2));
+        for (int i = 0; i < container.getChildCount(); i++) {
+            var child = container.getChildAt(i);
+            if (child instanceof WaterfallTile tile) tile.finishResize();
+            fitAttached((Holder) container.getChildViewHolder(child));
+        }
+    }
+
+    private void fitAttached(Holder h) {
+        if (h.fittedColumns == columns) return;
+        h.fitColumn();
+        if (!(h.image.getTag() instanceof Media item) || h.state == null) return;
+        int width = Math.max(1, (container.getWidth() - container.getPaddingLeft()
+                - container.getPaddingRight()) / columns);
+        if (h.placeholder != null && h.placeholder.getVisibility() == View.VISIBLE)
+            h.showFilename(item, width);
+        h.fitMediaHeight(item);
+        h.edge = item.remote == null ? thumbnailEdge(width) : remoteEdge(item, width, 0);
+        // 缩小时沿用清晰预览。放大时只为在密集模式下启动的请求恢复所需清晰度。
+        if (h.started && h.loadedColumns > columns) {
+            MediaLoad.unbind(h.state);
+            h.started = false;
+        }
+    }
+
+    private boolean compact() {
+        return columns > baseColumns && contentWidth / columns < 116;
     }
 
     void attach(RecyclerView grid) {
@@ -214,6 +254,10 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         if (albums || water) {
             // 收起时内层暂时高于最终行框，视口仍由列表外层裁剪。
             grid.setClipChildren(false);
+            if (water) {
+                zoom = new WaterfallZoom(this);
+                grid.addOnItemTouchListener(zoom);
+            }
             var manager = new WaterfallLayout(columns);
             registerAdapterDataObserver(manager.changes);
             if (g.album != null && g.album.startsWith("net:")) {
@@ -294,9 +338,12 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         private Path corners;
         private final int radius;
         private String measuredCover;
+        private File pendingFolderFile;
+        private String pendingFolderPath;
         private Uri networkCover;
         private WaterfallTile coverTile;
         private Holder folder;
+        private View filename;
         private CoverShade shade;
 
         // 网络封面没有媒体索引，直接复用解码结果，避免额外读取文件。
@@ -322,6 +369,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         public void setImageDrawable(Drawable drawable) {
             boolean hadPreview = getDrawable() != null;
             super.setImageDrawable(drawable);
+            // 内存命中时图片在本帧就能绘制，文件名不能等下一帧加载回调才隐藏。
+            if (filename != null && drawable != null) filename.setVisibility(View.GONE);
             if (folder != null && hadPreview != (drawable != null))
                 folder.folderBadge(drawable != null);
             if (shade != null) shade.bind(drawable);
@@ -332,6 +381,10 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (width <= 0 || height <= 0) return;
             float ratio = (float) height / width;
             // 相同封面的不同解码档位可能相差一两个像素，避免反复触发布局。
+            if (pendingFolderFile != null) {
+                g.net.folderPreview.measured(g, pendingFolderPath, pendingFolderFile, ratio);
+                pendingFolderFile = null;
+            }
             Float previous = g.coverRatios.get(measuredCover, albums);
             if (previous != null && Math.abs(previous - ratio) <= previous * .005f) return;
             g.coverRatios.remember(measuredCover, ratio, albums);
@@ -402,10 +455,11 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         TextView count;
         TextView caption, state, duration, videoName;
         LinearLayout placeholder, videoBar;
+        private boolean videoLabel;
         ImageView fileIcon;
         boolean started;
         Runnable cover;
-        int edge;
+        int edge, fittedColumns, loadedColumns;
 
         boolean delivered() {
             return started && image.getDrawable() != null
@@ -415,6 +469,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         // 下载期间和失败时共用文件名卡片，整个区域均可打开详情。
         private void attachPlaceholder() {
             placeholder = g.box(true);
+            image.filename = placeholder;
             placeholder.setGravity(CENTER);
             fileIcon = new ImageView(g);
             g.tint(fileIcon, AppTheme.color(0xff56799c, 0xff9dcdff));
@@ -438,7 +493,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (videoName == null) {
                 videoBar = g.box(false);
                 videoBar.setGravity(CENTER_VERTICAL);
-                videoName = g.label("", 11, true);
+                videoName = g.label("", 12 - multiplier(), true);
                 videoName.setSingleLine();
                 videoName.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 videoName.setTextColor(Color.WHITE);
@@ -454,7 +509,9 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             }
             int dot = name.lastIndexOf('.');
             videoName.setText(dot > 0 ? name.substring(0, dot) : name);
-            videoBar.setVisibility(View.VISIBLE);
+            videoName.setVisibility(View.VISIBLE);
+            videoLabel = true;
+            videoBar.setVisibility(multiplier() == 3 ? View.GONE : View.VISIBLE);
         }
 
         private long displayedSeconds = -1;
@@ -467,11 +524,19 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 displayedSeconds = seconds;
             }
             if (duration.getVisibility() != View.VISIBLE) duration.setVisibility(View.VISIBLE);
+            if (videoName != null && compact()) videoName.setVisibility(View.GONE);
         }
 
         private void resetVideoLabel() {
+            videoLabel = false;
             if (videoBar != null) videoBar.setVisibility(View.GONE);
             duration.setVisibility(View.GONE);
+        }
+
+        private void fitPlaceholder(Media media) {
+            boolean iconOnly = multiplier() == 3 && media.video();
+            caption.setVisibility(iconOnly ? View.GONE : View.VISIBLE);
+            fileIcon.setVisibility(iconOnly || !compact() ? View.VISIBLE : View.GONE);
         }
 
         private void showFilename(Media media, int width) {
@@ -483,8 +548,10 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (fileIcon.getLayoutParams().width != iconWidth) {
                 fileIcon.getLayoutParams().width = iconWidth;
                 g.pad(fileIcon, compact ? 6 : 22, 10);
-                caption.setPadding(g.dp(compact ? 2 : 12), g.dp(2), g.dp(12), g.dp(compact ? 2 : 10));
             }
+            int side = compact() ? 3 : 12;
+            caption.setPadding(g.dp(compact ? 2 : side), g.dp(2), g.dp(side), g.dp(compact ? 2 : 10));
+            fitPlaceholder(media);
             caption.setText(media.name);
             g.icon(fileIcon, media.video() ? R.drawable.ic_play : R.drawable.ic_photos);
             placeholder.setVisibility(View.VISIBLE);
@@ -493,11 +560,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         // 缓存未命中或解码失败时仍显示文件夹，成功后缩为角标以区别普通照片。
         private void folderBadge(boolean preview) {
             if (preview) {
-                var params = new FrameLayout.LayoutParams(g.dp(24), g.dp(24), TOP | START);
-                params.setMargins(g.dp(8), g.dp(8), 0, 0);
-                badge.setLayoutParams(params);
+                fitCorner(badge, true);
                 badge.setBackground(g.shape(0xa0162432, 12));
-                g.pad(badge, 4, 4);
                 g.tint(badge, Color.WHITE);
             } else {
                 badge.setLayoutParams(centeredSymbol(36));
@@ -537,10 +601,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 badge = new ImageView(g);
                 badge.setBackground(g.shape(0x99081221, 12));
                 g.tint(badge, Color.WHITE);
-                g.pad(badge, 4, 4);
-                var lp = new FrameLayout.LayoutParams(g.dp(24), g.dp(24));
-                lp.setMargins(g.dp(6), g.dp(6), 0, 0);
-                tile.addView(badge, lp);
+                fitCorner(badge, false);
+                tile.addView(badge);
             }
             caption = g.label("", coverCard ? 14 : Screen.SECTION, true);
             if (type == 1) {
@@ -578,6 +640,69 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 g.icon(badge, R.drawable.ic_folder);
                 iconColor(Screen.BLUE);
                 image.folder = this;
+            }
+        }
+
+        // 角标只负责显示，选择和打开仍由整张卡片接收点击。
+        private void fitCorner(ImageView icon, boolean folder) {
+            int level = multiplier() - 1;
+            boolean end = icon == check;
+            int size = g.dp((end ? 23 : 24) - 5 * level);
+            int margin = g.dp((folder ? 8 : 6) - 2 * level);
+            int padding = (end ? 3 : 4) - level;
+            int gravity = TOP | (end ? END : START);
+            if (!folder && icon.getLayoutParams() instanceof FrameLayout.LayoutParams current
+                    && current.width == size && current.gravity == gravity) return;
+            var params = new FrameLayout.LayoutParams(size, size, gravity);
+            params.topMargin = margin;
+            if (end) params.setMarginEnd(margin);
+            else params.setMarginStart(margin);
+            icon.setLayoutParams(params);
+            g.pad(icon, padding, padding);
+        }
+
+        private void fitMediaHeight(Media media) {
+            boolean showBar = media.video() && multiplier() < 3;
+            itemView.setMinimumHeight(showBar ? g.dp(42) + duration.getLineHeight() : g.dp(48));
+        }
+
+        // 列宽缩小时分级缩小文字，保留系统字体缩放和最小可读字号。
+        private void fitColumn() {
+            boolean changed = fittedColumns != columns;
+            fittedColumns = columns;
+            int level = multiplier() - 1;
+            boolean small = compact();
+            if (getItemViewType() == FOLDER) {
+                var lines = (LinearLayout) caption.getParent();
+                int side = g.dp(12 - 4 * level);
+                lines.setPadding(side, g.dp(8 - level), side, g.dp(11 - 3 * level));
+                caption.setTextSize(14 - 2 * level);
+                count.setTextSize(11 - level);
+                boolean subtitle = !small && count.length() != 0;
+                count.setVisibility(subtitle ? View.VISIBLE : View.GONE);
+                itemView.setMinimumHeight(caption.getLineHeight()
+                        + (subtitle ? count.getLineHeight() : 0) + g.dp(small ? 36 : 48));
+                if (badge.getLayoutParams() instanceof FrameLayout.LayoutParams params
+                        && params.gravity == CENTER) badge.setLayoutParams(centeredSymbol(36));
+                else if (changed) fitCorner(badge, true);
+                return;
+            }
+            if (!changed) return;
+            fitCorner(badge, false);
+            if (check != null) fitCorner(check, false);
+            // 缩放时已选卡片不会重新绑定，直接更新现有描边。
+            if (tile.isSelected() && tile.getForeground() instanceof GradientDrawable outline)
+                outline.setStroke(selectionStroke(), Screen.BLUE);
+            duration.setTextSize(11 - level);
+            g.pad(duration, 5 - level, 2);
+            if (videoName != null) {
+                videoBar.setVisibility(videoLabel && multiplier() < 3 ? View.VISIBLE : View.GONE);
+                videoName.setTextSize(11 - level);
+                videoName.setVisibility(small && duration.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+            if (placeholder != null) {
+                caption.setTextSize(Screen.CAPTION - 1.5f * level);
+                if (image.getTag() instanceof Media media) fitPlaceholder(media);
             }
         }
 
@@ -622,6 +747,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         }
 
         private FrameLayout.LayoutParams centeredSymbol(int size) {
+            if (compact()) size = Math.min(size, 24);
             var params = new FrameLayout.LayoutParams(g.dp(size), g.dp(size), CENTER);
             int subtitle = count.getVisibility() == View.GONE ? 0 : count.getLineHeight();
             params.bottomMargin = (caption.getLineHeight() + subtitle + g.dp(12)) / 2;
@@ -655,6 +781,14 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         }
     }
 
+    private int selectionStroke() {
+        return g.dp(switch (multiplier()) {
+            case 2 -> 2f;
+            case 3 -> 1f;
+            default -> 3f;
+        });
+    }
+
     private void mark(Holder h, int pos) {
         int type = getItemViewType(pos);
         if (type == FOLDER) {
@@ -674,10 +808,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         if (h.check == null) {
             h.check = new ImageView(g);
             g.tint(h.check, Screen.ON_ACCENT);
-            g.pad(h.check, 3, 3);
-            var params = new FrameLayout.LayoutParams(g.dp(23), g.dp(23), TOP | END);
-            params.setMargins(0, g.dp(6), g.dp(6), 0);
-            h.tile.addView(h.check, params);
+            h.fitCorner(h.check, false);
+            h.tile.addView(h.check);
         }
         h.check.setVisibility(View.VISIBLE);
         Media media = g.photos.get(rows.get(pos).index);
@@ -687,9 +819,11 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         bg.setStroke(g.dp(1.5f), Color.WHITE);
         h.check.setBackground(bg);
         h.check.setImageResource(checked ? R.drawable.ic_check : 0);
-        var outline = g.shape(Color.TRANSPARENT, TILE_RADIUS);
-        outline.setStroke(g.dp(3), Screen.BLUE);
-        h.tile.setForeground(checked ? outline : null);
+        if (checked) {
+            var outline = g.shape(Color.TRANSPARENT, TILE_RADIUS);
+            outline.setStroke(selectionStroke(), Screen.BLUE);
+            h.tile.setForeground(outline);
+        } else h.tile.setForeground(null);
     }
 
     @Override
@@ -707,19 +841,20 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             var cached = g.net.folderPreview.find(g, item.key);
             int split = item.text.indexOf('\n');
             h.caption.setText(split < 0 ? item.text : item.text.substring(0, split));
-            h.count.setVisibility(split < 0 ? View.GONE : View.VISIBLE);
             h.count.setText(split < 0 ? "" : item.text.substring(split + 1));
+            h.fitColumn();
             h.folderBadge(false);
-            h.itemView.setMinimumHeight(h.caption.getLineHeight()
-                    + (split < 0 ? 0 : h.count.getLineHeight()) + g.dp(48));
             var outer = (WaterfallTile) h.itemView;
             // 目录路径不变时封面也可能已替换，尺寸跟随本次命中的缩略图。
             float ratio = cached == null ? WaterfallTile.ICON_RATIO : cached.ratio();
+            h.image.pendingFolderFile = null;
             if (ratio > 0) {
                 h.image.measuredCover = null;
                 outer.bindCoverRatio(ratio);
             } else {
                 // 缺少尺寸的旧缩略图只在首次解码时补齐比例。
+                h.image.pendingFolderFile = cached.file();
+                h.image.pendingFolderPath = item.key;
                 h.image.bindCover(outer, null, Uri.fromFile(cached.file()));
             }
             if (cached != null) {
@@ -877,13 +1012,16 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                                     item.rowSize));
         }
         if (water) {
+            h.fitColumn();
             // 超宽视频给播放标记和底栏分别留出空间，避免时长覆盖图标。
-            h.itemView.setMinimumHeight(m.video() ? g.dp(42) + h.duration.getLineHeight() : g.dp(48));
+            h.fitMediaHeight(m);
             // 老缓存可能没有比例，先用目录索引占位，图片加载后再补齐。
             if (m.remote != null && !m.ratioKnown) g.thumbnails.restoreRatio(m);
             ((WaterfallTile) h.itemView).bind(m);
         }
         if (oldHeight != params.height) h.itemView.requestLayout();
+        // 扫描重排会重新绑定可见卡片。相同媒体对象的成图和视频标记可直接沿用。
+        if (m.remote != null && h.image.getTag() == m && h.delivered()) return;
         MediaLoad.unbind(h.state);
         h.state.setVisibility(View.GONE);
         h.started = false;
@@ -951,7 +1089,13 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
                 };
         if (m.remote != null && h.image.getWidth() > 0 && h.image.getHeight() > 0)
             h.edge = remoteEdge(m, h.image.getWidth(), h.image.getHeight());
-        MediaLoad.bind(g, m, h.image, h.state, false, load, h.edge);
+        h.loadedColumns = columns;
+        int displayEdge = 0;
+        if (multiplier() > 1 && (m.remote == null || m.ratioKnown)) {
+            int longest = Math.max(h.image.getWidth(), h.image.getHeight());
+            if (longest > 0) displayEdge = Math.max(192, (longest + 63) / 64 * 64);
+        }
+        MediaLoad.bind(g, m, h.image, h.state, false, load, h.edge, displayEdge);
         if (Motion.needsDetection(m))
             g.io.execute(
                     () -> {
@@ -998,6 +1142,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     @Override
     public void onViewAttachedToWindow(Holder h) {
+        if (water) fitAttached(h);
         int pos = h.getBindingAdapterPosition();
         if (!albums && pos >= 0 && (g.selection.active || h.check != null || h.getItemViewType() == FOLDER))
             mark(h, pos);
@@ -1012,6 +1157,11 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     @Override
     public void onDetachedFromRecyclerView(RecyclerView grid) {
+        if (drag != null) {
+            drag.attachToRecyclerView(null);
+            manualOrder.detach(grid);
+        }
+        if (zoom != null) grid.removeOnItemTouchListener(zoom);
         if (rail != null) rail.detach();
         if (viewport != null) viewport.detach();
     }

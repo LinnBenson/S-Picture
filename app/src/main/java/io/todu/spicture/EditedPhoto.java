@@ -66,9 +66,13 @@ final class EditedPhoto {
 
     static void save(Gallery g, Media item, PhotoTransform transform, BooleanSupplier cancelled)
             throws Exception {
+        boolean single = item.motion <= 0 && item.pairedVideo == null && ReplacementFiles.supports(item);
+        if ((single || HeicPhoto.supports(item)) && item.vault == null && !item.trash
+                && originalFormat(g, item, transform, cancelled)) return;
         Bitmap output = renderOriginal(g, item.uri, transform, true, cancelled);
         try {
-            if (!cancelled.getAsBoolean()) publish(g, item, output, output.hasAlpha() || "image/png".equals(item.mime), cancelled);
+            if (!cancelled.getAsBoolean()) publish(g, item, output, null,
+                    output.hasAlpha() || "image/png".equals(item.mime) ? "image/png" : "image/jpeg", cancelled);
         } finally {
             output.recycle();
         }
@@ -126,7 +130,28 @@ final class EditedPhoto {
         }
     }
 
-    private static void publish(Gallery g, Media m, Bitmap result, boolean png,
+    // 副本先尝试与原片相同的格式和元数据校验。设备缺少编码器时仍可导出普通副本。
+    private static boolean originalFormat(Gallery g, Media item, PhotoTransform edit, BooleanSupplier cancelled)
+            throws Exception {
+        var files = new ReplacementFiles(g, item, HeicPhoto.supports(item), false);
+        try {
+            try {
+                files.prepare(cancelled);
+                files.assemble(g, edit, cancelled);
+            } catch (SecurityException denied) {
+                throw denied;
+            } catch (Exception unsupported) {
+                return cancelled.getAsBoolean();
+            }
+            if (!cancelled.getAsBoolean())
+                publish(g, item, null, files.result, HeicPhoto.supports(item) ? "image/heic" : item.mime, cancelled);
+            return true;
+        } finally {
+            files.clear();
+        }
+    }
+
+    private static void publish(Gallery g, Media m, Bitmap result, File encoded, String mime,
             BooleanSupplier cancelled) throws IOException {
         var resolver = g.getContentResolver();
         long modified = PhotoTimes.modified(resolver, m);
@@ -135,9 +160,15 @@ final class EditedPhoto {
         var values = new ContentValues();
         String name = m.name;
         if (name.lastIndexOf('.') > 0) name = name.substring(0, name.lastIndexOf('.'));
-        values.put("_display_name", name + tr(R.string.ui_edited_suffix) + (png ? ".png" : ".jpg"));
+        String suffix = switch (mime) {
+            case "image/png" -> ".png";
+            case "image/heic" -> ".heic";
+            case "image/webp" -> ".webp";
+            default -> ".jpg";
+        };
+        values.put("_display_name", name + tr(R.string.ui_edited_suffix) + suffix);
         values.put("relative_path", destination(m));
-        values.put("mime_type", png ? "image/png" : "image/jpeg");
+        values.put("mime_type", mime);
         if (taken > 0) values.put(MediaStore.Images.Media.DATE_TAKEN, taken);
         values.put("is_pending", 1);
         Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
@@ -145,11 +176,18 @@ final class EditedPhoto {
         boolean done = false;
         try {
             try (var stream = resolver.openOutputStream(uri)) {
-                var format = png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
-                if (stream == null || !result.compress(format, 100, stream)) throw new IOException();
+                if (stream == null) throw new IOException();
+                if (encoded != null) {
+                    try (var in = new java.io.FileInputStream(encoded)) {
+                        new TransferBytes(encoded.length(), false, cancelled).copy(in, stream);
+                    }
+                } else {
+                    var format = "image/png".equals(mime) ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
+                    if (!result.compress(format, 100, stream)) throw new IOException();
+                }
             }
             if (cancelled.getAsBoolean()) return;
-            PhotoMetadata.copy(resolver, metadata, taken, uri);
+            if (encoded == null) PhotoMetadata.copy(resolver, metadata, taken, uri);
             if (EditedHdr.gain(result)) {
                 try (var input = resolver.openInputStream(uri)) {
                     EditedHdr.verify(input);

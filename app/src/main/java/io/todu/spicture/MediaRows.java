@@ -3,7 +3,7 @@ package io.todu.spicture;
 import java.util.AbstractList;
 import java.util.RandomAccess;
 
-/** 本机瀑布流的行号就是媒体下标，只缓存最近访问的一小段，不为整个媒体库构造占位行。 */
+/** 纯媒体瀑布流的行号就是媒体下标，只缓存最近访问的一小段，不为整个媒体库构造占位行。 */
 final class MediaRows extends AbstractList<Tiles.Item> implements RandomAccess {
     private final Tiles.Item[] window = new Tiles.Item[128];
     private int count;

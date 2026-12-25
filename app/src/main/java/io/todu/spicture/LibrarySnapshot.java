@@ -13,28 +13,48 @@ import java.util.*;
 record LibrarySnapshot(List<Media> items, Map<String, Stamp> volumes, ZoneId zone) {
     record Stamp(String version, long generation) {}
 
-    static LibrarySnapshot read(Context context, LibrarySnapshot previous, boolean full) {
+    // 先取版本再查数据，读取期间发生的写入仍能在下一轮被发现。
+    static Map<String, Stamp> stamps(Context context) {
+        Map<String, Stamp> stamps = new HashMap<>();
+        try {
+            for (String volume : MediaStore.getExternalVolumeNames(context)) {
+                stamps.put(volume, new Stamp(MediaStore.getVersion(context, volume),
+                        MediaStore.getGeneration(context, volume)));
+            }
+            return stamps;
+        } catch (RuntimeException unavailable) {
+            return Map.of();
+        }
+    }
+
+    static LibrarySnapshot read(Context context, LibrarySnapshot previous, Map<String, Stamp> stamps) {
         var resolver = context.getContentResolver();
         var zone = ZoneId.systemDefault();
-        Map<String, Stamp> stamps = new HashMap<>();
-        if (full) {
+        if (previous != null && !stamps.isEmpty() && zone.equals(previous.zone)
+                && stamps.keySet().equals(previous.volumes.keySet())) {
+            if (stamps.equals(previous.volumes)) return previous;
             try {
-                // 先取版本再查数据，读取期间发生的写入仍能在下一轮被发现。
-                for (String volume : MediaStore.getExternalVolumeNames(context)) {
-                    stamps.put(volume, new Stamp(MediaStore.getVersion(context, volume),
-                            MediaStore.getGeneration(context, volume)));
-                }
-                if (previous != null && !stamps.isEmpty() && zone.equals(previous.zone)
-                        && stamps.keySet().equals(previous.volumes.keySet())) {
-                    if (stamps.equals(previous.volumes)) return previous;
-                    var updated = previous.merge(resolver, stamps);
-                    if (updated != null) return new LibrarySnapshot(updated, stamps, zone);
-                }
+                var updated = previous.merge(resolver, stamps);
+                if (updated != null) return new LibrarySnapshot(updated, stamps, zone);
             } catch (RuntimeException unavailable) {
-                stamps.clear();
+                stamps = Map.of();
             }
         }
         return new LibrarySnapshot(Media.read(resolver, "external", null), stamps, zone);
+    }
+
+    // 首屏可能跳过了隐藏相册和回收站，按媒体地址复用，避免重复解码已显示的照片。
+    void reusePreview(List<Media> first) {
+        if (first.isEmpty()) return;
+        var byUri = new HashMap<android.net.Uri, Media>();
+        for (Media item : first) byUri.put(item.uri, item);
+        long oldest = first.get(first.size() - 1).time;
+        for (int i = 0; i < items.size() && !byUri.isEmpty(); i++) {
+            Media item = items.get(i);
+            if (item.time < oldest) break;
+            Media old = byUri.remove(item.uri);
+            if (old != null) reuse(i, old);
+        }
     }
 
     // 部分媒体权限下只能全量查询。复用首尾连续的未变项目，避免重绑整屏和额外建立索引。

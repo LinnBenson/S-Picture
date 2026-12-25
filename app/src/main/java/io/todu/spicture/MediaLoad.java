@@ -52,7 +52,7 @@ final class MediaLoad {
 
     static void bind(
             Gallery g, Media m, ImageView image, TextView state, boolean detail, Runnable ready) {
-        bind(g, m, image, state, detail, ready, 256);
+        bind(g, m, image, state, detail, ready, 256, 0);
     }
 
     static void bind(
@@ -62,7 +62,7 @@ final class MediaLoad {
             TextView state,
             boolean detail,
             Runnable ready,
-            int edge) {
+            int edge, int displayEdge) {
         unbind(state);
         MediaLoad token = new MediaLoad();
         state.setTag(token);
@@ -70,14 +70,14 @@ final class MediaLoad {
         if (detail && g.viewer != null) g.viewer.photoLoading(image, true);
         boolean remoteTile = m.remote != null && !detail;
         if (!remoteTile)
-            g.taps.bind(state, v -> bind(g, m, image, state, detail, ready, edge));
+            g.taps.bind(state, v -> bind(g, m, image, state, detail, ready, edge, displayEdge));
         Runnable failure =
                 () -> {
                     if (state.getTag() != token || g.isDestroyed()) return;
                     token.cancel = null;
                     if (detail && g.viewer != null) g.viewer.photoLoading(image, false);
-                    if (m.remote != null && m.uri == null) {
-                        // 详情下载失败时只显示文件名，重新打开时正常发起请求。
+                    if (remoteTile && m.uri == null) {
+                        // 列表点击由卡片处理，详情保留当前图片的重试入口。
                         state.setOnClickListener(null);
                         state.setClickable(false);
                         state.setText(m.name);
@@ -153,6 +153,7 @@ final class MediaLoad {
                                 });
                     } else {
                         var original = original(g, m, edge);
+                        if (displayEdge > 0) original.dontAnimate();
                         request(
                                 original,
                                 image,
@@ -187,7 +188,7 @@ final class MediaLoad {
                 || !cached(
                         g,
                         m,
-                        edge,
+                        edge, displayEdge,
                         image,
                         false,
                         () -> {
@@ -412,7 +413,7 @@ final class MediaLoad {
                 () -> {
                     if (!g.net.previews.session().ended && image.getTag() == m && !g.isDestroyed()) original(g, m, edge).into(image);
                 };
-        if (!cached(g, m, edge, image, true, () -> {}, source)) source.run();
+        if (!cached(g, m, edge, 0, image, true, () -> {}, source)) source.run();
     }
 
     // 打开详情及左右滑动时只查本地缩略图，不抢占当前原图的网络请求。
@@ -439,32 +440,67 @@ final class MediaLoad {
         return m.contentKey() + "." + edge + ".sealed.thumb";
     }
 
+    private static java.io.File tileFile(Gallery g, Media item, int edge) {
+        var file = g.thumbnails.find(name(item, edge), item);
+        if (file == null && edge != 512) file = g.thumbnails.find(name(item, 512), item);
+        if (file == null && item.remote != null && edge != 256)
+            file = g.thumbnails.find(name(item, 256), item);
+        if (file == null && item.remote != null && edge != 1024)
+            file = g.thumbnails.find(name(item, 1024), item);
+        return file;
+    }
+
+    private static RequestBuilder<Bitmap> tileRequest(Gallery g, java.io.File file, boolean remote, int edge) {
+        // 网络缩略图本身已经按档位缩小，同一文件的内存缓存不再按不同列宽拆分。
+        int size = remote ? Target.SIZE_ORIGINAL : edge;
+        return Glide.with(g).asBitmap().load(file)
+                .diskCacheStrategy(DiskCacheStrategy.NONE).override(size, size)
+                .dontTransform().downsample(DownsampleStrategy.NONE);
+    }
+
+    // 最终排序改变首屏时，在后台准备即将显示的本地缓存。未命中不发网络请求。
+    static void prepareFirstRows(Gallery g, java.util.List<Media> items, int width, int count) {
+        var requests = new java.util.ArrayList<com.bumptech.glide.request.FutureTarget<Bitmap>>();
+        long deadline = android.os.SystemClock.uptimeMillis() + 100;
+        try {
+            for (int i = 0; i < Math.min(items.size(), count); i++) {
+                var item = items.get(i);
+                int edge = Tiles.remoteEdge(item, width, 0);
+                var file = tileFile(g, item, edge);
+                if (file != null) requests.add(tileRequest(g, file, true, edge).submit());
+            }
+            for (var request : requests) {
+                long remaining = deadline - android.os.SystemClock.uptimeMillis();
+                if (remaining <= 0) break;
+                try {
+                    request.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } catch (java.util.concurrent.ExecutionException ignored) {
+                    // 正常绑定时处理损坏的缓存。
+                }
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.CancellationException ignored) {
+            // 慢存储不继续等待。
+        } finally {
+            for (var request : requests) Glide.with(g.getApplicationContext()).clear(request);
+        }
+    }
+
     private static boolean cached(
-            Gallery g, Media m, int edge, ImageView image, boolean cover, Runnable ready, Runnable source) {
+            Gallery g, Media m, int edge, int displayEdge, ImageView image, boolean cover, Runnable ready, Runnable source) {
         if (m.vault != null || m.trash) return false;
         if (m.remote != null && g.net.previews.showRecent(m, image)) {
             ready.run();
             return true;
         }
-        String requested = name(m, edge);
-        if (m.remote == null && g.recent.tile(requested)) return false;
-        var file = g.thumbnails.find(requested, m);
-        // 跨网格尺寸复用已有的 512 像素缩略图。
-        if (file == null && edge != 512) file = g.thumbnails.find(name(m, 512), m);
-        if (file == null && m.remote != null && edge != 256)
-            file = g.thumbnails.find(name(m, 256), m);
-        if (file == null && m.remote != null && edge != 1024)
-            file = g.thumbnails.find(name(m, 1024), m);
-        if (file == null) return false;
-        var cachedFile = file;
-        var cached =
-                Glide.with(g)
-                        .asBitmap()
-                        .load(file)
-                        .diskCacheStrategy(DiskCacheStrategy.NONE)
-                        .override(edge, edge)
-                        .dontTransform()
-                        .downsample(DownsampleStrategy.NONE);
+        if (m.remote == null && g.recent.tile(name(m, edge))) return false;
+        var cachedFile = tileFile(g, m, edge);
+        if (cachedFile == null) return false;
+        var cached = tileRequest(g, cachedFile, m.remote != null, edge);
+        // 只缩小内存中的显示副本。原文件、缓存键、写盘档位和比例来源不变。
+        if (displayEdge > 0)
+            cached = cached.override(displayEdge, displayEdge).downsample(DownsampleStrategy.CENTER_INSIDE);
         if (cover) cached = cached.disallowHardwareConfig();
         // 网络相册在解码完成后隐藏占位并记录下次排版需要的比例。
         if (m.remote == null) ready.run();

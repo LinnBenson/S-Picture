@@ -7,7 +7,7 @@ import java.util.UUID;
 
 /** 加密备份的开关、待同步标记和本机删除队列。关闭开关不删除远端数据。 */
 final class VaultBackup {
-    static final String FOLDER = "Encrypted Photo Album";
+    static final String FOLDER = "ns_EncryptedPhotoAlbum";
     static final String KEY = "vaultBackupKey", ID = "vaultBackupId";
     static final String REVISION = "vaultBackupRevision";
     static final String STATUS = Backup.STATUS + "vault", DIRTY = "vaultBackupChange";

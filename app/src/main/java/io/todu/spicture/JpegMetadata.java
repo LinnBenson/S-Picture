@@ -36,7 +36,7 @@ final class JpegMetadata {
                 byte[] data = new byte[length];
                 in.readFully(data);
                 if (!isExif(data)) continue;
-                patchExif(data, width, height, true);
+                patchExif(data, width, height);
                 return data;
             }
         }
@@ -61,7 +61,7 @@ final class JpegMetadata {
                 if (marker == 0xffe1 && isExif(data)) {
                     if (exif) throw new IOException();
                     if (!hasCaptureDate) continue;
-                    patchExif(data, width, height, false);
+                    patchExif(data, width, height);
                     exif = true;
                 } else if (marker == 0xffe1 && prefix.startsWith(XMP)) {
                     if (xmp) throw new IOException();
@@ -71,6 +71,7 @@ final class JpegMetadata {
                         if (text.contains("MotionPhoto") || text.contains("MicroVideo")
                                 || text.contains("GainMap")) throw new IOException();
                     }
+                    data = updateDimensions(data, width, height);
                     xmp = true;
                 } else if (prefix.startsWith("MPF")
                         || prefix.startsWith("ICC_PROFILE")
@@ -86,6 +87,21 @@ final class JpegMetadata {
             }
         }
         if (length > 0 && !xmp || exif != hasCaptureDate) throw new IOException();
+    }
+
+    // XMP 中同一字段可能写成属性或元素，仅修改已有的数值，不改动描述和版权文本。
+    private static byte[] updateDimensions(byte[] data, int width, int height) throws IOException {
+        String text = new String(data, StandardCharsets.UTF_8);
+        if (!java.util.Arrays.equals(data, text.getBytes(StandardCharsets.UTF_8))) throw new IOException();
+        text = dimension(text, "tiff:ImageWidth|exif:PixelXDimension", width);
+        text = dimension(text, "tiff:ImageLength|exif:PixelYDimension", height);
+        return dimension(text, "tiff:Orientation", 1).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String dimension(String text, String names, int value) {
+        String field = "(?:" + names + ")";
+        return text.replaceAll("(\\s" + field + "\\s*=\\s*[\"'])\\d+(?=[\"'])", "$1" + value)
+                .replaceAll("(<" + field + ">\\s*)\\d+(?=\\s*</" + field + ">)", "$1" + value);
     }
 
     private static byte[] updateLength(byte[] original, long size) throws IOException {
@@ -112,7 +128,7 @@ final class JpegMetadata {
     }
 
     // 原地更新固定长度字段，GPS、MakerNote 等私有数据及其相对偏移保持不变。
-    private static void patchExif(byte[] segment, int width, int height, boolean eraseThumbnail)
+    private static void patchExif(byte[] segment, int width, int height)
             throws IOException {
         ByteBuffer data = ByteBuffer.wrap(segment, 6, segment.length - 6).slice();
         if (data.getShort(0) == 0x4949) data.order(ByteOrder.LITTLE_ENDIAN);
@@ -124,7 +140,7 @@ final class JpegMetadata {
         // 断开缩略图目录，并清掉旧 JPEG 的像素，防止裁掉的内容仍可从文件提取。
         int next = first + 2 + 12 * (data.getShort(first) & 0xffff);
         int thumbnail = data.getInt(next);
-        if (eraseThumbnail && thumbnail != 0) clearThumbnail(data, thumbnail);
+        if (thumbnail != 0) clearThumbnail(data, thumbnail);
         data.putInt(next, 0);
     }
 

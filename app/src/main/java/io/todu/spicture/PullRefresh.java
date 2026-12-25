@@ -155,6 +155,7 @@ final class PullRefresh extends FrameLayout {
     private void stretch(float value) {
         pull = Math.max(0, value);
         content.setTranslationY(pull);
+        if (getChildAt(1) instanceof SearchField field) field.align(list);
         if (content == list && list.getPaddingTop() > 0) g.root.invalidate();
         invalidate();
     }

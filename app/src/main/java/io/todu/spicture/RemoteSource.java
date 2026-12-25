@@ -218,7 +218,10 @@ final class RemoteSource extends MediaDataSource {
             if ((playback || transferring) && (position >>> 20) != ((position + n) >>> 20))
                 server.yieldBandwidth();
             if (budget != null) budget.record(n);
-            if (ranges != null) ranges.remember(position, buffer, n);
+            if (ranges != null) {
+                if (playback) ranges.lastRead = android.os.SystemClock.uptimeMillis();
+                ranges.remember(position, buffer, n);
+            }
             if (ahead != null && ahead.index != null && position < VideoRanges.BLOCK)
                 ahead.index.inspect(server, path, length, ranges);
             start = position;
@@ -254,13 +257,27 @@ final class RemoteSource extends MediaDataSource {
                 || cancelled.getAsBoolean(), ahead.streamBytes);
     }
 
+    // 只中止旧预读使用的 HTTP 请求或 SFTP 子通道，不断开相册会话。
+    private void discardStream() throws IOException {
+        InputStream old = stream;
+        stream = null;
+        if (old instanceof VideoStream video && video.detachReader()) {
+            if (channel != null) {
+                ChannelSftp stale = channel;
+                channel = null;
+                ReadCancellation.closeAsync(stale::disconnect);
+            } else if (cancelled instanceof ReadCancellation signal) {
+                signal.abort();
+            }
+        } else if (old != null) old.close();
+    }
+
     // 连续读取复用响应流，只有跳转时才重新请求。
     private int web(long position, int limit) throws IOException {
         if (stream == null || position != start + count
                 || (stream instanceof DavSegment part && part.complete())
                 || (stream instanceof VideoStream video && video.complete())) {
-            if (stream != null) stream.close();
-            stream = null;
+            discardStream();
             var signal = cancelled instanceof ReadCancellation read ? read : null;
             var parallel = ahead == null ? null : ahead.dav;
             stream = parallel != null && signal != null ? parallel.open(position, signal)
@@ -309,6 +326,7 @@ final class RemoteSource extends MediaDataSource {
     }
 
     private int sftp(long position, int limit) throws Exception {
+        if (stream != null && position != start + count) discardStream();
         if (channel == null) {
             channel = (ChannelSftp) session.openChannel("sftp");
             // 缩略图限制投机读取，播放时允许更多在途请求覆盖网络往返时间。
@@ -334,8 +352,7 @@ final class RemoteSource extends MediaDataSource {
             channel.connect(12000);
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
         }
-        if (stream == null || position != start + count) {
-            if (stream != null) stream.close();
+        if (stream == null) {
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
             stream = videoStream(channel.get(SftpFiles.literal(path), null, position));
         }
@@ -369,10 +386,11 @@ final class RemoteSource extends MediaDataSource {
     public synchronized void close() throws IOException {
         if (closed) return;
         closed = true;
-        if (cancelled instanceof ReadCancellation signal) {
-            if (stream instanceof VideoStream && signal.getAsBoolean()) signal.abort();
-            signal.released();
+        if (stream instanceof VideoStream video && video.detachReader()) {
+            stream = null;
+            if (channel == null && cancelled instanceof ReadCancellation signal) signal.abort();
         }
+        if (cancelled instanceof ReadCancellation signal) signal.released();
         if (handoff && random != null && !cancelled.getAsBoolean()
                 && server.videoHandle.offer(ranges, new SmbVideoHandle.OpenFile(file, random))) return;
         try {

@@ -340,6 +340,35 @@ final class ThumbnailStore {
         return hit == null ? 0 : hit.ratio;
     }
 
+    // 每个目录只追溯一次父链。蓄水池抽样无需保留全部候选文件。
+    FolderPreview.Preview randomPreview(String scope, String root, android.content.SharedPreferences parents) {
+        open();
+        String prefix = scope + ".";
+        var matches = new HashMap<String, Boolean>();
+        matches.put(root, true);
+        var random = java.util.concurrent.ThreadLocalRandom.current();
+        long cutoff = System.currentTimeMillis() - MAX_AGE;
+        Entry selected = null;
+        int count = 0;
+        for (var pair : lookup.entrySet()) {
+            Entry entry = pair.getValue();
+            if (entry.folder == null || entry.created < cutoff || !pair.getKey().startsWith(prefix)
+                    || display(pair.getKey())) continue;
+            boolean inside = matches.computeIfAbsent(entry.folder, folder -> {
+                while ((folder = parents.getString(folder, null)) != null) {
+                    Boolean known = matches.get(folder);
+                    if (known != null) return known;
+                }
+                return false;
+            });
+            if (inside && random.nextInt(++count) == 0) {
+                if (entry.file.isFile()) selected = entry;
+                else count--;
+            }
+        }
+        return selected == null ? null : new FolderPreview.Preview(selected.file, selected.ratio);
+    }
+
     File find(String name, Media item) {
         Entry hit = lookup.get(name);
         long now = System.currentTimeMillis();
@@ -582,6 +611,7 @@ final class ThumbnailStore {
                 register(dest, dest.length(), System.currentTimeMillis());
                 trim();
             }
+            if (remoteTile) RandomFolderCover.remember(context, job.scope, job.item.path);
         } catch (IOException | RuntimeException ignored) {
             // 缓存空间不足不影响当前图片展示。
         } finally {

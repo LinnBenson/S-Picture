@@ -89,9 +89,20 @@ final class VideoStream extends InputStream {
                 failure = new IOException(error);
             }
         } finally {
+            boolean detached;
             synchronized (this) {
+                detached = closed;
                 filling = false;
                 notifyAll();
+                if (closed) ring = null;
+            }
+            // 旧流不再复用，由唯一的读取线程收尾，避免与正在进行的 read 并发关闭。
+            if (detached) {
+                try {
+                    input.close();
+                } catch (IOException | RuntimeException ignored) {
+                    // 跳播时底层请求或通道已经取消。
+                }
             }
         }
     }
@@ -132,22 +143,18 @@ final class VideoStream extends InputStream {
         }
     }
 
-    @Override public synchronized void close() throws IOException {
+    // 交出旧流的所有权后，调用方必须取消对应的独占请求，不能再复用通道。
+    synchronized boolean detachReader() {
+        if (!filling || closed) return false;
         closed = true;
-        // SFTP 同一通道不能在旧流读取时重新定位。
-        boolean interrupted = false;
-        try {
-            while (filling) {
-                try {
-                    wait();
-                } catch (InterruptedException ignored) {
-                    interrupted = true;
-                }
-            }
-            ring = null;
-            input.close();
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
-        }
+        notifyAll();
+        return true;
+    }
+
+    @Override public synchronized void close() throws IOException {
+        if (closed || detachReader()) return;
+        closed = true;
+        ring = null;
+        input.close();
     }
 }

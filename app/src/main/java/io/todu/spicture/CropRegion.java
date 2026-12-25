@@ -39,7 +39,7 @@ final class CropRegion {
     }
 
     // APP2 可能包含 ICC 或 MPF，不能只解码主图。扫描到首个压缩数据段即停止。
-    private static boolean plainJpeg(DataInputStream input) throws IOException {
+    static boolean plainJpeg(DataInputStream input) throws IOException {
         if (input.readUnsignedShort() != 0xffd8) return false;
         while (input.readUnsignedByte() == 0xff) {
             int marker = input.readUnsignedByte();

@@ -486,6 +486,7 @@ final class Playback implements SeekController.Output {
 
     @Override
     public void seekFrame(int target) {
+        viewer.videoSeeking();
         if (video instanceof Media3Video remote) {
             // 跨出当前缓冲段后，旧进度不能继续表示新位置的可播放范围。
             if (target < player.getCurrentPosition() || target > remote.bufferedPosition())

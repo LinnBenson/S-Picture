@@ -18,14 +18,17 @@ final class TileTransition {
     private record Card(int position, Rect bounds, RenderNode node) {}
     private final Map<Key, Card> before = new LinkedHashMap<>();
     private final int size;
-    private final boolean atTop, reflow;
+    private final boolean atTop, reflow, zoom;
 
-    private TileTransition(RecyclerView grid, Tiles tiles) {
-        reflow = !tiles.g.tab && (tiles.water != tiles.g.flow || tiles.timeline && tiles.level != tiles.g.level);
+    private TileTransition(RecyclerView grid, Tiles tiles, boolean zoom) {
+        this.zoom = zoom;
+        reflow = zoom || !tiles.g.tab && (tiles.water != tiles.g.flow
+                || tiles.timeline && tiles.level != tiles.g.level);
         size = tiles.rows.size();
         atTop = PhotoAnchor.atTop(grid);
         for (int i = 0; i < grid.getChildCount(); i++) {
             View child = grid.getChildAt(i);
+            if (zoom && child.getAnimation() != null) child.clearAnimation();
             int pos = grid.getChildAdapterPosition(child);
             if (pos < 0 || child.getBottom() <= 0 || child.getTop() >= grid.getHeight()) continue;
             Key key = key(tiles, pos);
@@ -57,7 +60,14 @@ final class TileTransition {
                 || old.hiddenOnly != (g.inMore && g.album == null)
                 || old.albums != (g.tab && g.album == null)
                 || g.tab && old.water != (g.album != null)) return null;
-        return new TileTransition(grid, old);
+        return new TileTransition(grid, old, false);
+    }
+
+    // 列数变化只记录可见卡片的位置，等新列宽布局完成后再启动变换。
+    static void prepareZoom(RecyclerView grid, Tiles tiles) {
+        if (!grid.isShown() || !grid.isHardwareAccelerated() || !ValueAnimator.areAnimatorsEnabled()) return;
+        var transition = new TileTransition(grid, tiles, true);
+        transition.prepare(grid, tiles, grid);
     }
 
     private static Key key(Tiles tiles, int pos) {
@@ -104,7 +114,10 @@ final class TileTransition {
             View child = grid.getChildAt(i);
             int pos = grid.getChildAdapterPosition(child);
             if (pos < 0) continue;
+            if (zoom && (child.getBottom() <= 0 || child.getTop() >= grid.getHeight())) continue;
             Card card = before.remove(key(tiles, pos));
+            // 密集布局一次会多出大量新卡片，省去这些卡片的逐项淡入。
+            if (zoom && card == null) continue;
             Rect from = card == null ? null : card.bounds;
             if (from != null && from.left == child.getLeft() && from.top == child.getTop()
                     && from.right == child.getRight() && from.bottom == child.getBottom()) continue;

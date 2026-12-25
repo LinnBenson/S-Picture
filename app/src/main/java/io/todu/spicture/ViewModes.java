@@ -9,16 +9,22 @@ import android.widget.*;
 
 /** 视觉轨道比触控区窄。两组切换共用同一套间距和选中样式。 */
 final class ViewModes extends LinearLayout {
+    static final int SWITCH_WIDTH = 100;
+    static final int CONTROL_HEIGHT = 48;
+    static final int CONTROL_GAP = 8;
+    private static final int TRACK_INSET = 6;
     private final Gallery g;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int selected;
+    private final boolean fullWidth;
     private float position;
     private ValueAnimator slide;
 
-    private ViewModes(Gallery g, int selected, int from) {
+    private ViewModes(Gallery g, int selected, int from, boolean fullWidth) {
         super(g);
         this.g = g;
         this.selected = selected;
+        this.fullWidth = fullWidth;
         position = from;
         setWillNotDraw(false);
         if (from != selected) {
@@ -33,7 +39,7 @@ final class ViewModes extends LinearLayout {
     }
 
     static void attach(Gallery g, LinearLayout body, LinearLayout title) {
-        var view = new ViewModes(g, g.flow ? 1 : 0, g.previousView);
+        var view = new ViewModes(g, g.flow ? 1 : 0, g.previousView, false);
         g.previousView = g.flow ? 1 : 0;
         for (int i = 0; i < 2; i++) {
             boolean flow = i == 1;
@@ -51,9 +57,10 @@ final class ViewModes extends LinearLayout {
             g.tint(icon, g.flow == flow ? Screen.BLUE : Screen.MUTED);
             view.option(icon);
         }
-        title.addView(view, g.dp(100), g.dp(48));
+        title.addView(view, g.dp(SWITCH_WIDTH), g.dp(CONTROL_HEIGHT));
         if (g.flow) return;
-        var dates = new ViewModes(g, g.level, g.previousLevel < 0 ? g.level : g.previousLevel);
+        boolean inline = g.width() >= 680;
+        var dates = new ViewModes(g, g.level, g.previousLevel < 0 ? g.level : g.previousLevel, !inline);
         g.previousLevel = g.level;
         for (int i = 0; i < 3; i++) {
             int level = i;
@@ -71,12 +78,12 @@ final class ViewModes extends LinearLayout {
                     });
             dates.option(text);
         }
-        if (g.width() >= 680) {
-            var lp = new LinearLayout.LayoutParams(g.dp(216), g.dp(48));
-            lp.rightMargin = g.dp(16);
+        if (inline) {
+            var lp = new LinearLayout.LayoutParams(g.dp(216), g.dp(CONTROL_HEIGHT));
+            lp.setMarginEnd(g.dp(CONTROL_GAP));
             title.addView(dates, 1, lp);
         } else {
-            var lp = new LinearLayout.LayoutParams(-1, g.dp(48));
+            var lp = new LinearLayout.LayoutParams(-1, g.dp(CONTROL_HEIGHT));
             lp.setMargins(g.dp(Screen.GUTTER), 0, g.dp(Screen.GUTTER), 0);
             body.addView(dates, lp);
         }
@@ -100,6 +107,28 @@ final class ViewModes extends LinearLayout {
         super.onDetachedFromWindow();
     }
 
+    private static int trackColor() {
+        return AppTheme.color(0x70b6c9dc, 0x99101924);
+    }
+
+    // 标题栏控件按切换器的实际像素高度计算圆角，保留完整触控区域。
+    static android.graphics.drawable.Drawable controlBackground(Gallery g) {
+        return controlBackground(g, false);
+    }
+
+    static android.graphics.drawable.Drawable controlBackground(Gallery g, boolean fullWidth) {
+        int inset = g.dp(TRACK_INSET);
+        var track = g.shape(trackColor(), 0);
+        track.setCornerRadius(fullWidth ? g.dp(Tiles.TILE_RADIUS) : (g.dp(CONTROL_HEIGHT) - 2f * inset) / 2);
+        return new android.graphics.drawable.InsetDrawable(track, 0, inset, 0, inset);
+    }
+
+    static void styleSearch(Gallery g, ImageView button) {
+        button.setBackground(controlBackground(g));
+        g.pad(button, 14, 14);
+        g.tint(button, Screen.MUTED);
+    }
+
     @Override
     protected void onDraw(Canvas c) {
         super.onDraw(c);
@@ -107,9 +136,9 @@ final class ViewModes extends LinearLayout {
         float x = (getLayoutDirection() == LAYOUT_DIRECTION_RTL
                 ? getChildCount() - 1 - position : position) * step;
         // 复用标题栏已有的磨砂底色，轨道只做半透明叠色。
-        int inset = g.dp(6), gap = g.dp(3);
-        float radius = (getHeight() - 2f * inset) / 2;
-        paint.setColor(AppTheme.color(0x70b6c9dc, 0x99101924));
+        int inset = g.dp(TRACK_INSET), gap = g.dp(3);
+        float radius = fullWidth ? g.dp(Tiles.TILE_RADIUS) : (getHeight() - 2f * inset) / 2;
+        paint.setColor(trackColor());
         c.drawRoundRect(0, inset, getWidth(), getHeight() - inset, radius, radius, paint);
         paint.setColor(AppTheme.color(0xdfffffff, 0xdf283645));
         c.drawRoundRect(x + gap, inset + gap, x + step - gap, getHeight() - inset - gap,

@@ -16,7 +16,7 @@ final class FolderPreview {
         scope = null;
     }
 
-    private static String slot(String scope, String path) {
+    static String slot(String scope, String path) {
         return PREFIX + scope + "." + ThumbnailStore.hash(path);
     }
 
@@ -30,6 +30,7 @@ final class FolderPreview {
     void choose(Gallery g, Media item) {
         if (!canChoose(g, item)) return;
         String key = slot(item.scope, item.path);
+        RandomFolderCover.remove(g, g.prefs.getString(key, null));
         selected = item.contentKey();
         g.prefs.edit().putString(key, selected).putBoolean(MANUAL + key, true).apply();
         if (MediaLoad.previewFile(g, item) == null) g.net.previews.requestCover(item);
@@ -59,6 +60,8 @@ final class FolderPreview {
     static Runnable check(Gallery g, DirectoryScan scan, java.util.List<Media> items) {
         String key = slot(scan.scope, scan.root);
         String saved = g.prefs.getString(key, null);
+        File independent = RandomFolderCover.existing(g, saved);
+        if (independent != null && independent.isFile()) return null;
         if (saved == null) {
             // 首次进入目录且尚无可见预览时，沿用已扫描的条目，不另发目录请求。
             if (items.isEmpty()) return null;
@@ -86,6 +89,7 @@ final class FolderPreview {
         return () -> {
             if (!saved.equals(g.prefs.getString(key, null))) return;
             if (!saved.equals(replacement)) {
+                RandomFolderCover.remove(g, saved);
                 var edit = g.prefs.edit().putString(key, replacement);
                 if (removed) edit.remove(MANUAL + key);
                 edit.apply();
@@ -109,7 +113,13 @@ final class FolderPreview {
 
     Preview find(Gallery g, String path) {
         if (scope == null) scope = g.net.cacheScope(g.album);
-        String id = g.prefs.getString(slot(scope, path), null);
+        return lookup(g, scope, g.prefs.getString(slot(scope, path), null));
+    }
+
+    static Preview lookup(Gallery g, String scope, String id) {
+        File independent = RandomFolderCover.existing(g, id);
+        if (independent != null) return independent.isFile()
+                ? new Preview(independent, RandomFolderCover.ratio(g, independent)) : null;
         if (id == null || !id.startsWith(scope + ".")) return null;
         for (int edge : EDGES) {
             String name = id + "." + edge + ".sealed.thumb";
@@ -119,9 +129,49 @@ final class FolderPreview {
         return null;
     }
 
-    // 只解除目录卡和缩略图的关联，不清空目录里每张照片的预览。
+    void setRandom(Gallery g, String scope, String path, String id, float ratio) {
+        String key = slot(scope, path);
+        RandomFolderCover.remove(g, g.prefs.getString(key, null));
+        var edit = g.prefs.edit().putString(key, id).putBoolean(MANUAL + key, true);
+        RandomFolderCover.saveRatio(edit, RandomFolderCover.file(g, id), ratio);
+        edit.apply();
+    }
+
+    // 批量补齐的独立封面属于自动缓存，用户指定的同一文件更新版本时保留手动标记。
+    static void install(Gallery g, android.content.SharedPreferences.Editor edit, String key,
+                        String id, Preview copy, boolean preferred) {
+        RandomFolderCover.remove(g, g.prefs.getString(key, null));
+        edit.putString(key, id);
+        if (!preferred) edit.remove(MANUAL + key);
+        if (copy != null) RandomFolderCover.saveRatio(edit, RandomFolderCover.file(g, id), copy.ratio());
+    }
+
+    // 老封面在首次解码后补记尺寸。卡片复用或用户更换封面时丢弃过期回调。
+    void measured(Gallery g, String path, File file, float ratio) {
+        if (scope == null) return;
+        String id = g.prefs.getString(slot(scope, path), null);
+        if (!file.equals(RandomFolderCover.existing(g, id))) return;
+        var edit = g.prefs.edit();
+        RandomFolderCover.saveRatio(edit, file, ratio);
+        edit.apply();
+    }
+
+    // 清理期间可能改名或重新选图，只处理确认时的随机副本，不删除下级目录的原缩略图。
+    static ThumbnailStore.ClearResult clearRandom(Gallery g, String key, String id, ThumbnailStore.ClearResult result) {
+        if (result == null || key == null || id == null || !id.equals(g.prefs.getString(key, null))) return result;
+        File file = RandomFolderCover.existing(g, id);
+        if (file == null) return result;
+        boolean existed = file.isFile();
+        if (!RandomFolderCover.remove(g, id))
+            return new ThumbnailStore.ClearResult(result.deleted(), result.failed() + 1);
+        g.prefs.edit().remove(key).remove(MANUAL + key).apply();
+        return existed ? new ThumbnailStore.ClearResult(result.deleted() + 1, result.failed()) : result;
+    }
+
+    // 还原时只删除独立副本，保留原缩略图。
     void resetCover(Gallery g, String path) {
         String key = slot(g.net.cacheScope(g.album), path);
+        RandomFolderCover.remove(g, g.prefs.getString(key, null));
         g.prefs.edit().remove(key).remove(MANUAL + key).apply();
     }
 
@@ -129,19 +179,43 @@ final class FolderPreview {
         String key = slot(scope, path);
         String id = g.prefs.getString(key, null);
         String target = slot(scope, next);
+        if (!key.equals(target)) RandomFolderCover.remove(g, g.prefs.getString(target, null));
         var edit = g.prefs.edit().remove(key).remove(MANUAL + key).putString(target, id);
         if (g.prefs.contains(MANUAL + key)) edit.putBoolean(MANUAL + target, true);
         else edit.remove(MANUAL + target);
         edit.apply();
     }
 
-    static void clear(Gallery g, String scope) {
+    // 清缩略图时仅删除独立随机副本，指定原文件的封面仍可在生成缩略图后恢复。
+    static ThumbnailStore.ClearResult clearRandoms(Gallery g, String scope, ThumbnailStore.ClearResult result) {
+        return clearEntries(g, scope, true, result);
+    }
+
+    static boolean clear(Gallery g, String scope) {
+        if (scope != null) RandomFolderCover.forget(g, scope);
+        return clearEntries(g, scope, false, new ThumbnailStore.ClearResult(0, 0)).failed() == 0;
+    }
+
+    private static ThumbnailStore.ClearResult clearEntries(Gallery g, String scope, boolean randomOnly,
+                                                           ThumbnailStore.ClearResult result) {
         String prefix = scope == null ? PREFIX : PREFIX + scope + ".";
         var edit = g.prefs.edit();
-        for (String key : g.prefs.getAll().keySet())
-            // 清缓存保留手动选择，移除网络相册时一并删除。
-            if (key.startsWith(prefix) && (scope != null || !g.prefs.contains(MANUAL + key)))
-                edit.remove(key).remove(MANUAL + key);
+        int deleted = result.deleted(), failed = result.failed();
+        for (var entry : g.prefs.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (!key.startsWith(prefix) || !(entry.getValue() instanceof String id)) continue;
+            File file = RandomFolderCover.existing(g, id);
+            if (file != null) {
+                boolean existed = file.isFile();
+                if (!RandomFolderCover.remove(file, edit)) {
+                    failed++;
+                    continue;
+                }
+                if (existed) deleted++;
+            } else if (randomOnly || scope == null && g.prefs.contains(MANUAL + key)) continue;
+            edit.remove(key).remove(MANUAL + key);
+        }
         edit.apply();
+        return new ThumbnailStore.ClearResult(deleted, failed);
     }
 }

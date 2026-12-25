@@ -154,7 +154,7 @@ final class CacheCleanup {
         var files = g.getCacheDir().listFiles();
         if (files != null) for (var file : files) {
             String name = file.getName();
-            if (!TEMP.test(name) || !file.isFile()) continue;
+            if ((!TEMP.test(name) && !RandomFolderCover.cacheFile(name)) || !file.isFile()) continue;
             Kind kind;
             if (name.startsWith("dir-index-")) kind = Kind.INDEX;
             else if (name.startsWith("motion-")) kind = Kind.MOTION;
@@ -163,6 +163,7 @@ final class CacheCleanup {
             else kind = Kind.COVER;
             sizes[kind.ordinal()] += file.length();
         }
+        sizes[Kind.COVER.ordinal()] += size(g.getFilesDir(), RandomFolderCover::cacheFile);
         sizes[Kind.DOWNLOADS.ordinal()] += size(RemoteDownloads.directory(g), DOWNLOAD);
         File glide = new File(g.getCacheDir(),
                 com.bumptech.glide.load.engine.cache.DiskCache.Factory.DEFAULT_DISK_CACHE_DIR);
@@ -230,8 +231,10 @@ final class CacheCleanup {
             boolean ok = true;
             if (!downloadsOnly) {
                 WorkDirectories.prune(g, System.currentTimeMillis() - GRACE, true);
-                FolderPreview.clear(g, null);
-                ok = g.thumbnails.clearCache();
+                ok = FolderPreview.clear(g, null);
+                ok &= remove(g.getCacheDir(), RandomFolderCover::cacheFile);
+                ok &= remove(g.getFilesDir(), RandomFolderCover::cacheFile);
+                ok &= g.thumbnails.clearCache();
             }
             var downloads = DownloadCache.clear(g);
             // 缓存根目录也可能有临时下载，与弹窗的统计范围保持一致。

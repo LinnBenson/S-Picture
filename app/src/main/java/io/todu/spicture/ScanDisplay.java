@@ -8,38 +8,32 @@ import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 
 import java.util.*;
 
-/** 已展示的列表只向末尾追加。需要插入、删除或重排时，保留当前位置，等用户选择更新。 */
+/** 首轮扫描分批出图，完整排序在列表停稳后应用。 */
 final class ScanDisplay {
     private final Gallery g;
-    private View refresh;
     private TextView retryAction;
-    private DirectoryIndex.Snapshot pending;
-    private DirectoryScan retry;
-    private DirectoryScan active;
+    private DirectoryScan retry, active;
     private AlbumOrder fixedOrder;
-    boolean foldersLast;
+    private boolean scheduled;
+    private final Runnable flush = this::flush;
 
-    record Position(boolean last, AlbumOrder order, DirectoryIndex.Snapshot pending) {}
+    private void flush() {
+        scheduled = false;
+        g.net.resumeScan();
+    }
+
+    record Position(AlbumOrder order) {}
 
     Position position() {
-        return new Position(foldersLast, fixedOrder, pending);
+        return new Position(fixedOrder);
     }
 
     void restore(Position position) {
-        foldersLast = position.last();
         fixedOrder = position.order();
-        pending = position.pending();
     }
 
-    // 用户主动选择排序时一并应用已完成的变更。
     void sort() {
-        if (pending != null) {
-            g.albums.put(g.album, pending.items());
-            g.net.folders.children = pending.folders();
-            pending = null;
-        }
         fixedOrder = null;
-        foldersLast = false;
     }
 
     ScanDisplay(Gallery g) {
@@ -47,12 +41,12 @@ final class ScanDisplay {
     }
 
     void reset() {
-        pending = null;
         retry = active = null;
         update();
         fixedOrder = null;
-        foldersLast = false;
-        refresh = retryAction = null;
+        if (scheduled) g.root.removeCallbacks(flush);
+        scheduled = false;
+        retryAction = null;
     }
 
     boolean fixed() {
@@ -60,8 +54,6 @@ final class ScanDisplay {
     }
 
     void attach(android.widget.LinearLayout top) {
-        refresh = g.button(R.drawable.ic_replay, tr(R.string.ui_check_for_updates), this::options);
-        top.addView(refresh, g.dp(48), g.dp(48));
         retryAction = g.label("", 13, true);
         retryAction.setTextColor(Screen.BLUE);
         retryAction.setGravity(android.view.Gravity.CENTER);
@@ -74,25 +66,23 @@ final class ScanDisplay {
     void begin(DirectoryScan scan) {
         active = scan;
         retry = null;
-        pending = null;
         if (scan.cached != null) {
             var cached = scan.cached;
             scan.cached = null;
             if (!cached.items().isEmpty() || !cached.folders().isEmpty()) {
-                g.albums.put(scan.key, cached.items());
+                fixedOrder = AlbumOrder.current(g, scan.key);
+                g.albums.put(scan.key, fixedOrder == scan.order ? scan.ordered : fixedOrder.forDisplay(cached.items()));
+                scan.ordered = null;
                 g.net.folders.children = cached.folders();
                 g.render();
-                fixedOrder = AlbumOrder.current(g, scan.key);
-                g.albums.put(scan.key, g.photos);
+                if (!g.search.filtering()) g.albums.put(scan.key, g.photos);
             }
         }
         update();
     }
 
     private void update() {
-        if (refresh == null) return;
-        // 有失败目录时优先显示重试数量，避免两个入口同时占用标题空间。
-        refresh.setVisibility(retry == null && pending != null ? View.VISIBLE : View.GONE);
+        if (retryAction == null) return;
         retryAction.setVisibility(retry == null ? View.GONE : View.VISIBLE);
         if (retry == null) return;
         String label = tr(R.string.ui_retry_prefix) + retry.failed.size();
@@ -113,19 +103,19 @@ final class ScanDisplay {
                 scan.retry(i - 1);
                 g.net.retry(scan);
             });
-        } else if (pending != null) apply();
+        }
     }
 
     // 覆盖已展示、正在扫描和等待应用的目录项，避免稍后应用扫描结果时恢复旧名称。
     void renamed(String path, AlbumFolders.Child next) {
         replace(g.net.folders.children, path, next);
-        if (pending != null) replace(pending.folders(), path, next);
         var scan = active != null ? active : retry;
         if (scan != null) {
             replace(scan.boundary, path, next);
             if (scan.result != null) replace(scan.result.folders(), path, next);
         }
-        if (g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, next);
+        if (g.search.filtering()) g.search.refreshed(g.visibleMedia());
+        else if (g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, next);
     }
 
     private static void replace(List<AlbumFolders.Child> children, String path, AlbumFolders.Child next) {
@@ -138,9 +128,15 @@ final class ScanDisplay {
     }
 
     void append(DirectoryScan scan, boolean force) {
-        if (scan.additions.isEmpty() || g.viewer != null || g.selection.active) return;
+        if (g.search.filtering() || scan.additions.isEmpty() || g.viewer != null || g.selection.active) return;
         long now = android.os.SystemClock.uptimeMillis();
-        if (!force && now - scan.lastAppend < 350) return;
+        if (!force && (scan.manual || scan.depth == 0 || !scan.previous.isEmpty())) return;
+        long wait = scan.lastAppend + 180 - now;
+        if (!force && wait > 0) {
+            if (!scheduled) g.root.postDelayed(flush, wait);
+            scheduled = true;
+            return;
+        }
         scan.lastAppend = now;
         if (g.photos.isEmpty() && g.net.folders.children.isEmpty()) {
             g.albums.put(scan.key, new ArrayList<>(scan.additions));
@@ -159,37 +155,46 @@ final class ScanDisplay {
         active = null;
         retry = scan.incomplete ? scan : null;
         boolean empty = g.photos.isEmpty() && g.net.folders.children.isEmpty();
-        // 详情关闭后恢复扫描时，未变化的当前目录无需替换整个网格。
-        if (!empty && scan.depth == 0 && !scan.changed && !scan.incomplete) {
-            update();
+        update();
+        if (g.search.filtering()) {
+            if (!scan.changed && !scan.incomplete && !g.albums.getOrDefault(scan.key, List.of()).isEmpty()) return;
+            // 结果网格只持有匹配项，目录缓存仍保存全部媒体。
+            var full = g.albums.getOrDefault(scan.key, List.of());
+            if (scan.incomplete && !scan.previous.isEmpty()) {
+                full = new ArrayList<>(full);
+                full.addAll(scan.additions);
+            } else {
+                full = result.items();
+                g.net.folders.children = result.folders();
+            }
+            fixedOrder = AlbumOrder.current(g, scan.key);
+            var ordered = fixedOrder == scan.order && !scan.incomplete ? scan.ordered
+                    : fixedOrder.forDisplay(full);
+            g.albums.put(scan.key, ordered);
+            scan.additions.clear();
+            g.search.refreshed(ordered);
             return;
         }
-        if (empty || scan.depth == 0) {
-            g.albums.put(scan.key, result.items());
-            g.net.folders.children = result.folders();
-            fixedOrder = null;
-            foldersLast = false;
-            scan.additions.clear();
-            g.render();
-        } else {
+        if (!empty && !scan.changed && !scan.incomplete) return;
+        // 某个分支失败时保留旧照片，不能把暂时不可读的文件视为已删除。
+        if (!empty && scan.incomplete && !scan.previous.isEmpty()) {
             append(scan, true);
-            // 首次发现的边界目录放在末尾，绝不挤走已经展示的照片。
-            if (g.net.folders.children.isEmpty() && !result.folders().isEmpty()) {
-                foldersLast = true;
-                g.net.folders.children = new ArrayList<>(result.folders());
-                ((Tiles) g.grid.getAdapter()).appendFolders();
-            }
-            if (!scan.incomplete && (foldersLast || scan.changed && (!result.items().equals(g.photos)
-                    || !result.folders().equals(g.net.folders.children)))) pending = result;
+            return;
         }
-        update();
+        scan.additions.clear();
+        fixedOrder = AlbumOrder.current(g, scan.key);
+        var next = fixedOrder == scan.order ? scan.ordered : fixedOrder.forDisplay(result.items());
+        scan.ordered = null;
+        boolean sameFolders = result.folders().equals(g.net.folders.children);
+        if (!empty && sameFolders && next.equals(g.photos)) return;
+        apply(next, result.folders(), !empty && !next.isEmpty() && sameFolders);
     }
 
-    // 显式应用新排序时，用仍可见的同一张照片和顶部偏移恢复浏览位置。
-    private void apply() {
+    // 大幅重排时按路径恢复可见项，停在顶部时则直接展示新照片。
+    private void apply(List<Media> next, List<AlbumFolders.Child> folders, boolean incremental) {
         Media anchor = null;
         int offset = 0;
-        if (g.grid.getAdapter() instanceof Tiles tiles) {
+        if (g.grid.getAdapter() instanceof Tiles tiles && !PhotoAnchor.atTop(g.grid)) {
             for (int i = 0; i < g.grid.getChildCount(); i++) {
                 var view = g.grid.getChildAt(i);
                 int row = g.grid.getChildAdapterPosition(view);
@@ -197,14 +202,16 @@ final class ScanDisplay {
                 int index = tiles.rows.get(row).index();
                 if (index < 0) continue;
                 anchor = g.photos.get(index);
-                offset = view.getTop();
+                offset = view.getTop() - g.grid.getPaddingTop();
                 break;
             }
         }
-        g.albums.put(g.album, pending.items());
-        g.net.folders.children = pending.folders();
-        reset();
-        g.renderFolder(null);
+        if (!incremental || !(g.grid.getAdapter() instanceof Tiles tiles) || !tiles.updateWaterfall(next)) {
+            g.albums.put(g.album, next);
+            g.net.folders.children = folders;
+            g.renderFolder(null);
+        }
+        g.albums.put(g.album, g.photos);
         if (anchor == null) return;
         for (int i = 0; i < g.photos.size(); i++) {
             if (!anchor.remote.equals(g.photos.get(i).remote)) continue;

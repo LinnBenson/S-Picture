@@ -51,7 +51,11 @@ final class AlbumPreviews {
         int token = g.net.generation;
         String range = path == null ? tr(R.string.ui_clear_thumbnails_in) + g.title(key) + tr(R.string.ui_and_its_subfolders)
                 : tr(R.string.ui_clear_thumbnails_only_in) + AlbumFolders.name(path) + tr(R.string.ui_excluding_subfolders);
-        g.dangerPrompt(tr(R.string.ui_clear_cached_thumbnails), g.label(range + tr(R.string.ui_clear_thumbnails_note),
+        String coverKey = path == null ? null : FolderPreview.slot(scope, path);
+        String coverId = coverKey == null ? null : g.prefs.getString(coverKey, null);
+        int note = path != null && RandomFolderCover.file(g, coverId) == null
+                ? R.string.ui_clear_thumbnails_note : R.string.ui_clear_random_cover_note;
+        g.dangerPrompt(tr(R.string.ui_clear_cached_thumbnails), g.label(range + tr(note),
                 16, false), tr(R.string.ui_clear), () -> {
             if (path != null && (token != g.net.generation || !key.equals(g.album))) return true;
             if (!scope.equals(g.net.cacheScope(key))) return true;
@@ -64,8 +68,9 @@ final class AlbumPreviews {
             if (path == null) stop(key);
             Server server = g.net.server;
             g.io.execute(() -> {
-                var result = clearCache(server, scope, path);
+                var thumbnails = clearCache(server, scope, path);
                 g.runOnUiThread(() -> {
+                    var result = FolderPreview.clearRandom(g, coverKey, coverId, thumbnails);
                     clearing.remove(key);
                     if (g.isDestroyed()) return;
                     if (result != null && path != null && token == g.net.generation && key.equals(g.album)
@@ -97,7 +102,8 @@ final class AlbumPreviews {
                 return null;
             }
         }
-        return g.thumbnails.clearThumbnails(scope, path, ids);
+        var result = g.thumbnails.clearThumbnails(scope, path, ids);
+        return path == null ? FolderPreview.clearRandoms(g, scope, result) : result;
     }
 
     void start(String key) {

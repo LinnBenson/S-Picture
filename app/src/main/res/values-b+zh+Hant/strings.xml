@@ -51,7 +51,6 @@
     <string name="ui_reachable">可達</string>
     <string name="ui_unreachable">不可達</string>
     <string name="ui_remove_address">移除第%1$d個地址</string>
-    <string name="ui_port">"連接埠 "</string>
     <string name="ui_change_priority">調整優先級</string>
     <string name="ui_position">第 %1$d 位</string>
     <string name="ui_host">主機</string>
@@ -100,6 +99,7 @@
     <string name="ui_clear_thumbnails_only_in">僅清除「</string>
     <string name="ui_excluding_subfolders">」內的縮圖，不含子目錄</string>
     <string name="ui_clear_cached_thumbnails">清除縮圖快取？</string>
+    <string name="ui_clear_random_cover_note">。\n隨機封面也會清除，原始檔案會保留。</string>
     <string name="ui_clear_thumbnails_note">。\n原檔案和封面設定會保留。</string>
     <string name="ui_clear">清除</string>
     <string name="ui_stop_generating_thumbnails_first">請先停止生成相簿縮圖</string>
@@ -335,6 +335,8 @@
     <string name="ui_allow_display_over_other_apps_in">請在系統設定中開啓懸浮窗權限</string>
     <string name="ui_overlay_permission_not_granted">未開啓懸浮窗權限</string>
     <string name="ui_cannot_open_floating_window">無法打開懸浮窗</string>
+    <string name="ui_random_folder_cover">隨機取得封面</string>
+    <string name="ui_no_available_thumbnail">找不到可用的縮圖</string>
     <string name="ui_restore_cover">還原封面</string>
     <string name="ui_clear_thumbnails">清除縮圖</string>
     <string name="ui_folder_cover_reset">已重置目錄封面</string>
@@ -638,7 +640,6 @@
     <string name="ui_clear_all_connection_settings">清除全部連接配置？</string>
     <string name="ui_clear_connections_question">清除連接配置？</string>
     <string name="ui_clear_complete">已清除</string>
-    <string name="ui_check_for_updates">查看更新</string>
     <string name="ui_retry_prefix">"重試 "</string>
     <string name="ui_retry_all">重試全部</string>
     <string name="ui_unreadable_folders">讀取失敗的目錄</string>
@@ -871,4 +872,11 @@
     <string name="retry_denied">無權讀取備份目錄，請檢查帳號權限</string>
     <string name="retry_fingerprint">請開啟網路相簿核對伺服器指紋</string>
     <string name="retry_count">連續失敗 %1$d 次</string>
+    <string name="search_action">搜尋</string>
+    <string name="search_filename">搜尋檔名</string>
+    <string name="search_albums">搜尋相簿名稱</string>
+    <string name="search_empty_albums">找不到符合的相簿</string>
+    <string name="search_empty_files">找不到符合的檔案</string>
+    <string name="search_empty">找不到符合的檔案或資料夾</string>
+    <string name="search_reset">清除搜尋</string>
 </resources>

@@ -5,7 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-/** 只记录尚待处理的目录。文件版本由恢复时的目录列表提供，已落盘的缩略图就是文件级完成记录。 */
+/** 保存待处理目录和纯目录的抽样进度。文件版本由恢复时的目录列表提供，已落盘的缩略图就是文件级完成记录。 */
 final class PreviewCheckpoint {
     private static android.content.SharedPreferences queue(Gallery g) {
         return g.getSharedPreferences("preview-queue", android.content.Context.MODE_PRIVATE);
@@ -20,6 +20,7 @@ final class PreviewCheckpoint {
     private final long ticket;
     private final File target;
     final LinkedHashSet<String> paths = new LinkedHashSet<>();
+    final java.util.Map<String, FolderCoverBatch.Sample> samples = new java.util.HashMap<>();
     int folders, generated, failed, skipped;
 
     PreviewCheckpoint(Gallery g, String key, String scope, long ticket) {
@@ -66,9 +67,21 @@ final class PreviewCheckpoint {
             for (int i = 0; i < remaining; i++) {
                 String path = in.readUTF();
                 if (!path.startsWith(root) || !path.endsWith("/")) return;
+                if (Server.hiddenDirectory(path)) continue;
                 restored.add(path);
             }
+            int size = in.readInt();
+            if (size < 0 || size > 500000) return;
+            var picks = new java.util.HashMap<String, FolderCoverBatch.Sample>();
+            for (int i = 0; i < size; i++) {
+                String path = in.readUTF();
+                int total = in.readInt();
+                String id = in.readUTF();
+                if (!path.startsWith(root) || Server.hiddenDirectory(path) || total < 0) return;
+                picks.put(path, new FolderCoverBatch.Sample(total, id));
+            }
             if (in.read() != -1) return;
+            samples.putAll(picks);
             paths.clear();
             paths.addAll(restored);
             folders = visited;
@@ -94,6 +107,12 @@ final class PreviewCheckpoint {
                 out.writeInt(skipped);
                 out.writeInt(paths.size());
                 for (String path : paths) out.writeUTF(path);
+                out.writeInt(samples.size());
+                for (var entry : samples.entrySet()) {
+                    out.writeUTF(entry.getKey());
+                    out.writeInt(entry.getValue().count);
+                    out.writeUTF(entry.getValue().id);
+                }
             }
             synchronized (CacheCleanup.class) {
                 if (!stopped.getAsBoolean() && queue(g).contains(ThumbnailStore.hash(key)))

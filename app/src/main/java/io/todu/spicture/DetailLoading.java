@@ -12,6 +12,8 @@ import android.widget.ProgressBar;
 
 /** 快速命中缓存时不创建转圈控件，翻页时同时撤销延迟显示和超时回调。 */
 final class DetailLoading {
+    private static final long IDLE_MS = 30_000, MAX_WAIT_MS = 120_000;
+    private long started;
     private final Viewer viewer;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable show = this::display;
@@ -37,7 +39,7 @@ final class DetailLoading {
         spinner = new ProgressBar(g);
         spinner.setContentDescription(viewer.m.video() ? tr(R.string.ui_loading_video) : tr(R.string.ui_loading_original));
         position();
-        if (viewer.m.video()) main.postDelayed(timeout, 30000);
+        if (viewer.m.video()) restartTimeout();
     }
 
     // 两种播放栏都在按钮内部显示加载状态，画面全屏时单独居中显示。
@@ -62,8 +64,21 @@ final class DetailLoading {
         host.addView(spinner, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
     }
 
+    // 新定位目标独立计时。仅在超时点读取进展，不用轮询播放器。
+    void restartTimeout() {
+        if (spinner == null) return;
+        started = android.os.SystemClock.uptimeMillis();
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, IDLE_MS);
+    }
+
     private void expired() {
-        if (viewer.video != null && viewer.ownsPlayback()) viewer.movieError(viewer.video);
+        if (viewer.video == null || !viewer.ownsPlayback()) return;
+        var ranges = viewer.videoRanges;
+        long progress = ranges == null ? started : Math.max(started, ranges.lastRead);
+        long deadline = Math.min(started + MAX_WAIT_MS, progress + IDLE_MS);
+        if (android.os.SystemClock.uptimeMillis() < deadline) main.postAtTime(timeout, deadline);
+        else viewer.movieError(viewer.video);
     }
 
     void clear() {

@@ -31,14 +31,20 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
         });
     }
 
+    private final RecyclerView.OnScrollListener scroll = new RecyclerView.OnScrollListener() {
+        @Override
+        public void onScrolled(RecyclerView list, int dx, int dy) {
+            // 边缘自动滚动时，手指静止也能继续换位。
+            if (moving != null) lastY -= dy;
+        }
+    };
+
     void attach(RecyclerView grid) {
-        grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrolled(RecyclerView list, int dx, int dy) {
-                // 边缘自动滚动时，手指静止也能继续换位。
-                if (moving != null) lastY -= dy;
-            }
-        });
+        grid.addOnScrollListener(scroll);
+    }
+
+    void detach(RecyclerView grid) {
+        grid.removeOnScrollListener(scroll);
     }
 
     // 普通滑动留给列表和下拉刷新，长按封面下方的信息区后才把手势交给拖动助手。

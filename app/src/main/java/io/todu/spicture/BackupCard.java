@@ -323,7 +323,8 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         for (String path : paths) {
             var card = SheetMenu.group(g, body);
             var row = g.box(false);
-            row.setPadding(g.dp(16), g.dp(14), g.dp(4), g.dp(14));
+            row.setPaddingRelative(g.dp(16), g.dp(11), g.dp(4), g.dp(11));
+            row.setMinimumHeight(g.dp(72));
             row.addView(albumLabels(path), new LayoutParams(0, -2, 1));
             var remove = g.button(R.drawable.ic_remove, tr(R.string.ui_disable_backup_for) + path, () ->
                     g.security.access(path, () -> {
@@ -339,7 +340,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
             card.addView(row, -1, -2);
 
             if (BackupAccess.needed(g.prefs, access, path)) {
-                var grant = SheetMenu.row(g, tr(R.string.ui_grant_write_action), g.menuDrawable(R.drawable.ic_folder), false);
+                var grant = albumAction(card, R.string.ui_grant_write_action, R.drawable.ic_folder, 0);
                 g.taps.bind(grant, v -> g.security.access(path, () -> {
                     if (!dialog.isShowing()) return;
                     BackupAccess.authorize(g, path, () -> {
@@ -349,31 +350,51 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                         g.toast(tr(R.string.ui_write_access_granted));
                     });
                 }));
-                card.addView(grant, -1, -2);
             }
             // 全部释放后首页可能已没有该相册，设置页仍保留恢复入口。
             var released = records.get(Backup.source(g.prefs, path));
             if (released == null || released.count() == 0) continue;
-            g.divider(card, 16);
-            var restore = g.box(false);
-            g.pad(restore, 16, 8);
-            restore.setMinimumHeight(g.dp(48));
-            var action = g.label(tr(BackupRestore.LABEL), 15, true);
-            action.setTextColor(Screen.BLUE);
-            g.menuIcon(action, g.menuDrawable(R.drawable.ic_restore), false);
-            restore.addView(action, new LayoutParams(0, -2, 1));
-            var count = g.label(released.count() + tr(R.string.ui_item_unit), Screen.CAPTION, false);
-            count.setTextColor(Screen.MUTED);
-            restore.addView(count);
-            g.feedback(restore);
+            var restore = albumAction(card, BackupRestore.LABEL, R.drawable.ic_restore, released.count());
             g.taps.bind(restore, v -> g.security.access(path, () -> {
                 if (!dialog.isShowing()) return;
                 dialog.dismiss();
                 BackupRestore.confirm(g, path, released);
             }));
-            card.addView(restore, -1, -2);
         }
         g.showScrollable(dialog, panel);
+    }
+
+    // 操作区和移除按钮分开，长译文可以换行，文件数量始终完整显示。
+    private LinearLayout albumAction(LinearLayout card, int label, int icon, long count) {
+        var row = g.box(false);
+        row.setBaselineAligned(false);
+        row.setMinimumHeight(g.dp(48));
+        row.setBackground(g.shape(Screen.ACTIVE, 12));
+        g.pad(row, 12, 8);
+        g.feedback(row, 12, Screen.BLUE);
+        var action = g.label(tr(label), 15, true);
+        action.setTextColor(Screen.BLUE);
+        action.setGravity(Gravity.CENTER_VERTICAL);
+        g.menuIcon(action, g.menuDrawable(icon), false);
+        action.setCompoundDrawablePadding(g.dp(8));
+        row.addView(action, new LayoutParams(0, -2, 1));
+        if (count > 0) {
+            var badge = g.label(String.valueOf(count), Screen.CAPTION, true);
+            badge.setContentDescription(count + tr(R.string.ui_item_unit));
+            badge.setTextColor(Screen.BLUE);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(g.shape(Screen.SURFACE, 12));
+            badge.setMinWidth(g.dp(28));
+            badge.setMinHeight(g.dp(24));
+            g.pad(badge, 8, 2);
+            var params = new LayoutParams(-2, -2);
+            params.setMarginStart(g.dp(8));
+            row.addView(badge, params);
+        }
+        var lp = new LayoutParams(-1, -2);
+        lp.setMargins(g.dp(8), 0, g.dp(8), g.dp(8));
+        card.addView(row, lp);
+        return row;
     }
 
     private LinearLayout albumLabels(String path) {
@@ -381,16 +402,39 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         var title = g.label(BackupAlbums.name(g.prefs, path), Screen.BODY, true);
         title.setSingleLine();
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        labels.addView(title, -1, -2);
+        var status = g.label("", 12, true);
+        status.setGravity(Gravity.CENTER);
+        g.pad(status, 8, 4);
+        new BackupCaption(g.prefs, status).bind(path, "");
+
+        // 优先让相册名和状态同行。外屏或大字号下给过长的状态单独留一行。
+        var heading = new LinearLayout(g) {
+            @Override protected void onMeasure(int width, int height) {
+                int available = MeasureSpec.getSize(width);
+                int badge = status.getCompoundPaddingLeft() + status.getCompoundPaddingRight()
+                        + (int) Math.ceil(status.getPaint().measureText(status.getText().toString()));
+                boolean stack = available < badge + g.dp(108);
+                setOrientation(stack ? VERTICAL : HORIZONTAL);
+                var name = (LayoutParams) title.getLayoutParams();
+                name.width = stack ? -1 : 0;
+                name.weight = stack ? 0 : 1;
+                var tag = (LayoutParams) status.getLayoutParams();
+                tag.setMarginStart(stack ? 0 : g.dp(8));
+                tag.topMargin = stack ? g.dp(5) : 0;
+                super.onMeasure(width, height);
+            }
+        };
+        heading.setBaselineAligned(false);
+        heading.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        heading.addView(title, new LayoutParams(0, -2, 1));
+        heading.addView(status, new LayoutParams(-2, -2));
+        labels.addView(heading, -1, -2);
         var location = g.label(path, Screen.CAPTION, false);
         location.setTextColor(Screen.MUTED);
-        location.setPadding(0, g.dp(3), 0, g.dp(8));
+        location.setPadding(0, g.dp(3), 0, 0);
         location.setSingleLine();
         location.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         labels.addView(location, -1, -2);
-        var status = g.label("", Screen.CAPTION, true);
-        new BackupCaption(g.prefs, status).bind(path, "");
-        labels.addView(status, -1, -2);
         return labels;
     }
 

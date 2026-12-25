@@ -98,7 +98,6 @@ final class DirectoryPicker {
         content.addView(row, -1, g.dp(48));
         String[] names = entries.stream().filter(Server.Entry::directory)
                 .map(Server.Entry::name)
-                .filter(name -> shares || !VaultBackup.FOLDER.equalsIgnoreCase(name))
                 .sorted().toArray(String[]::new);
         if (names.length == 0) {
             var empty = g.label(shares ? tr(R.string.ui_no_shares_listed_append_share_to) : tr(R.string.ui_no_subfolders), 15, false);

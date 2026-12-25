@@ -11,9 +11,20 @@ final class FolderActions {
         String name = AlbumFolders.name(path);
         String album = g.album;
         int token = g.net.generation;
-        g.choose(name, new String[]{tr(R.string.ui_restore_cover), tr(R.string.ui_rename), tr(R.string.ui_clear_thumbnails)},
-                g.menuIcons(R.drawable.ic_restore, R.drawable.ic_edit, R.drawable.ic_trash), index -> {
+        boolean random = g.net.folderPreview.find(g, path) == null;
+        String[] labels = {tr(R.string.ui_restore_cover), tr(R.string.ui_rename), tr(R.string.ui_clear_thumbnails)};
+        int[] icons = {R.drawable.ic_restore, R.drawable.ic_edit, R.drawable.ic_trash};
+        if (random) {
+            labels = new String[]{tr(R.string.ui_random_folder_cover), labels[0], labels[1], labels[2]};
+            icons = new int[]{R.drawable.ic_photos, icons[0], icons[1], icons[2]};
+        }
+        g.choose(name, labels, g.menuIcons(icons), index -> {
             if (token != g.net.generation || !album.equals(g.album)) return;
+            if (random && index == 0) {
+                RandomFolderCover.pick(g, album, path, token);
+                return;
+            }
+            if (random) index--;
             if (index == 0) {
                 g.net.folderPreview.resetCover(g, path);
                 if (g.grid.getAdapter() instanceof Tiles tiles) tiles.folderChanged(path, null);
@@ -32,7 +43,7 @@ final class FolderActions {
                 if (token != g.net.generation || !album.equals(g.album)) return true;
                 String next = field.getText().toString().trim();
                 if (next.equals(name)) return true;
-                if (next.isEmpty() || next.startsWith(".") || (next.endsWith("$") && (g.net.server == null || !g.net.server.sftp()))
+                if (next.isEmpty() || Server.hiddenFolder(next) || next.startsWith(".") || (next.endsWith("$") && (g.net.server == null || !g.net.server.sftp()))
                         || next.contains("/") || next.contains("\\")
                         || next.chars().anyMatch(Character::isISOControl)
                         || next.equalsIgnoreCase("System Volume Information")

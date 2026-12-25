@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 
 /** 使用适配器行号定位，时间线标题和子目录都占用真实位置。 */
@@ -14,6 +15,7 @@ final class ScrollIndex {
     private final int[] starts = new int[27];
     private final int[] ends = new int[27];
     final boolean names, yearsOnly;
+    private HashMap<String, Long> folderTimes;
     private int indexed = -1;
     private int groups;
 
@@ -28,6 +30,7 @@ final class ScrollIndex {
     }
 
     void invalidate() {
+        folderTimes = null;
         indexed = -1;
     }
 
@@ -47,17 +50,23 @@ final class ScrollIndex {
             if (media.time <= 0) return 0;
             day = media.day;
         } else {
-            long time = 0;
-            if (tiles.albums) time = AlbumOrder.latest(tiles.g, item.key());
-            else {
-                int folder = tiles.g.net.display.foldersLast ? row - photos.size() : row;
-                if (folder >= 0 && folder < tiles.g.net.folders.children.size())
-                    time = tiles.g.net.folders.children.get(folder).time();
-            }
+            long time = tiles.albums ? AlbumOrder.latest(tiles.g, item.key()) : folderTime(row, item.key());
             if (time <= 0) return 0;
             day = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate();
         }
         return day.getYear() * 100 + day.getMonthValue();
+    }
+
+    // 搜索结果中的目录行号会改变，仅在错位时为当前索引建立路径映射。
+    private long folderTime(int row, String path) {
+        var children = tiles.g.net.folders.children;
+        if (path == null) return 0;
+        if (row < children.size() && path.equals(children.get(row).path())) return children.get(row).time();
+        if (folderTimes == null) {
+            folderTimes = new HashMap<>();
+            for (var child : children) folderTimes.put(child.path(), child.time());
+        }
+        return folderTimes.getOrDefault(path, 0L);
     }
 
     int letter(int row) {

@@ -21,9 +21,11 @@ import java.util.concurrent.*;
 public class Gallery extends Screen {
     List<Media> all = List.of(), photos = new ArrayList<>();
     private LibrarySnapshot snapshot;
+    private HomePreview homePreview;
     volatile LivePairs livePairs = new LivePairs(List.of());
     Map<String, List<Media>> albums = new LinkedHashMap<>();
     String album;
+    final GallerySearch search = new GallerySearch(this);
     boolean tab, flow;
     final AlbumQr albumQr = new AlbumQr(this);
     private boolean settingsVisible;
@@ -32,6 +34,7 @@ public class Gallery extends Screen {
     private boolean started;
 
     View backPage() {
+        if (search.active()) return null;
         if (settingsVisible) return settingsPage == null ? null : settingsPage.backPane();
         return album != null || inMore || tab ? listBody : null;
     }
@@ -113,6 +116,20 @@ public class Gallery extends Screen {
     }
 
     private View listNavigation;
+    private boolean keyboardVisible;
+    private View hiddenSearchNav;
+
+    // 搜索时键盘占用导航区域。多选有独立操作栏，退出输入法不能提前恢复导航。
+    @Override void keyboardChanged(boolean visible) {
+        keyboardVisible = visible;
+        if (visible && listNavigation != null && !selection.active && search.active()) {
+            hiddenSearchNav = listNavigation;
+            hiddenSearchNav.setVisibility(View.GONE);
+        } else if (!visible && hiddenSearchNav != null) {
+            if (hiddenSearchNav == listNavigation && !selection.active) hiddenSearchNav.setVisibility(View.VISIBLE);
+            hiddenSearchNav = null;
+        }
+    }
     private Parcelable albumPosition;
     private String renderedAlbum, renderedFolder;
     volatile int albumEpoch;
@@ -152,6 +169,7 @@ public class Gallery extends Screen {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
         // 分享入口只需要相册名称和传输服务，不启动媒体网格和全库扫描。
         if (this instanceof ShareReceiver) return;
+        homePreview = new HomePreview(this);
         if (!allowed() && !prefs.contains("asked")) ask();
         else reload();
     }
@@ -254,6 +272,16 @@ public class Gallery extends Screen {
         reload(notify, null);
     }
 
+    // 预览只填充照片页，不把不完整的列表交给增量同步、相册排序或缓存清理。
+    private void showHomePreview(int token, List<Media> first, Set<String> locked) {
+        if (token != epoch || isDestroyed() || root.getChildCount() != 0 || tab || settingsVisible
+                || album != null || viewer != null || access() != MediaAccess.FULL
+                || !locked.equals(security.lockedAlbums())) return;
+        all = first;
+        livePairs = new LivePairs(first);
+        render();
+    }
+
     private void reload(boolean notify, LibrarySnapshot previous) {
         if (browsingNetwork()) {
             deferredReload = true;
@@ -276,12 +304,18 @@ public class Gallery extends Screen {
         }
         var locked = security.lockedAlbums();
         var permission = access();
+        boolean preview = initial && !tab && !settingsVisible && album == null && permission == MediaAccess.FULL;
         io.execute(
                 () -> {
                     LibrarySnapshot loaded;
                     Map<String, List<Media>> groups;
                     try {
-                        loaded = LibrarySnapshot.read(this, previous, permission == MediaAccess.FULL);
+                        Map<String, LibrarySnapshot.Stamp> stamps = permission == MediaAccess.FULL
+                                ? LibrarySnapshot.stamps(this) : Map.of();
+                        List<Media> first = preview ? homePreview.read(stamps, locked) : List.of();
+                        if (!first.isEmpty()) runOnUiThread(() -> showHomePreview(token, first, locked));
+                        loaded = LibrarySnapshot.read(this, previous, stamps);
+                        loaded.reusePreview(first);
                         if (loaded == previous) {
                             runOnUiThread(() -> {
                                 if (token == epoch && !isDestroyed() && permission != access()) reload();
@@ -302,7 +336,11 @@ public class Gallery extends Screen {
                                     refreshing = false;
                                     if (deletion.checking()) deletion.failedRead();
                                     else if (!batch.restoreReadFailed()) toast(tr(R.string.ui_cannot_read_media_check_permissions));
-                                    if (root.getChildCount() == 0) render();
+                                    if (snapshot == null && !all.isEmpty() && viewer == null && !selection.active) {
+                                        all = List.of();
+                                        livePairs = new LivePairs(all);
+                                        render();
+                                    } else if (root.getChildCount() == 0) render();
                                     else updates.resume();
                                 });
                         return;
@@ -334,7 +372,8 @@ public class Gallery extends Screen {
                                     reload();
                                     return;
                                 }
-                                boolean incremental = preserveWaterfall && source == grid
+                                boolean extending = preview && snapshot == null && !all.isEmpty() && !tab && album == null;
+                                boolean incremental = (extending || preserveWaterfall && source == grid)
                                         && !selection.active && !deletion.checking() && !batch.restoring();
                                 snapshot = loaded;
                                 deletion.reconcile(result);
@@ -348,6 +387,8 @@ public class Gallery extends Screen {
                                 if (!incremental || !refreshWaterfall()) render();
                                 // 增量路径不重建网格，也要接续刷新期间积累的媒体通知。
                                 else updates.resume();
+                                if (!tab && !settingsVisible && album == null && permission == MediaAccess.FULL)
+                                    homePreview.save(loaded, search.filtering() ? visibleMedia() : photos);
                             };
                     runOnUiThread(
                             () -> {
@@ -391,6 +432,10 @@ public class Gallery extends Screen {
         if (viewer != null) {
             if (viewer.editor != null) viewer.editor.back();
             else if (!viewer.dismissInfo()) viewer.transition.back();
+            return;
+        }
+        if (search.active()) {
+            search.close();
             return;
         }
         if (net.active) {
@@ -1087,6 +1132,7 @@ public class Gallery extends Screen {
     }
 
     void resumeLibrary() {
+        search.resumePending();
         if (net != null && net.scanning()) root.post(net::resumeScan);
         if (deferredReload
                 && viewer == null
@@ -1129,20 +1175,26 @@ public class Gallery extends Screen {
         if (net.folders.inside()) heading = AlbumFolders.name(net.folders.path());
         LinearLayout top = scrollableHeader(heading, home ? null : this::onBackPressed, this::scrollCurrentToTop);
         body.addView(top, -1, dp(home ? PAGE_HEADER : 56));
-        if (inMore && album == null) return;
+        if (inMore && album == null) {
+            search.action(body, top);
+            return;
+        }
         if (!tab) {
             if (width() < 360) {
                 ((TextView) top.getChildAt(0))
                         .setAutoSizeTextTypeUniformWithConfiguration(
                                 17, 29, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             }
+            if (flow && !selection.active) search.homeAction(body, top);
             ViewModes.attach(this, body, top);
         } else if (home) {
             top.addView(orderIcon = SortMenu.button(this), dp(48), dp(48));
+            search.action(body, top);
             top.addView(button(R.drawable.ic_add, tr(R.string.ui_add_network_album), () -> net.form()), dp(48), dp(48));
         } else {
             if (album.startsWith("net:")) net.display.attach(top);
             top.addView(orderIcon = SortMenu.button(this), dp(48), dp(48));
+            search.action(body, top);
             if ("已删除".equals(album) && !albums.getOrDefault(album, List.of()).isEmpty())
                 top.addView(
                         button(
@@ -1173,6 +1225,7 @@ public class Gallery extends Screen {
     }
 
     void beginSelection(int index) {
+        search.selecting(true);
         Media item = photos.get(index);
         boolean select = !selection.contains(item);
         boolean entering = !selection.active;
@@ -1192,6 +1245,7 @@ public class Gallery extends Screen {
     void finishSelection() {
         dragSelection.stop();
         selection.clear();
+        search.selecting(false);
         if (vault.open()) vault.refreshPending();
         if (selectionBar == null || !selectionBar.restore()) {
             render();
@@ -1218,7 +1272,7 @@ public class Gallery extends Screen {
         render();
     }
 
-    private List<Media> visibleMedia() {
+    List<Media> visibleMedia() {
         var items = album == null ? new ArrayList<Media>(tab ? 0 : all.size())
                 : new ArrayList<>(albums.getOrDefault(album, List.of()));
         if (album != null) {
@@ -1242,6 +1296,7 @@ public class Gallery extends Screen {
                 || !(grid.getAdapter() instanceof Tiles tiles) || !tiles.water
                 || tiles.windowWidth != width() || !Objects.equals(renderedAlbum, album)) return false;
         var next = visibleMedia();
+        if (search.filtering()) return search.refreshed(next);
         return !next.isEmpty() && tiles.updateWaterfall(next);
     }
 
@@ -1257,6 +1312,7 @@ public class Gallery extends Screen {
                 || folderChanged || wasMore != (album == null && inMore));
         boolean returning = album == null && (renderedAlbum != null || wasMore && !inMore)
                 || folderChanged && renderedFolder != null && (folder == null || renderedFolder.startsWith(folder));
+        search.page(settingsVisible);
         renderedFolder = folder;
         boolean switching = !tab && !settingsVisible && currentPhotoLayout >= 0
                 && currentPhotoLayout != (flow ? 3 : level) && anchor < 0;
@@ -1317,6 +1373,7 @@ public class Gallery extends Screen {
         listBody = body;
         // 多选中切换屏幕尺寸时也保留首页原有布局，退出多选无需再重建网格。
         boolean keepHome = home && !tab;
+        hiddenSearchNav = null;
         listNavigation = home && (!selection.active || keepHome) ? nav(renderedTab) : null;
         renderedTab = nextTab;
         if (listNavigation == null) {
@@ -1343,13 +1400,15 @@ public class Gallery extends Screen {
         grid = shell instanceof FrostedShell frosted ? frosted.createGrid() : new RecyclerView(this);
         if (!selection.active || keepHome) addHeader(body, home);
         photos = visibleMedia();
+        if (search.filtering() && (!tab || album != null))
+            photos.removeIf(item -> !search.matches(item.name));
         pad(grid, GUTTER - Tiles.TILE_INSET, 0);
         if (wide() && listNavigation != null) {
             grid.setClipToPadding(false);
             grid.setPadding(grid.getPaddingLeft(), 0, grid.getPaddingRight(), dp(FrostedShell.CLEARANCE));
         }
         View content = grid;
-        if ((!selection.active || keepHome) && !vault.open() && (!home || tab || !photos.isEmpty())) {
+        if ((!selection.active || keepHome) && !vault.open() && (!home || tab || !photos.isEmpty() || search.filtering())) {
             var pull = new PullRefresh(this, grid);
             content = pull;
         } else if (shell instanceof FrostedShell && vault.open()) {
@@ -1364,6 +1423,8 @@ public class Gallery extends Screen {
         Tiles tiles = new Tiles(this);
         boolean drillDown = anchor >= 0;
         tiles.attach(grid);
+        if (content instanceof FrameLayout frame) search.attach(frame, tiles);
+        if (keyboardVisible) keyboardChanged(true);
         resumeLibrary();
         boolean changing = change != null && change.prepare(grid, tiles, body);
         if (direction == 0 && !changing && !selection.active) {
@@ -1376,7 +1437,7 @@ public class Gallery extends Screen {
         if (tiles.albums) (tiles.hiddenOnly ? moreAnchor : albumAnchor).restore(grid, tiles);
         if (!changing && album != null && albumPosition != null && !drillDown)
             grid.getLayoutManager().onRestoreInstanceState(albumPosition);
-        if (tiles.getItemCount() == 0) {
+        if (tiles.getItemCount() == 0 && !search.filtering()) {
             if (content instanceof PullRefresh pull) body = pull.emptyPanel();
             else body.removeView(content);
             if (album != null && album.startsWith("net:")) {
@@ -1442,6 +1503,7 @@ public class Gallery extends Screen {
     }
 
     void open(int index) {
+        search.dismiss();
         viewer = new Viewer(this, index);
         updatePreviewVisibility();
         viewer.show();

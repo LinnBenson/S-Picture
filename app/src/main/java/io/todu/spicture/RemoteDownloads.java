@@ -13,6 +13,8 @@ final class RemoteDownloads {
     private final Object priority = new Object();
     private volatile Transfer focused;
     private final ThreadPoolExecutor worker = queue(1);
+    private final ThreadPoolExecutor directories = queue(ScanPace.MAX);
+
     private final ThreadPoolExecutor foreground = queue(2);
     private final ThreadPoolExecutor prefetch = queue(2);
 
@@ -28,6 +30,10 @@ final class RemoteDownloads {
 
     static File directory(Gallery gallery) {
         return new File(gallery.getCacheDir(), "network-files");
+    }
+
+    void readDirectory(Runnable task) {
+        directories.execute(task);
     }
 
     void execute(Runnable task) {
@@ -89,6 +95,7 @@ final class RemoteDownloads {
             transfer.listeners.clear();
         }
         pending.clear();
+        directories.shutdownNow();
         worker.shutdownNow();
         foreground.shutdownNow();
         prefetch.shutdownNow();

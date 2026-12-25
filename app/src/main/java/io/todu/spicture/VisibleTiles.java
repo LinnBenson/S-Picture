@@ -22,6 +22,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
     private long lastScroll;
     private boolean fast, ratiosPending, ratiosPosted;
     private boolean holdRatios;
+    private final Runnable nextBatch = this::continueLoading;
     private final Runnable applySizes = this::applyRatios;
     private final Runnable settle = () -> resumeNetwork();
     private final Runnable forward = () -> warm(false);
@@ -81,6 +82,9 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
             grid.removeCallbacks(settle);
             schedule();
             grid.postOnAnimation(settle);
+            grid.post(() -> {
+                if (current()) tiles.g.net.resumeVisible(tiles);
+            });
         }
     }
 
@@ -103,7 +107,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
         ratiosPosted = true;
         // 首页封面在下一帧测量前合并更新，避免淡入结束后还沿用占位高度。
         if (tiles.albums && tiles.g.grid == grid) grid.postOnAnimation(applySizes);
-        else grid.postDelayed(applySizes, 120);
+        else grid.postDelayed(applySizes, tiles.multiplier() > 1 ? 200 : 120);
     }
 
     private void applyRatios() {
@@ -118,7 +122,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
             if (!tile.hasPendingRatio() || position == RecyclerView.NO_POSITION) continue;
             if (grid.getLayoutManager() instanceof WaterfallLayout layout) {
                 layout.changing(position);
-                layout.requestSimpleAnimationsInNextLayout();
+                if (tiles.multiplier() == 1) layout.requestSimpleAnimationsInNextLayout();
             }
             tile.applyPendingRatio();
         }
@@ -151,7 +155,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
             tiles.g.net.previews.prefetch(java.util.List.of(), 512, 0);
             return;
         }
-        int count = Math.min(16, Math.max(tiles.columns, last - first + 1));
+        int count = Math.min(tiles.multiplier() == 1 ? 16 : 8, Math.max(tiles.columns, last - first + 1));
         var items = new ArrayList<Media>();
         for (int n = 1; n <= count; n++)
             append(items, ahead > 0 ? last + n : first - n);
@@ -172,6 +176,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
     }
 
     void suspend() {
+        grid.removeCallbacks(nextBatch);
         grid.removeCallbacks(applySizes);
         ratiosPosted = false;
         // 返回时可补齐缩略图，等用户再次滚动后才按新比例调整卡片高度。
@@ -199,11 +204,48 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
         pending = null;
     }
 
+    private void continueLoading() {
+        if (!current() || !grid.isShown() || tiles.g.viewer != null) return;
+        schedule();
+        grid.invalidate();
+    }
+
+    // 只保留本帧的卡片引用。下一帧按最新视口重选，快速滑过的项目无需排队。
+    private boolean dispatchBatch(boolean idleNow, int center) {
+        if (arrivals.isEmpty() && edges.isEmpty()) return false;
+        int scale = tiles.multiplier();
+        int budget = batchSize(scale, idleNow);
+        if (scale > 1 && idleNow) {
+            arrivals.sort(java.util.Comparator.comparingInt(h ->
+                    Math.abs(h.itemView.getTop() + h.itemView.getHeight() / 2 - center)));
+        } else {
+            arrivals.sort((a, b) -> direction > 0
+                    ? Integer.compare(b.itemView.getBottom(), a.itemView.getBottom())
+                    : Integer.compare(a.itemView.getTop(), b.itemView.getTop()));
+        }
+        int visibleCount = Math.min(budget, arrivals.size());
+        int edgeCount = Math.min(budget - visibleCount, edges.size());
+        boolean remaining = visibleCount < arrivals.size() || edgeCount < edges.size();
+        tiles.g.net.previews.prioritize(() -> {
+            for (int i = 0; i < visibleCount; i++) tiles.startPreview(arrivals.get(i));
+            for (int i = 0; i < edgeCount; i++) tiles.startPreview(edges.get(i));
+        });
+        arrivals.clear();
+        edges.clear();
+        return remaining;
+    }
+
+    static int batchSize(int scale, boolean idle) {
+        if (scale == 1) return Integer.MAX_VALUE;
+        return idle ? 8 : 5;
+    }
+
     private void update() {
         pending = null;
         if (grid.getAdapter() != tiles || tiles.g.isDestroyed()) return;
         int count = grid.getChildCount();
         int top = grid.getPaddingTop(), bottom = grid.getHeight() - grid.getPaddingBottom();
+        if (tiles.g.search.homeField()) top = Math.max(0, top - tiles.g.dp(ViewModes.CONTROL_HEIGHT));
         // 宽屏悬浮导航只占底部中央，末尾留白范围内的照片仍可见。
         if (tiles.g.wide() && top > 0 && grid.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams params)
             bottom = grid.getHeight() + params.bottomMargin;
@@ -230,18 +272,9 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
                 else if (idleNow && !fast) edges.add(holder);
             }
         }
-        if (!arrivals.isEmpty() || !edges.isEmpty()) {
-            // 向下滚动时从下沿开始，向上滚动时从上沿开始，首次布局按从上到下加载。
-            arrivals.sort((a, b) -> direction > 0
-                    ? Integer.compare(b.itemView.getBottom(), a.itemView.getBottom())
-                    : Integer.compare(a.itemView.getTop(), b.itemView.getTop()));
-            tiles.g.net.previews.prioritize(() -> {
-                for (Tiles.Holder holder : arrivals) tiles.startPreview(holder);
-                for (Tiles.Holder holder : edges) tiles.startPreview(holder);
-            });
-            arrivals.clear();
-            edges.clear();
-        }
+        boolean remaining = dispatchBatch(idleNow, (top + bottom) / 2);
+        grid.removeCallbacks(nextBatch);
+        if (remaining) grid.postOnAnimation(nextBatch);
         resumeRatios();
         if (network && current()) {
             var queue = tiles.g.net.previews;
@@ -250,7 +283,7 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
             if (!fast) queue.scrolling(false);
             grid.removeCallbacks(forward);
             grid.removeCallbacks(idle);
-            if (!fast && !queue.paused()) {
+            if (!remaining && !fast && !queue.paused()) {
                 grid.postDelayed(forward, 180);
                 grid.postDelayed(idle, 1100);
             }

@@ -6,6 +6,8 @@ final class VideoRanges {
     private long fileSize;
     // 仅在此文件收到过有效的 HTTP 206 后，才允许从缓存末尾预热新的请求。
     volatile boolean davPartial;
+    // 只记录播放读取的新数据，重复命中缓存不延长等待。
+    volatile long lastRead;
     private int rotating;
     private final byte[][] bytes;
 

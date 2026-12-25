@@ -23,16 +23,6 @@ final class DirectoryIndex {
         }
     }
 
-    // 旧索引可能包含加密备份目录或其子目录。只检查相册根目录以下的完整路径段。
-    private static boolean containsVault(String path, int start) {
-        int length = VaultBackup.FOLDER.length();
-        for (int end; (end = path.indexOf('/', start)) >= 0; start = end + 1) {
-            if (end - start == length && path.regionMatches(true, start, VaultBackup.FOLDER, 0, length))
-                return true;
-        }
-        return false;
-    }
-
     // 只在当前连接已成功列出根目录之后读取，不用没有通过验证的连接展示旧内容。
     static Snapshot read(Gallery g, DirectoryScan scan) {
         File file = file(g, scan.scope);
@@ -47,7 +37,7 @@ final class DirectoryIndex {
             for (int i = 0; i < count; i++) {
                 if (in.readBoolean()) {
                     path = in.readUTF();
-                    if (containsVault(path, scan.root.length())) return null;
+                    if (Server.hiddenDirectory(path)) return null;
                 }
                 String name = in.readUTF();
                 var item = new Media(null, name, path, in.readUTF(), in.readLong(), in.readLong(),
@@ -70,7 +60,7 @@ final class DirectoryIndex {
             int size = in.readInt();
             for (int i = 0; i < size; i++) {
                 String directory = in.readUTF();
-                if (containsVault(directory, scan.root.length())) return null;
+                if (Server.hiddenDirectory(directory)) return null;
                 folders.add(new AlbumFolders.Child(directory, in.readUTF(), in.readLong()));
             }
             if (in.read() != -1) return null;

@@ -65,8 +65,13 @@ final class PhotoReplacement implements Transformer.Listener {
         }
         var input = new EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(files.video)))
                 .setEffects(new Effects(List.of(), effects)).build();
-        transformer = new Transformer.Builder(g).setVideoMimeType(MimeTypes.VIDEO_H264)
-                .addListener(this).build();
+        // 直角旋转交给 Media3 复用原轨道，只在实际裁切时指定转码格式。
+        var muxer = new InAppMp4Muxer.Factory(entries ->
+                entries.removeIf(entry -> entry instanceof androidx.media3.container.Mp4LocationData))
+                .setAttemptStreamableOutputEnabled(false);
+        var builder = new Transformer.Builder(g).setMuxerFactory(muxer).addListener(this);
+        if (edit.hasCrop()) builder.setVideoMimeType(MimeTypes.VIDEO_H264);
+        transformer = builder.build();
         transformer.start(input, files.outputVideo.getPath());
     }
 

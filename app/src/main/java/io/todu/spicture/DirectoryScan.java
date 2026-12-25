@@ -2,7 +2,7 @@ package io.todu.spicture;
 
 import java.util.*;
 
-/** 按层扫描。后台读取目录，主线程按提交顺序合并结果，不受网络返回次序影响。 */
+/** 后台独立读取目录，主线程收集已完成的页，最终按稳定顺序合并。 */
 final class DirectoryScan {
     static String preference(String key) {
         return "subfolders:" + key;
@@ -13,7 +13,14 @@ final class DirectoryScan {
     final String key, scope, data;
     final Server server;
     final int token;
-    private final ArrayDeque<String> queue = new ArrayDeque<>();
+    private final LinkedHashSet<String> queue = new LinkedHashSet<>();
+    private final LinkedHashSet<String> preferred = new LinkedHashSet<>();
+    private final Map<String, Integer> recent = new HashMap<>();
+    final ScanPace pace = new ScanPace();
+    AlbumOrder order;
+    List<Media> ordered;
+    boolean manual;
+
     private final Set<String> visited = new HashSet<>();
     final int depth;
     final String root;
@@ -26,7 +33,8 @@ final class DirectoryScan {
     private final Set<String> seen = new HashSet<>();
     long lastAppend;
     DirectoryIndex.Snapshot cached, result;
-    private List<AlbumFolders.Child> indexedFolders;
+    List<AlbumFolders.Child> indexedFolders;
+    private List<Media> indexedItems;
     boolean changed;
     private int headerChecks = 4;
 
@@ -34,20 +42,41 @@ final class DirectoryScan {
         cached = snapshot;
         if (cached == null) return;
         indexedFolders = new ArrayList<>(cached.folders());
-        remember(cached.items());
+        indexedItems = cached.items();
+        remember(indexedItems);
     }
 
     DirectoryIndex.Snapshot snapshot() {
         var folders = new ArrayList<>(boundary);
         AlbumOrder.sortFolders(folders);
         changed |= items.size() != previous.size() || !folders.equals(indexedFolders);
+        if (!changed && !incomplete && indexedItems != null)
+            return new DirectoryIndex.Snapshot(indexedItems, folders);
         var ordered = new ArrayList<>(items);
-        ordered.sort(Comparator.comparingLong((Media item) -> item.time).reversed());
+        // 同一时间的文件按完整路径打破平局，不随请求完成顺序跳动。
+        if (depth == 0) ordered.sort(Comparator.comparingLong((Media item) -> item.time).reversed());
+        else ordered.sort(Comparator.comparingLong((Media item) -> item.time).reversed()
+                .thenComparing(item -> item.remote));
         return new DirectoryIndex.Snapshot(ordered, folders);
     }
 
     void remember(List<Media> displayed) {
         for (var item : displayed) previous.put(item.remote, item);
+        // 索引按时间倒序保存。先走最近照片所在的分支，仍逐层确认目录存在。
+        for (int i = 0; i < Math.min(32, displayed.size()); i++)
+            prefer(displayed.get(i).path, i + 1);
+    }
+
+    void prefer(String path) {
+        prefer(path, 0);
+    }
+
+    private void prefer(String path, int rank) {
+        for (int end = root.length(); (end = path.indexOf('/', end)) >= 0; end++) {
+            String parent = path.substring(0, end + 1);
+            recent.merge(parent, rank, Math::min);
+            if (queue.remove(parent)) preferred.add(parent);
+        }
     }
 
     void retry(int index) {
@@ -55,7 +84,7 @@ final class DirectoryScan {
             queue.addAll(failed);
             failed.clear();
         } else {
-            queue.addLast(failed.remove(index));
+            queue.add(failed.remove(index));
         }
         incomplete = !failed.isEmpty();
         result = null;
@@ -130,7 +159,6 @@ final class DirectoryScan {
                     items.add(existing);
                     continue;
                 }
-                changed = true;
             }
             var item = media(scope, directory, entry);
             if (item == null) continue;
@@ -162,15 +190,24 @@ final class DirectoryScan {
             return;
         }
         for (var child : page.children())
-            if (visited.add(child.path())) queue.addLast(child.path());
+            if (visited.add(child.path()))
+                (recent.containsKey(child.path()) ? preferred : queue).add(child.path());
     }
 
     boolean hasNext() {
-        return !queue.isEmpty();
+        return !preferred.isEmpty() || !queue.isEmpty();
     }
 
     String next() {
-        reading = true;
-        return queue.removeFirst();
+        // 同一批优先分支按可见性和最近照片排序，不受服务器枚举顺序影响。
+        if (!preferred.isEmpty()) {
+            String first = Collections.min(preferred, Comparator.comparingInt(recent::get));
+            preferred.remove(first);
+            return first;
+        }
+        var iterator = queue.iterator();
+        String path = iterator.next();
+        iterator.remove();
+        return path;
     }
 }

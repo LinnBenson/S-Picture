@@ -53,7 +53,7 @@ record PhotoAnchor(
                 tiles.windowWidth,
                 tiles.windowHeight,
                 tiles.water,
-                tiles.columns,
+                tiles.baseColumns,
                 tiles.rows.size(),
                 grid.getLayoutManager().onSaveInstanceState());
     }

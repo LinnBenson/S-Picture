@@ -129,6 +129,10 @@ final class Actions {
             AlbumCovers.set(g, m);
             return;
         }
+        if (action == 3) {
+            renameFile();
+            return;
+        }
         if (action == 1 || action == 2) {
             chooseDestination(List.of(m), action == 2);
             return;
@@ -140,7 +144,6 @@ final class Actions {
                 else new RemoteBatch(g, m).start();
                 return;
             }
-            if (action == 3) renameRemote();
             if (action == 5) g.net.confirmDelete(m);
             return;
         }
@@ -153,7 +156,6 @@ final class Actions {
                                             .putExtra(Intent.EXTRA_STREAM, m.uri)
                                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
                                     tr(R.string.ui_share)));
-            case 3 -> input(tr(R.string.ui_rename), m.name, name -> write("_display_name", name));
             case 4 -> {
                 boolean value = !m.favorite;
                 confirm(
@@ -177,8 +179,8 @@ final class Actions {
         });
     }
 
-    // 只编辑主文件名，保留扩展名，避免改名后无法被网络相册识别。
-    private void renameRemote() {
+    // 本机和网络文件共用输入框，扩展名仅在标题中展示。
+    private void renameFile() {
         int dot = m.name.lastIndexOf('.');
         String suffix = dot > 0 ? m.name.substring(dot) : "";
         String stem = m.name.substring(0, m.name.length() - suffix.length());
@@ -186,19 +188,31 @@ final class Actions {
         field.setSingleLine();
         field.setText(stem);
         field.selectAll();
-        g.prompt(suffix.isEmpty() ? tr(R.string.ui_rename) : tr(R.string.ui_rename_with_extension, suffix), field, tr(R.string.ui_save), () -> {
-            String value = field.getText().toString().trim();
-            if (value.isEmpty() || value.startsWith(".") || value.contains("/")
-                    || value.contains("\\") || value.chars().anyMatch(Character::isISOControl)) {
+        String title = suffix.isEmpty() ? tr(R.string.ui_rename) : tr(R.string.ui_rename_with_extension, suffix);
+        g.prompt(title, field, tr(R.string.ui_save), () -> {
+            String name = renamedFile(stem, suffix, field.getText().toString());
+            if (name == null) {
                 field.setError(tr(R.string.ui_invalid_name));
                 return false;
             }
-            // 粘贴完整文件名时不重复追加扩展名。
-            String name = !value.equals(stem) && value.toLowerCase(Locale.ROOT)
-                    .endsWith(suffix.toLowerCase(Locale.ROOT)) ? value : value + suffix;
-            if (!name.equals(m.name)) g.net.rename(m, name);
+            if (name.equals(m.name)) return true;
+            if (m.remote != null) g.net.rename(m, name);
+            else renameLocal(name);
             return true;
         }, null);
+    }
+
+    // 粘贴同格式的完整文件名时去掉一次后缀，再按原件的大小写拼回。
+    private static String renamedFile(String stem, String suffix, String input) {
+        String value = input.trim();
+        if (value.equals(stem)) return stem + suffix;
+        if (!suffix.isEmpty() && value.regionMatches(true, value.length() - suffix.length(),
+                suffix, 0, suffix.length()))
+            value = value.substring(0, value.length() - suffix.length()).trim();
+        if (value.isEmpty() || value.startsWith(".") || value.contains("/") || value.contains("\\")
+                || value.chars().anyMatch(Character::isISOControl)
+                || (suffix.isEmpty() && value.contains("."))) return null;
+        return value + suffix;
     }
 
     void chooseDestination(List<Media> items, boolean move) {
@@ -239,26 +253,6 @@ final class Actions {
                 () -> new AlbumTransfer(g, items, move).upload(target, browseServer));
     }
 
-    void input(String title, String value, java.util.function.Consumer<String> done) {
-        EditText text = new EditText(g);
-        text.setText(value);
-        text.setSingleLine();
-        g.prompt(
-                title,
-                text,
-                tr(R.string.ui_save),
-                () -> {
-                    String name = text.getText().toString().trim();
-                    if (name.isEmpty() || name.contains("/") || name.startsWith(".")) {
-                        text.setError(tr(R.string.ui_invalid_name));
-                        return false;
-                    }
-                    done.accept(name);
-                    return true;
-                },
-                null);
-    }
-
     void confirm(PendingIntent intent, Runnable done) {
         g.approved = done;
         try {
@@ -274,14 +268,14 @@ final class Actions {
         g.reload();
     }
 
-    void write(String key, String value) {
+    private void renameLocal(String name) {
         confirm(
                 MediaStore.createWriteRequest(resolver, List.of(m.uri)),
                 () ->
                         g.task(
                                 () -> {
                                     ContentValues values = new ContentValues();
-                                    values.put(key, value);
+                                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
                                     if (resolver.update(m.uri, values, null, null) == 0)
                                         throw new IllegalStateException();
                                 },

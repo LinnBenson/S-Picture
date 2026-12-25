@@ -1,5 +1,7 @@
 package io.todu.spicture;
 
+import android.os.Bundle;
+import android.os.Parcelable;
 import android.view.View;
 
 import androidx.recyclerview.widget.RecyclerView;
@@ -7,11 +9,35 @@ import androidx.recyclerview.widget.StaggeredGridLayoutManager;
 
 /** 顶部重排以列表起点为准，中途浏览则由布局管理器维持可见内容的位置。 */
 final class WaterfallLayout extends StaggeredGridLayoutManager {
+    private final int baseColumns;
     private boolean fromStart;
 
     WaterfallLayout(int columns) {
         super(columns, RecyclerView.VERTICAL);
+        baseColumns = columns;
         setGapStrategy(GAP_HANDLING_NONE);
+    }
+
+    // 临时缩放后只保留可见项位置，不把列数、分列索引和每列偏移带到下一个网格。
+    @Override public Parcelable onSaveInstanceState() {
+        if (getSpanCount() == baseColumns) return super.onSaveInstanceState();
+        int first = Integer.MAX_VALUE;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            int row = getPosition(child);
+            if (row >= 0 && getDecoratedBottom(child) > getPaddingTop()) first = Math.min(first, row);
+        }
+        var position = new Bundle();
+        position.putInt("first", first == Integer.MAX_VALUE ? 0 : first);
+        return position;
+    }
+
+    @Override public void onRestoreInstanceState(Parcelable state) {
+        if (state instanceof Bundle position) {
+            scrollToPositionWithOffset(position.getInt("first"), 0);
+        } else if (getSpanCount() == baseColumns) {
+            super.onRestoreInstanceState(state);
+        }
     }
 
     @Override public boolean isAutoMeasureEnabled() {

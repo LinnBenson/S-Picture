@@ -51,7 +51,6 @@
     <string name="ui_reachable">Reachable</string>
     <string name="ui_unreachable">Unreachable</string>
     <string name="ui_remove_address">Remove address %1$d</string>
-    <string name="ui_port">"Port "</string>
     <string name="ui_change_priority">Change priority</string>
     <string name="ui_position">Position %1$d</string>
     <string name="ui_host">Host</string>
@@ -100,6 +99,7 @@
     <string name="ui_clear_thumbnails_only_in">Clear thumbnails only in “</string>
     <string name="ui_excluding_subfolders">”, excluding subfolders</string>
     <string name="ui_clear_cached_thumbnails">Clear cached thumbnails?</string>
+    <string name="ui_clear_random_cover_note">.\nThe random cover will also be removed. Originals will be kept.</string>
     <string name="ui_clear_thumbnails_note">.\nOriginals and cover settings will be kept.</string>
     <string name="ui_clear">Clear</string>
     <string name="ui_stop_generating_thumbnails_first">Stop generating thumbnails first</string>
@@ -335,6 +335,8 @@
     <string name="ui_allow_display_over_other_apps_in">Allow display over other apps in system settings</string>
     <string name="ui_overlay_permission_not_granted">Overlay permission not granted</string>
     <string name="ui_cannot_open_floating_window">Cannot open floating window</string>
+    <string name="ui_random_folder_cover">Choose a random cover</string>
+    <string name="ui_no_available_thumbnail">No thumbnails available</string>
     <string name="ui_restore_cover">Restore cover</string>
     <string name="ui_clear_thumbnails">Clear thumbnails</string>
     <string name="ui_folder_cover_reset">Folder cover reset</string>
@@ -638,7 +640,6 @@
     <string name="ui_clear_all_connection_settings">Clear all connection settings?</string>
     <string name="ui_clear_connections_question">Clear connection settings?</string>
     <string name="ui_clear_complete">Cleared</string>
-    <string name="ui_check_for_updates">Check for updates</string>
     <string name="ui_retry_prefix">"Retry "</string>
     <string name="ui_retry_all">Retry all</string>
     <string name="ui_unreadable_folders">Unreadable folders</string>
@@ -871,4 +872,11 @@
     <string name="retry_denied">Cannot read the backup folder. Check account permissions.</string>
     <string name="retry_fingerprint">Open the network album to verify the server fingerprint.</string>
     <string name="retry_count">%1$d consecutive failures</string>
+    <string name="search_action">Search</string>
+    <string name="search_filename">Search file names</string>
+    <string name="search_albums">Search album names</string>
+    <string name="search_empty_albums">No matching albums</string>
+    <string name="search_empty_files">No matching files</string>
+    <string name="search_empty">No matching files or folders</string>
+    <string name="search_reset">Clear search</string>
 </resources>

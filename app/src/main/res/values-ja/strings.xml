@@ -51,7 +51,6 @@
     <string name="ui_reachable">接続可能</string>
     <string name="ui_unreachable">接続不可</string>
     <string name="ui_remove_address">%1$d 番目のアドレスを削除</string>
-    <string name="ui_port">"ポート "</string>
     <string name="ui_change_priority">優先順位を変更</string>
     <string name="ui_position">%1$d 番目</string>
     <string name="ui_host">ホスト</string>
@@ -100,6 +99,7 @@
     <string name="ui_clear_thumbnails_only_in">「</string>
     <string name="ui_excluding_subfolders">」内のサムネイルのみ消去（サブフォルダを除く）</string>
     <string name="ui_clear_cached_thumbnails">サムネイルキャッシュを消去しますか？</string>
+    <string name="ui_clear_random_cover_note">。\nランダムに選んだカバーも削除されます。元のファイルは保持されます。</string>
     <string name="ui_clear_thumbnails_note">。\n原本とカバー設定は保持されます。</string>
     <string name="ui_clear">消去</string>
     <string name="ui_stop_generating_thumbnails_first">先にサムネイル生成を停止してください</string>
@@ -335,6 +335,8 @@
     <string name="ui_allow_display_over_other_apps_in">システム設定で他のアプリの上に表示する権限を許可してください</string>
     <string name="ui_overlay_permission_not_granted">重ねて表示する権限がありません</string>
     <string name="ui_cannot_open_floating_window">ウィンドウを開けません</string>
+    <string name="ui_random_folder_cover">カバーをランダムに選択</string>
+    <string name="ui_no_available_thumbnail">利用できるサムネイルがありません</string>
     <string name="ui_restore_cover">カバーを元に戻す</string>
     <string name="ui_clear_thumbnails">サムネイルを消去</string>
     <string name="ui_folder_cover_reset">フォルダのカバーをリセットしました</string>
@@ -638,7 +640,6 @@
     <string name="ui_clear_all_connection_settings">すべての接続設定を消去しますか？</string>
     <string name="ui_clear_connections_question">接続設定を消去しますか？</string>
     <string name="ui_clear_complete">消去しました</string>
-    <string name="ui_check_for_updates">更新を確認</string>
     <string name="ui_retry_prefix">"再試行 "</string>
     <string name="ui_retry_all">すべて再試行</string>
     <string name="ui_unreadable_folders">読み込めなかったフォルダ</string>
@@ -871,4 +872,11 @@
     <string name="retry_denied">バックアップフォルダの読み取り権限を確認してください</string>
     <string name="retry_fingerprint">ネットワークアルバムを開いてサーバーの指紋を確認してください</string>
     <string name="retry_count">%1$d 回連続で失敗</string>
+    <string name="search_action">検索</string>
+    <string name="search_filename">ファイル名を検索</string>
+    <string name="search_albums">アルバム名を検索</string>
+    <string name="search_empty_albums">一致するアルバムがありません</string>
+    <string name="search_empty_files">一致するファイルがありません</string>
+    <string name="search_empty">一致するファイルやフォルダがありません</string>
+    <string name="search_reset">検索をクリア</string>
 </resources>

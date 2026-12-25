@@ -107,7 +107,10 @@ final class FrostedShell extends LinearLayout {
     }
 
     private RecyclerView grid;
-    private int header, navigation;
+    private int header;
+    private View navigation;
+    private boolean recent;
+    private LinearLayout headings;
 
     // 网格和两条磨砂背景共用同一份绘制指令，保留缩略图淡入、圆角和透明底。
     RecyclerView createGrid() {
@@ -138,10 +141,10 @@ final class FrostedShell extends LinearLayout {
     void watch(RecyclerView list, LinearLayout body, View nav) {
         if (Build.VERSION.SDK_INT < 31) return;
         grid = list;
-        for (int i = 0; i < body.getChildCount(); i++)
-            header += body.getChildAt(i).getLayoutParams().height;
+        recent = g.search.homeField();
+        headings = body;
+        navigation = nav;
         if (!wide && nav != null) {
-            navigation = nav.getLayoutParams().height;
             nav.setBackground(null);
         }
         list.setClipToPadding(false);
@@ -155,15 +158,31 @@ final class FrostedShell extends LinearLayout {
 
     // 负边距只扩大实际布局范围。等量的内边距让首尾项仍能完整停在两栏之间。
     private void updateBounds() {
+        // 搜索栏在标题下展开时，磨砂区域与网格起点一起移动。
+        if (!g.selection.active || header == 0) {
+            header = 0;
+            for (int i = 0; i < headings.getChildCount(); i++) {
+                var child = headings.getChildAt(i);
+                if (child == grid.getParent()) break;
+                if (child.getVisibility() != GONE) header += Math.max(0, child.getLayoutParams().height);
+            }
+        }
         int above = header + g.root.getPaddingTop();
-        int below = navigation + g.root.getPaddingBottom();
+        boolean showNav = navigation != null && navigation.getVisibility() == VISIBLE;
+        int below = g.root.getPaddingBottom() + (showNav && !wide ? navigation.getLayoutParams().height : 0);
         // 只给列表末尾留出导航高度，滚动时内容仍铺到手势区。
-        int padding = below + (floating == null ? 0 : g.dp(CLEARANCE));
-        if (grid.getPaddingTop() == above && grid.getPaddingBottom() == padding) return;
+        int inset = above + (recent ? g.dp(ViewModes.CONTROL_HEIGHT) : 0);
+        int padding = below + (showNav && floating != null ? g.dp(CLEARANCE) : 0);
+        if (grid.getPaddingTop() == inset && grid.getPaddingBottom() == padding) return;
         var params = (MarginLayoutParams) grid.getLayoutParams();
         params.topMargin = -above;
         params.bottomMargin = -below;
-        grid.setPadding(grid.getPaddingLeft(), above, grid.getPaddingRight(), padding);
+        // 搜索栏展开和收起时，列起点仍是旧坐标。只在顶部平移已有卡片，避免重绑缩略图。
+        int delta = inset - grid.getPaddingTop();
+        if (delta != 0 && grid.getChildCount() > 0
+                && grid.getLayoutManager() instanceof WaterfallLayout layout && PhotoAnchor.atTop(grid))
+            layout.offsetChildrenVertical(delta);
+        grid.setPadding(grid.getPaddingLeft(), inset, grid.getPaddingRight(), padding);
     }
 
     @Override protected void onMeasure(int width, int height) {

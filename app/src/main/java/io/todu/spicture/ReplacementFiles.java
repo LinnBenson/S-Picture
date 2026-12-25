@@ -65,7 +65,7 @@ final class ReplacementFiles {
 
     static boolean supports(Media item) {
         return "image/jpeg".equals(item.mime) || item.motion <= 0
-                && ("image/png".equals(item.mime) || "image/webp".equals(item.mime));
+                && (HeicPhoto.supports(item) || "image/png".equals(item.mime) || "image/webp".equals(item.mime));
     }
 
     void prepare(BooleanSupplier stopped) throws IOException {
@@ -81,7 +81,8 @@ final class ReplacementFiles {
             return;
         }
         if (item.motion <= 0) {
-            StaticPhoto.check(original, item.mime);
+            if (HeicPhoto.supports(item)) HeicPhoto.check(original);
+            else StaticPhoto.check(original, item.mime);
             return;
         }
         failure = tr(R.string.ui_motion_video_extraction_failed);
@@ -114,15 +115,49 @@ final class ReplacementFiles {
         if (live) checkVideo();
         if (stopped.getAsBoolean()) throw new InterruptedIOException();
         failure = tr(R.string.ui_decoding_or_cropping_failed);
+        boolean jpeg = item.mime.equals("image/jpeg");
+        var size = jpeg && !live && !staticOnly ? JpegEdit.lossless(original, photo, transform) : null;
+        boolean hdr = false;
+        if (size != null) {
+            width = size.width();
+            height = size.height();
+        } else {
+            hdr = encode(g, transform, stopped, jpeg);
+            if (jpeg && !hdr && !live && photo.length() > original.length()
+                    && (long) width * height <= 24_000_000 && !stopped.getAsBoolean())
+                JpegEdit.compact(photo, result);
+        }
+        failure = tr(R.string.ui_cannot_write_photo_metadata);
+        if (jpeg) assembleJpeg(width, height, live, hdr);
+        if (staticOnly || HeicPhoto.supports(item)) verifyStill(width, height);
+        if (hdr && jpeg) {
+            failure = tr(R.string.ui_hdr_gain_map_verification_failed);
+            try (var in = new FileInputStream(result)) {
+                EditedHdr.verify(in);
+            }
+        }
+        failure = tr(R.string.ui_cropped_size_mismatch);
+        var opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(result.getPath(), opts);
+        if (opts.outWidth != width || opts.outHeight != height || !(outputMime.equals(opts.outMimeType) || HeicPhoto.supports(item)
+                        && ("image/heic".equals(opts.outMimeType) || "image/heif".equals(opts.outMimeType))))
+            throw new IOException();
+    }
+
+    private boolean encode(Gallery g, PhotoTransform transform, BooleanSupplier stopped, boolean jpeg)
+            throws Exception {
         var bitmap = EditedPhoto.renderOriginal(g, Uri.fromFile(original), transform, staticOnly, stopped);
         width = bitmap.getWidth();
         height = bitmap.getHeight();
-        boolean jpeg = item.mime.equals("image/jpeg");
         failure = tr(R.string.ui_photo_encoding_failed);
         boolean hdr = EditedHdr.gain(bitmap);
         try {
-            if (staticOnly && HeicPhoto.supports(item)) {
+            if (HeicPhoto.supports(item)) {
                 failure = tr(R.string.ui_heic_encoding_unavailable);
+                if (hdr || bitmap.hasAlpha()
+                        || bitmap.getColorSpace() != null && bitmap.getColorSpace().isWideGamut())
+                    throw new IOException();
                 HeicPhoto.encode(original, photo, result, bitmap, item.time);
             } else if (staticOnly && !jpeg) {
                 var format = "image/png".equals(outputMime) ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.WEBP_LOSSLESS;
@@ -145,22 +180,7 @@ final class ReplacementFiles {
         } finally {
             bitmap.recycle();
         }
-        failure = tr(R.string.ui_cannot_write_photo_metadata);
-        if (jpeg) assembleJpeg(width, height, live, hdr);
-        if (staticOnly) verifyStill(width, height);
-        if (hdr && jpeg) {
-            failure = tr(R.string.ui_hdr_gain_map_verification_failed);
-            try (var in = new FileInputStream(result)) {
-                EditedHdr.verify(in);
-            }
-        }
-        failure = tr(R.string.ui_cropped_size_mismatch);
-        var opts = new BitmapFactory.Options();
-        opts.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(result.getPath(), opts);
-        if (opts.outWidth != width || opts.outHeight != height || !(outputMime.equals(opts.outMimeType) || HeicPhoto.supports(item)
-                        && ("image/heic".equals(opts.outMimeType) || "image/heif".equals(opts.outMimeType))))
-            throw new IOException();
+        return hdr;
     }
 
     private void assembleJpeg(int width, int height, boolean live, boolean hdr) throws IOException {
@@ -238,21 +258,6 @@ final class ReplacementFiles {
     }
 
     // ISO 6709 坐标在重新封装后可能改变小数位数，缺失坐标或海拔仍拒绝覆盖。
-    private static boolean sameLocation(String before, String after) {
-        if (before.equals(after)) return true;
-        if (after == null) return false;
-        var pattern = java.util.regex.Pattern.compile(
-                "([+-]\\d{2}(?:\\.\\d+)?)([+-]\\d{3}(?:\\.\\d+)?)([+-]\\d+(?:\\.\\d+)?)?/?");
-        var a = pattern.matcher(before);
-        var b = pattern.matcher(after);
-        if (!a.matches() || !b.matches()) return false;
-        for (int i = 1; i <= 3; i++) {
-            if (a.group(i) == null || b.group(i) == null) return a.group(i) == b.group(i);
-            if (Double.parseDouble(a.group(i)) != Double.parseDouble(b.group(i))) return false;
-        }
-        return true;
-    }
-
     private void checkVideo() throws Exception {
         failure = tr(R.string.ui_cannot_read_motion_video);
         try (var before = new MediaMetadataRetriever(); var after = new MediaMetadataRetriever()) {
@@ -262,10 +267,11 @@ final class ReplacementFiles {
                 if (item.samsungOffset < 0) checkFrame(before);
                 return;
             }
-            after.setDataSource(outputVideo.getPath());
             failure = tr(R.string.ui_motion_video_location_mismatch);
             String location = before.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION);
-            if (location != null && !sameLocation(location,
+            if (location != null) MotionLocation.restore(outputVideo, location);
+            after.setDataSource(outputVideo.getPath());
+            if (location != null && !MotionLocation.same(location,
                     after.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)))
                 throw new IOException();
             failure = tr(R.string.ui_unexpected_motion_video_duration);

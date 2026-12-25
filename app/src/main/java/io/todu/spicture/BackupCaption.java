@@ -58,6 +58,10 @@ final class BackupCaption implements SharedPreferences.OnSharedPreferenceChangeL
             drawable.setBounds(0, 0, size, size);
             count.setCompoundDrawablesRelative(drawable, null, null, null);
             count.setCompoundDrawablePadding(size / 3);
+            var background = new android.graphics.drawable.GradientDrawable();
+            background.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(color, 26));
+            background.setCornerRadius(size * .55f);
+            count.setBackground(background);
             count.setTextColor(color);
             count.setText(state);
             return;
