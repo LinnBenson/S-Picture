@@ -64,7 +64,9 @@ final class Actions {
         var dialog = g.sheet();
         var body = g.sheetBody(dialog, m.name);
         if (m.vault != null) {
-            menuRow(dialog, SheetMenu.group(g, body), 9, tr(R.string.ui_decrypt_and_restore), R.drawable.ic_restore);
+            var tools = SheetMenu.group(g, body);
+            menuRow(dialog, tools, 9, tr(R.string.ui_decrypt_and_restore), R.drawable.ic_restore);
+            if (!m.video()) menuRow(dialog, tools, 12, tr(R.string.vault_read_minute), R.drawable.ic_clock);
             menuRow(dialog, SheetMenu.group(g, body), 7, tr(R.string.ui_delete_permanently), R.drawable.ic_trash);
         } else if (m.trash && m.remote == null) {
             menuRow(dialog, SheetMenu.group(g, body), 6, tr(R.string.ui_restore), R.drawable.ic_restore);
@@ -122,6 +124,7 @@ final class Actions {
             return;
         }
         if (m.vault != null) {
+            if (action == 12 && !m.video()) VaultReadCopy.offer(g, m);
             if (action == 7) g.vault.delete(List.of(m));
             return;
         }

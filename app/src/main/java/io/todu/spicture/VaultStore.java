@@ -18,7 +18,7 @@ import java.util.*;
 /** 每份原件使用独立的随机密钥。密钥和来源信息一起由 Android 密钥库加密，不存入缓存。 */
 final class VaultStore {
     static final String TITLE = "加密相册";
-    static final String FALLBACK = "Pictures/S Picture/";
+    static final String FALLBACK = MediaDestination.BASE;
     private static final String ALIAS = "spicture.vault.v1";
     private static final String FORMAT = "spicture-vault-v1";
 

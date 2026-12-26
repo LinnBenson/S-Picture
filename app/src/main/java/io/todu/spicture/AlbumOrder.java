@@ -22,12 +22,13 @@ enum AlbumOrder {
         this.icon = icon;
     }
 
-    private static String key(String album) {
-        return album == null ? "albumOrder" : "mediaOrder:" + album;
+    private static String key(Gallery g, String album) {
+        if (album != null) return "mediaOrder:" + album;
+        return g.inMore ? "moreAlbumOrder" : "albumOrder";
     }
 
     static AlbumOrder current(Gallery g, String album) {
-        int value = g.prefs.getInt(key(album), album == null ? MANUAL_VALUE : 0);
+        int value = g.prefs.getInt(key(g, album), album == null ? MANUAL_VALUE : 0);
         if (album == null) {
             return switch (value) {
                 case 1 -> NAME_ASC;
@@ -55,7 +56,7 @@ enum AlbumOrder {
             case NAME_DESC -> album == null ? 5 : 3;
             case MANUAL -> MANUAL_VALUE;
         };
-        g.prefs.edit().putInt(key(album), value).apply();
+        g.prefs.edit().putInt(key(g, album), value).apply();
         g.render();
         if (g.grid != null) g.grid.scrollToPosition(0);
     }

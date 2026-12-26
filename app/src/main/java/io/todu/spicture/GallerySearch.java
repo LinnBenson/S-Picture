@@ -30,14 +30,12 @@ final class GallerySearch {
     }
 
     boolean homeField() {
-        return !g.tab && g.flow && action == null && !g.selection.active;
+        return !g.tab && g.flow && action == null;
     }
 
-    // 只计算与网格同层的首页搜索框，标题栏内的搜索框不占用索引区域。
-    int visibleHomeHeight(View grid) {
-        if (field == null || field.getParent() != grid.getParent() || field.getVisibility() != View.VISIBLE)
-            return 0;
-        return Math.max(0, Math.round(field.getY()) + field.getHeight());
+    SearchField createHomeField() {
+        field = new SearchField(g, text, true);
+        return field;
     }
 
     boolean filtering() {
@@ -156,11 +154,7 @@ final class GallerySearch {
         slot.requestLayout();
     }
 
-    void attach(FrameLayout parent, Tiles tiles) {
-        if (homeField()) {
-            field = new SearchField(g, text, true);
-            field.follow(g.grid, parent);
-        }
+    void attach(Tiles tiles) {
         if (refocus && field != null) field.focus();
         showEmpty(tiles);
     }
@@ -183,11 +177,6 @@ final class GallerySearch {
             parent.addView(empty, params);
         }
         empty.reveal();
-    }
-
-    void selecting(boolean active) {
-        dismiss();
-        if (field != null && !g.tab) field.setVisibility(active ? View.INVISIBLE : View.VISIBLE);
     }
 
     // 媒体库或网络目录变化时丢弃旧查询任务，并用完整列表重新匹配。

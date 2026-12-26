@@ -95,20 +95,19 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (!hiddenOnly && !g.albums.getOrDefault("收藏", List.of()).isEmpty()) add("收藏");
             var ordered = AlbumOrder.keys(g, hiddenOnly);
             for (String key : ordered.keys()) add(key);
+            movableCount = rows.size();
             if (!hiddenOnly) {
-                movableCount = rows.size();
                 hiddenCount = ordered.hiddenCount();
                 if (g.security.enabled()) add(VaultStore.TITLE);
                 if (hiddenCount > 0 && !g.search.filtering()) add("更多");
                 add("已删除");
-                if (!g.search.filtering() && AlbumOrder.current(g, null) == AlbumOrder.MANUAL) {
-                    AlbumDrag.restore(this);
-                    manualOrder = new AlbumDrag(this);
-                    drag = new ItemTouchHelper(manualOrder);
-                }
             }
             if (g.search.filtering()) {
                 movableCount = rows.size();
+            } else if (AlbumOrder.current(g, null) == AlbumOrder.MANUAL) {
+                AlbumDrag.restore(this);
+                manualOrder = new AlbumDrag(this);
+                drag = new ItemTouchHelper(manualOrder);
             }
             return;
         }

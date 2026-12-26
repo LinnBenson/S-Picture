@@ -15,8 +15,6 @@ import java.util.Map;
 
 /** 分享任务独立于正在浏览的相册，关闭后归还来源应用的临时读取授权。 */
 public final class ShareReceiver extends Gallery {
-    private static final String PHOTOS = "Pictures/S Picture/";
-    private static final String VIDEOS = "Movies/S Picture/";
     private AppSheet chooser;
     private List<Media> items;
     private Map<String, String> volumes;
@@ -65,7 +63,7 @@ public final class ShareReceiver extends Gallery {
                 if (Thread.currentThread().isInterrupted()) break;
                 String path = rows.getString(0);
                 if (path == null || !path.endsWith("/") || path.length() < 2
-                        || PHOTOS.equals(path) || VIDEOS.equals(path) || paths.containsKey(path)) continue;
+                        || MediaDestination.BASE.equals(path) || paths.containsKey(path)) continue;
                 if (!hidden(path)) paths.put(path, rows.getString(1));
             }
         } catch (SecurityException | IllegalArgumentException ignored) {
@@ -75,16 +73,21 @@ public final class ShareReceiver extends Gallery {
     }
 
     private void populate(LinearLayout body, List<SavedConnection> networks) {
-        add(body, "S Picture", R.drawable.ic_folder, () -> {
-            Runnable save = () -> new AlbumTransfer(this, items, false).toLocal(null);
-            Runnable checkVideo = () -> {
-                if (videos) security.access(VIDEOS, save);
-                else save.run();
-            };
-            if (photos) security.access(PHOTOS, checkVideo);
-            else checkVideo.run();
-        });
-        // 仅同名相册补充位置，避免把同名目录误认成同一保存目标。
+        add(body, "S Picture", R.drawable.ic_folder, () -> security.access(MediaDestination.BASE, () -> {
+            var transfer = new AlbumTransfer(this, items, false);
+            if (!videos) {
+                transfer.toLocal(null);
+                return;
+            }
+            // 视频集合可能拒绝 Pictures 路径，混合分享也统一走已授权的同一目录。
+            io.execute(() -> {
+                MediaDestination.ensureFolder("");
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed())
+                        transfer.pickFolder(MediaDestination.BASE, MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                });
+            });
+        }));
         var seen = new HashSet<String>();
         var duplicate = new HashSet<String>();
         seen.add("S Picture");
@@ -126,7 +129,7 @@ public final class ShareReceiver extends Gallery {
 
     void save(Media item, String path, InputStream input, TransferBytes bytes) throws Exception {
         String volume = path == null ? MediaStore.VOLUME_EXTERNAL_PRIMARY : volumes.get(path);
-        if (path == null) path = item.video() ? VIDEOS : PHOTOS;
+        if (path == null) path = MediaDestination.BASE;
         MediaDestination.save(this, item, path, volume, input, bytes, null);
     }
 

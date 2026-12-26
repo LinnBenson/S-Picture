@@ -168,7 +168,7 @@ final class SettingsPage {
                         : g.scrollableHeader(title, split ? null : this::back, this::scrollToTop),
                 -1, g.dp(Screen.PAGE_HEADER));
         var block = g.box(true);
-        block.setPadding(g.dp(Screen.GUTTER), g.dp(4), g.dp(Screen.GUTTER), g.dp(g.wide() ? FrostedShell.CLEARANCE : 12));
+        block.setPadding(g.dp(Screen.GUTTER), g.dp(4), g.dp(Screen.GUTTER), g.dp(FrostedShell.CLEARANCE));
         list = scroll(page, block, section.name());
         switch (section) {
             case BROWSE -> {

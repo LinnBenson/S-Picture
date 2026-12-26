@@ -104,16 +104,10 @@ final class FullscreenBrowse extends RecyclerView.OnScrollListener {
         var params = (FrameLayout.LayoutParams) shell.getLayoutParams();
         params.topMargin = -offset;
         float progress = Math.min(1f, (float) offset / height());
-        int bottom = g.root.getPaddingBottom();
-        if (navigation != null) {
-            // 手机导航随正文底边移出。折叠屏的悬浮栏挂在根容器，需单独移动。
-            if (navigation.getParent() == shell) {
-                if (navigation.getVisibility() == View.VISIBLE) bottom += navigation.getHeight();
-            } else {
-                navigation.setTranslationY(progress * (g.root.getHeight() - navigation.getTop()));
-            }
-        }
-        params.bottomMargin = -Math.round(bottom * progress);
+        // 胶囊挂在根容器，独立移出屏幕，正文只扩展系统栏占用的高度。
+        if (navigation != null)
+            navigation.setTranslationY(progress * (g.root.getHeight() - navigation.getTop()));
+        params.bottomMargin = -Math.round(g.root.getPaddingBottom() * progress);
         // 网格本身尺寸不变，仍需让右侧索引跟随父容器的裁剪边界重绘。
         g.grid.invalidate();
         shell.requestLayout();
@@ -127,7 +121,7 @@ final class FullscreenBrowse extends RecyclerView.OnScrollListener {
         }
         // Android 11 的列表不经过磨砂层布局。
         var list = g.grid;
-        int normal = navigation != null && g.wide() ? g.dp(FrostedShell.CLEARANCE) : 0;
+        int normal = navigation != null ? g.dp(FrostedShell.CLEARANCE) : 0;
         int padding = full ? list.getPaddingLeft() : normal;
         if (list.getPaddingBottom() != padding)
             list.setPadding(list.getPaddingLeft(), list.getPaddingTop(), list.getPaddingRight(), padding);

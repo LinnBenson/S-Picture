@@ -24,7 +24,7 @@ final class DetailThumbnail {
     }
 
     private static boolean missing(Gallery g, Media item) {
-        if (item.removed || item.vault != null || item.trash || g.isDestroyed()) return false;
+        if (item.removed || item.privatePreview() || item.trash || g.isDestroyed()) return false;
         if (item.remote == null && !item.video() && !MediaFormats.specialImage(item.mime)) return false;
         return !g.thumbnails.hasPreview(item);
     }

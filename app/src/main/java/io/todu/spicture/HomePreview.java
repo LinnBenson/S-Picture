@@ -76,7 +76,7 @@ final class HomePreview {
                 }
                 out.writeInt(first.size());
                 for (Media item : first) {
-                    if (item.removed || item.trash || item.remote != null || item.vault != null) return;
+                    if (item.removed || item.trash || item.remote != null || item.privatePreview()) return;
                     out.writeUTF(item.uri.toString());
                     out.writeUTF(item.name);
                     out.writeUTF(item.path);

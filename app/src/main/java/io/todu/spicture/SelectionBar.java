@@ -44,7 +44,7 @@ final class SelectionBar {
                                     0, adapter.getItemCount(), Selection.class);
                         });
         header.addView(all, g.dp(76), g.dp(48));
-        // 保留原标题和日期栏占用的高度，宽屏只隐藏悬浮导航，网格不换列。
+        // 只替换固定标题，滚动容器中的日期条和搜索条保持原位。
         int headerHeight = 0;
         if (inline) {
             for (int i = 0; i < body.getChildCount() - 1; i++) {
@@ -82,16 +82,11 @@ final class SelectionBar {
             addTransferActions(g.batch::share);
             g.iconAction(actions, R.drawable.ic_trash, tr(R.string.ui_delete), g.batch::trash);
         }
-        int actionHeight = navigation != null && !g.wide() ? layoutHeight(navigation) : g.dp(60);
-        if (actionHeight != g.dp(60)) {
-            for (int i = 0; i < actions.getChildCount(); i++)
-                g.sizeActionIcon(actions.getChildAt(i), actionHeight);
-        }
-        body.addView(actions, -1, actionHeight);
+        body.addView(actions, -1, g.dp(60));
         update();
     }
 
-    // 重建后的标题、日期栏和导航栏还未测量，沿用各自声明的固定高度。
+    // 重建后的标题栏还未测量，沿用各自声明的固定高度。
     private static int layoutHeight(View view) {
         int height = view.getLayoutParams().height;
         return height > 0 ? height : view.getHeight();

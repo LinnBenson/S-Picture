@@ -87,7 +87,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
 
     // 网格延伸到磨砂栏下方，索引只占父容器实际露出的部分。
     private int viewportTop() {
-        return Math.max(0, g.search.visibleHomeHeight(grid) - Math.round(grid.getY()));
+        return PullRefresh.viewportTop(grid, true);
     }
 
     private int viewportHeight() {
@@ -252,10 +252,11 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         if (row == target) return;
         target = row;
         var manager = grid.getLayoutManager();
+        int offset = row == 0 ? 0 : PullRefresh.viewportTop(grid, false) - grid.getPaddingTop();
         if (manager instanceof StaggeredGridLayoutManager flow)
-            flow.scrollToPositionWithOffset(row, row == 0 ? 0 : viewportTop() - grid.getPaddingTop());
+            flow.scrollToPositionWithOffset(row, offset);
         else if (manager instanceof GridLayoutManager gridLayout)
-            gridLayout.scrollToPositionWithOffset(row, 0);
+            gridLayout.scrollToPositionWithOffset(row, offset);
     }
 
     @Override

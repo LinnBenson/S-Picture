@@ -14,7 +14,7 @@ import androidx.recyclerview.widget.RecyclerView;
 final class PullRefresh extends FrameLayout {
     private final Gallery g;
     private final RecyclerView list;
-    private View content;
+    private View content, firstRow;
     private volatile boolean detached;
 
     // 空相册也保留刷新容器，提示、重试按钮与列表使用相同的回弹距离。
@@ -65,6 +65,51 @@ final class PullRefresh extends FrameLayout {
         addView(list);
         list.setOverScrollMode(OVER_SCROLL_NEVER);
         bindRefresh(grid);
+    }
+
+    // 搜索条和日期条共享首项的滚动偏移，无需在滚动时反复测量标题栏。
+    void follow(View row) {
+        firstRow = row;
+        var params = new LayoutParams(-1, g.dp(ViewModes.ROW_HEIGHT));
+        params.leftMargin = params.rightMargin = g.dp(Screen.GUTTER);
+        addView(row, params);
+        list.setClipToPadding(false);
+        if (android.os.Build.VERSION.SDK_INT < 31)
+            list.setPadding(list.getPaddingLeft(), params.height, list.getPaddingRight(), list.getPaddingBottom());
+        list.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(RecyclerView grid, int dx, int dy) {
+                alignRow();
+            }
+
+            @Override public void onScrollStateChanged(RecyclerView grid, int state) {
+                if (state == RecyclerView.SCROLL_STATE_DRAGGING && row instanceof SearchField field)
+                    field.dismiss();
+            }
+        });
+        list.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> alignRow());
+    }
+
+    int rowHeight() {
+        return firstRow == null ? 0 : firstRow.getLayoutParams().height;
+    }
+
+    // 拖选和索引共用网格坐标。跳到非首项后，首行会随列表移出视口。
+    static int viewportTop(RecyclerView grid, boolean includeRow) {
+        int row = includeRow && grid.getParent() instanceof PullRefresh pull ? pull.visibleRowHeight() : 0;
+        return Math.max(0, row - Math.round(grid.getY()));
+    }
+
+    private int visibleRowHeight() {
+        return firstRow == null ? 0 : Math.max(0, Math.round(firstRow.getY()) + firstRow.getHeight());
+    }
+
+    private void alignRow() {
+        if (firstRow == null) return;
+        var manager = list.getLayoutManager();
+        var first = manager == null ? null : manager.findViewByPosition(0);
+        int offset = first != null ? manager.getDecoratedTop(first) - list.getPaddingTop()
+                : list.getChildCount() == 0 ? 0 : -rowHeight();
+        firstRow.setTranslationY(Math.min(0, offset) + list.getTranslationY());
     }
 
     private void bindRefresh(View target) {
@@ -155,7 +200,7 @@ final class PullRefresh extends FrameLayout {
     private void stretch(float value) {
         pull = Math.max(0, value);
         content.setTranslationY(pull);
-        if (getChildAt(1) instanceof SearchField field) field.align(list);
+        alignRow();
         if (content == list && list.getPaddingTop() > 0) g.root.invalidate();
         invalidate();
     }

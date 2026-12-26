@@ -60,7 +60,7 @@ final class FrostedStage extends FrameLayout {
             setWillNotDraw(false);
             scale = FrostedShell.sampleScale(viewer.g);
             strip = FrostedShell.blurNode(upper ? "查看页顶栏" : "查看页操作栏");
-            if (!upper && viewer.m.video()) {
+            if (!upper) {
                 panel = new Path();
                 edge = new Paint(Paint.ANTI_ALIAS_FLAG);
                 edge.setStyle(Paint.Style.STROKE);
@@ -123,7 +123,7 @@ final class FrostedStage extends FrameLayout {
             canvas.drawRenderNode(strip);
             canvas.restoreToCount(save);
             // 视频黑边上略加白色，保证深色标题和系统图标仍能辨认。
-            if (panel != null) canvas.drawColor((Screen.SURFACE & 0xffffff) | 0xad000000);
+            if (panel != null) canvas.drawColor(FrostedShell.tint(false));
             else canvas.drawColor(viewer.m.video() ? AppTheme.color(0x9cf8fbff, 0xc510151c) : FrostedShell.tint(upper));
         }
     }

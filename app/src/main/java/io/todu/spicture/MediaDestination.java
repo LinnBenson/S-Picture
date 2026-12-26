@@ -16,6 +16,20 @@ import java.util.concurrent.TimeUnit;
 
 /** 常规目录使用媒体库的待发布机制。其他目录只向已关联的本机位置写入新文件。 */
 final class MediaDestination {
+    private static final String FOLDER = "S Picture";
+    static final String BASE = "Pictures/" + FOLDER + "/";
+
+    // 目录选择器需要已有目录。部分设备拒绝直接创建时，仍可由用户在选择器里新建。
+    static void ensureFolder(String album) {
+        File root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+        File folder = new File(new File(root, FOLDER), album);
+        try {
+            if (!folder.isDirectory()) folder.mkdirs();
+        } catch (SecurityException denied) {
+            // 分区存储限制下由系统选择器或媒体库创建。
+        }
+    }
+
     static boolean mediaFolder(String path, boolean photos, boolean videos) {
         return path.startsWith("DCIM/") || (!videos && path.startsWith("Pictures/"))
                 || (!photos && path.startsWith("Movies/"));

@@ -15,6 +15,10 @@
     <string name="ui_no_browser_found">ブラウザが見つかりません</string>
     <string name="ui_libvlc_license">LibVLC ライセンス</string>
     <string name="ui_open_source_projects">使用しているオープンソース</string>
+    <string name="vault_read_minute">1 分間だけ公開</string>
+    <string name="vault_read_note">1 分間、他のアプリがこのコンテンツを自由に読み取れるようになります。続けますか？</string>
+    <string name="vault_read_confirm">確認</string>
+    <string name="vault_read_ready">公開しました。1 分後にコピーを削除します。</string>
     <string name="ui_decrypt_and_restore">復号して復元</string>
     <string name="ui_delete_permanently">完全に削除</string>
     <string name="ui_restore">復元</string>
@@ -166,7 +170,7 @@
     <string name="ui_wait_until_space_has_been_freed">空き容量の確保が終わるまでお待ちください</string>
     <string name="ui_sync_both_ways_with">「</string>
     <string name="ui_skip_files_removed_to_free_up">」と双方向に同期します。空き容量確保のために削除したファイルは除きます。</string>
-    <string name="ui_new_albums_go_to_dcim_s">新しいアルバムは DCIM/S Picture に保存し、自動でバックアップします。バックアップをオフにしたアルバムは除きます。</string>
+    <string name="ui_new_albums_in_pictures">新しいアルバムは Pictures/S Picture に保存し、自動でバックアップします。バックアップをオフにしたアルバムは除きます。</string>
     <string name="ui_server_files_replace_local_files_with">同名でサイズが異なる場合やどちらかが編集された場合、サーバーのファイルで端末の原本を上書きします。</string>
     <string name="ui_local_files_replace_server_files_with">同名でサイズが異なる場合やどちらかが編集された場合、端末のファイルを優先します。</string>
     <string name="ui_deleting_a_local_file_can_also">端末で削除するとサーバーのコピーも削除されることがあります。</string>

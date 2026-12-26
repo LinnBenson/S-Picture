@@ -142,7 +142,7 @@ final class Backup {
             var details = g.box(true);
             SheetMenu.detail(g, details, R.drawable.ic_cloud, tr(R.string.ui_sync_both_ways_with) + g.title(target) + tr(R.string.ui_skip_files_removed_to_free_up));
             SheetMenu.detail(g, details, R.drawable.ic_folder,
-                    tr(R.string.ui_new_albums_go_to_dcim_s));
+                    tr(R.string.ui_new_albums_in_pictures));
             SheetMenu.detail(g, details, R.drawable.ic_edit,
                     g.prefs.getBoolean(SERVER_FIRST, false)
                             ? tr(R.string.ui_server_files_replace_local_files_with)

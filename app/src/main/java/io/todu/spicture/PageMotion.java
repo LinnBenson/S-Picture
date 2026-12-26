@@ -44,6 +44,9 @@ final class PageMotion {
     }
 
     static void settle(View view, int duration) {
+        // 正文位移不会自动重录根容器绘制的手势区，最后一帧也要同步。
+        if (view.getContext() instanceof Gallery g && view.getParent() instanceof FrostedShell)
+            view.animate().setUpdateListener(frame -> g.root.invalidate());
         view.animate().translationX(0).translationY(0).alpha(1).setDuration(duration)
                 .setInterpolator(EASE).start();
     }

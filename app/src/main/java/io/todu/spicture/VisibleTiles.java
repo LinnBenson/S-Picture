@@ -250,8 +250,8 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
                 && grid.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams params) {
             top = Math.max(0, -params.topMargin);
             bottom = grid.getHeight() + params.bottomMargin;
-        } else if (tiles.g.search.homeField()) {
-            top = Math.max(0, top - tiles.g.dp(ViewModes.ROW_HEIGHT));
+        } else if (grid.getParent() instanceof PullRefresh pull) {
+            top = Math.max(0, top - pull.rowHeight());
         }
         boolean glass = top > 0 && grid.isShown() && tiles.g.viewer == null && !tiles.g.selection.active;
         boolean ended = tiles.g.net.previews.session().ended;

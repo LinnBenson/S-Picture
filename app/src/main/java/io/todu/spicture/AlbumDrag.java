@@ -13,6 +13,12 @@ import java.util.*;
 /** 拖动相册信息区调整顺序，长按封面仍可进行相册操作。 */
 final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
     private static final String ORDER = "manualAlbums";
+    private static final String MORE_ORDER = "manualMoreAlbums";
+
+    // 拖动结束时页面可能已切换，按原适配器所属的列表保存。
+    private static String orderKey(Tiles tiles) {
+        return tiles.hiddenOnly ? MORE_ORDER : ORDER;
+    }
     private final Tiles tiles;
     private boolean changed, canceled;
     private int origin = -1;
@@ -90,18 +96,17 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
     }
 
     static void rememberInitial(Gallery g) {
-        if (g.prefs.contains(ORDER)
-                || !(g.grid.getAdapter() instanceof Tiles items)
-                || !items.albums) return;
+        if (!(g.grid.getAdapter() instanceof Tiles items) || !items.albums
+                || g.search.filtering() || g.prefs.contains(orderKey(items))) return;
         JSONArray keys = new JSONArray();
         for (var item : items.movableRows()) keys.put(item.key());
-        g.prefs.edit().putString(ORDER, keys.toString()).apply();
+        g.prefs.edit().putString(orderKey(items), keys.toString()).apply();
     }
 
-    private static List<String> savedKeys(Gallery g) {
+    private static List<String> savedKeys(Gallery g, String order) {
         var keys = new LinkedHashSet<String>();
         try {
-            JSONArray saved = new JSONArray(g.prefs.getString(ORDER, "[]"));
+            JSONArray saved = new JSONArray(g.prefs.getString(order, "[]"));
             for (int i = 0; i < saved.length(); i++) {
                 String key = saved.getString(i);
                 if (key.equals("已删除") || key.equals("更多")) continue;
@@ -115,7 +120,7 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
     }
 
     static void restore(Tiles tiles) {
-        var saved = savedKeys(tiles.g);
+        var saved = savedKeys(tiles.g, orderKey(tiles));
         Map<String, Integer> rank = new HashMap<>();
         for (String key : saved) rank.put(key, rank.size());
         // 首次出现即固定位置。下一次刷新不再受名称、媒体时间和网络连接状态干扰。
@@ -125,7 +130,7 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
             saved.add(item.key());
         }
         tiles.movableRows().sort(Comparator.comparingInt(item -> rank.get(item.key())));
-        store(tiles.g, saved);
+        store(tiles, saved);
     }
 
     static void forgetNetwork(Gallery g, String key) {
@@ -137,18 +142,20 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
         NetworkLearning.forget(g, key);
         NetworkLogin.forget(edit, key);
         AlbumSource.forget(edit, key);
-        if (g.prefs.contains(ORDER)) {
-            var saved = savedKeys(g);
+        for (String order : List.of(ORDER, MORE_ORDER)) {
+            if (!g.prefs.contains(order)) continue;
+            var saved = savedKeys(g, order);
             saved.remove(key);
-            edit.putString(ORDER, new JSONArray(saved).toString());
+            edit.putString(order, new JSONArray(saved).toString());
         }
         edit.apply();
     }
 
-    private static void store(Gallery g, List<String> keys) {
+    private static void store(Tiles tiles, List<String> keys) {
+        String order = orderKey(tiles);
         String value = new JSONArray(keys).toString();
-        if (!value.equals(g.prefs.getString(ORDER, null)))
-            g.prefs.edit().putString(ORDER, value).apply();
+        if (!value.equals(tiles.g.prefs.getString(order, null)))
+            tiles.g.prefs.edit().putString(order, value).apply();
     }
 
     @Override
@@ -259,7 +266,7 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
 
     private void save() {
         // 仅替换当前可见相册的槽位，保留隐藏、暂不可读以及条件入口的位置。
-        var saved = savedKeys(tiles.g);
+        var saved = savedKeys(tiles.g, orderKey(tiles));
         var visible = new LinkedHashSet<String>();
         for (var item : tiles.movableRows()) visible.add(item.key());
         var order = visible.iterator();
@@ -267,7 +274,7 @@ final class AlbumDrag extends ItemTouchHelper.SimpleCallback {
             if (visible.contains(saved.get(i))) saved.set(i, order.next());
         }
         while (order.hasNext()) saved.add(order.next());
-        store(tiles.g, saved);
+        store(tiles, saved);
         changed = false;
     }
 

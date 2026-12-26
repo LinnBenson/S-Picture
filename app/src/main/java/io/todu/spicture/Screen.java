@@ -46,6 +46,7 @@ abstract class Screen extends Activity {
     FrameLayout root;
     private final Paint edgePaint = new Paint();
     private int bottomSurface;
+    FrostedShell exitingTab;
 
     // 只延伸背景，不让可点击内容进入手势区或刘海区。
     void surfaces(int bottom) {
@@ -133,6 +134,8 @@ abstract class Screen extends Activity {
                     canvas.drawRect(0, getHeight() - getPaddingBottom(), getWidth(), getHeight(), edgePaint);
                 }
                 if (getChildAt(0) instanceof FrostedShell shell) shell.drawGlass(canvas);
+                // 退出页由 startViewTransition 保留，绘制次序与正文一致。
+                if (exitingTab != null) exitingTab.drawGestureArea(canvas, true);
             }
         };
     }

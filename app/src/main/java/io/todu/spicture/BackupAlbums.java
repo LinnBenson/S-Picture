@@ -2,7 +2,6 @@ package io.todu.spicture;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
@@ -13,7 +12,7 @@ import java.util.concurrent.FutureTask;
 
 /** 发现新目录时只查询相册路径和卷名，避免为整个媒体库构造照片对象。 */
 final class BackupAlbums {
-    private static final String BASE = "DCIM/S Picture/";
+    private static final String BASE = MediaDestination.BASE;
 
     static String name(SharedPreferences prefs, String path) {
         return prefs.getString("albumName:" + path, new File(path).getName());
@@ -77,13 +76,9 @@ final class BackupAlbums {
         });
         if (missing.isEmpty()) return selected;
         // 空相册也尝试建立实体目录。分区存储拒绝时，首个文件由 MediaStore 连同目录一起创建。
-        File dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM);
         for (String name : missing) {
             if (stopped.getAsBoolean()) return selected;
-            if (!paths.containsKey(name)) {
-                File folder = new File(dcim, "S Picture/" + name);
-                if (!folder.isDirectory()) folder.mkdirs();
-            }
+            if (!paths.containsKey(name)) MediaDestination.ensureFolder(name);
         }
         // 与设置页的启停操作串行，避免扫描结束时覆盖用户的新选择。
         var register = new FutureTask<Set<String>>(() -> {

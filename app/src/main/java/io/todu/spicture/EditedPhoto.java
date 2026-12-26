@@ -23,7 +23,7 @@ final class EditedPhoto {
     static String destination(Media m) {
         if (m.remote == null && (m.path.startsWith("DCIM/") || m.path.startsWith("Pictures/")))
             return m.path;
-        return "Pictures/S Picture/";
+        return MediaDestination.BASE;
     }
 
     private static Bitmap decode(Gallery g, Uri uri, boolean preview, boolean allowFallback) throws Exception {

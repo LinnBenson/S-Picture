@@ -15,6 +15,10 @@
     <string name="ui_no_browser_found">未找到浏览器</string>
     <string name="ui_libvlc_license">LibVLC 许可</string>
     <string name="ui_open_source_projects">开源支持</string>
+    <string name="vault_read_minute">开放读取 1 分钟</string>
+    <string name="vault_read_note">将开放此内容，在 1 分钟内其它应用将可自由读取。请确认是否继续？</string>
+    <string name="vault_read_confirm">确认</string>
+    <string name="vault_read_ready">已开放读取，1 分钟后删除副本</string>
     <string name="ui_decrypt_and_restore">解密并还原</string>
     <string name="ui_delete_permanently">彻底删除</string>
     <string name="ui_restore">恢复</string>
@@ -166,7 +170,7 @@
     <string name="ui_wait_until_space_has_been_freed">请先完成空间释放</string>
     <string name="ui_sync_both_ways_with">与「</string>
     <string name="ui_skip_files_removed_to_free_up">」双向同步，跳过已释放的文件。</string>
-    <string name="ui_new_albums_go_to_dcim_s">新相册存入 DCIM/S Picture 并自动备份。已关闭备份的相册会跳过。</string>
+    <string name="ui_new_albums_in_pictures">新相册存入 Pictures/S Picture 并自动备份。已关闭备份的相册会跳过。</string>
     <string name="ui_server_files_replace_local_files_with">同名文件大小不同或任一端有编辑时，服务器文件会覆盖本机原件。</string>
     <string name="ui_local_files_replace_server_files_with">同名文件大小不同或任一端有编辑时，以本机为准。</string>
     <string name="ui_deleting_a_local_file_can_also">本机删除文件时，服务器副本也可能被删除。</string>

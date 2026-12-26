@@ -15,6 +15,10 @@
     <string name="ui_no_browser_found">未找到瀏覽器</string>
     <string name="ui_libvlc_license">LibVLC 許可</string>
     <string name="ui_open_source_projects">開源支援</string>
+    <string name="vault_read_minute">開放讀取 1 分鐘</string>
+    <string name="vault_read_note">將開放此內容，其他應用程式可在 1 分鐘內自由讀取。是否繼續？</string>
+    <string name="vault_read_confirm">確認</string>
+    <string name="vault_read_ready">已開放讀取，1 分鐘後刪除副本</string>
     <string name="ui_decrypt_and_restore">解密並還原</string>
     <string name="ui_delete_permanently">徹底刪除</string>
     <string name="ui_restore">恢復</string>
@@ -166,7 +170,7 @@
     <string name="ui_wait_until_space_has_been_freed">請先完成空間釋放</string>
     <string name="ui_sync_both_ways_with">與「</string>
     <string name="ui_skip_files_removed_to_free_up">」雙向同步，跳過已釋放的檔案。</string>
-    <string name="ui_new_albums_go_to_dcim_s">新相簿存入 DCIM/S Picture 並自動備份。已關閉備份的相簿會跳過。</string>
+    <string name="ui_new_albums_in_pictures">新相簿存入 Pictures/S Picture 並自動備份。已關閉備份的相簿會跳過。</string>
     <string name="ui_server_files_replace_local_files_with">同名檔案大小不同或任一端有編輯時，伺服器檔案會覆蓋本機原件。</string>
     <string name="ui_local_files_replace_server_files_with">同名檔案大小不同或任一端有編輯時，以本機為準。</string>
     <string name="ui_deleting_a_local_file_can_also">本機刪除檔案時，伺服器副本也可能被刪除。</string>

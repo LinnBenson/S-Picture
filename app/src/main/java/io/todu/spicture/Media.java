@@ -122,6 +122,15 @@ final class Media {
         day = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate();
     }
 
+    // 临时公开的照片可参与相册浏览，但预览沿用加密原件的缓存限制。
+    boolean privatePreview() {
+        return vault != null || temporaryCopy(path, name);
+    }
+
+    private static boolean temporaryCopy(String path, String name) {
+        return VaultReadCopy.PATH.equals(path) && name.startsWith(VaultReadCopy.PREFIX);
+    }
+
     boolean video() {
         return mime.startsWith("video/");
     }
@@ -190,6 +199,8 @@ final class Media {
                 if (cancelled != null && cancelled.getAsBoolean()) throw new android.os.OperationCanceledException();
                 if (c.isNull(1)) continue;
                 String name = c.getString(1);
+                // 整库扫描正常展示临时照片，按相册读取的备份和释放空间任务跳过副本。
+                if (album != null && temporaryCopy(c.getString(2), name)) continue;
                 String mime = MediaFormats.resolve(name, c.getString(3));
                 if (mime == null) continue;
                 String volume = c.getString(12);

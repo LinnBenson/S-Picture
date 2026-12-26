@@ -42,7 +42,8 @@ final class ViewModes extends LinearLayout {
         }
     }
 
-    static void attach(Gallery g, LinearLayout body, LinearLayout title) {
+    // 宽屏放进标题栏，窄屏把日期条交给列表随首项滚动。
+    static ViewModes attach(Gallery g, LinearLayout title) {
         var view = new ViewModes(g, g.flow ? 1 : 0, g.previousView, false);
         g.previousView = g.flow ? 1 : 0;
         for (int i = 0; i < 2; i++) {
@@ -62,7 +63,7 @@ final class ViewModes extends LinearLayout {
             view.option(icon);
         }
         title.addView(view, g.dp(SWITCH_WIDTH), g.dp(CONTROL_HEIGHT));
-        if (g.flow) return;
+        if (g.flow) return null;
         boolean inline = g.width() >= 680;
         var dates = new ViewModes(g, g.level, g.previousLevel < 0 ? g.level : g.previousLevel, !inline);
         g.previousLevel = g.level;
@@ -75,6 +76,7 @@ final class ViewModes extends LinearLayout {
             g.taps.bind(
                     text,
                     v -> {
+                        if (g.selection.active) g.finishSelection();
                         if (g.level == level) return;
                         g.level = level;
                         g.prefs.edit().putInt("timelineLevel", level).apply();
@@ -82,15 +84,11 @@ final class ViewModes extends LinearLayout {
                     });
             dates.option(text);
         }
-        if (inline) {
-            var lp = new LinearLayout.LayoutParams(g.dp(216), g.dp(CONTROL_HEIGHT));
-            lp.setMarginEnd(g.dp(CONTROL_GAP));
-            title.addView(dates, 1, lp);
-        } else {
-            var lp = new LinearLayout.LayoutParams(-1, g.dp(ROW_HEIGHT));
-            lp.setMargins(g.dp(Screen.GUTTER), 0, g.dp(Screen.GUTTER), 0);
-            body.addView(dates, lp);
-        }
+        if (!inline) return dates;
+        var lp = new LinearLayout.LayoutParams(g.dp(216), g.dp(CONTROL_HEIGHT));
+        lp.setMarginEnd(g.dp(CONTROL_GAP));
+        title.addView(dates, 1, lp);
+        return null;
     }
 
     private void option(View child) {

@@ -310,11 +310,11 @@ final class Viewer {
         transition.toggle();
     }
 
-    // 时间轴和按键各占 48dp，底部额外避开手势区。
-    private static final int VIDEO_MARGIN = 8;
+    // 图片和视频共用胶囊尺寸，底部额外避开手势区。
+    private static final int CONTROL_HEIGHT = 48, CONTROL_TOP_GAP = 8;
 
     private int controlHeight() {
-        return g.dp(m.video() ? 96 + 2 * VIDEO_MARGIN : 60);
+        return g.dp(CONTROL_HEIGHT) + g.dp(CONTROL_TOP_GAP) + g.dp(FrostedShell.CAPSULE_MARGIN);
     }
 
     private void resizeControls() {
@@ -322,11 +322,20 @@ final class Viewer {
         int inset = g.dp(Screen.GUTTER - 8) + side;
         top.setPadding(inset, safe.top, inset, 0);
         barHeight(top, g.dp(Screen.PAGE_HEADER) + safe.top);
-        // 视频面板在安全区内居中，宽屏与应用内弹出面板共用宽度上限。
-        int gutter = g.dp(Screen.GUTTER - 8);
-        if (m.video()) gutter = Math.max(g.dp(12), (measuredWidth - safe.left - safe.right - g.dp(Screen.PANEL_WIDTH)) / 2);
-        controls.setPadding(gutter + safe.left, m.video() ? g.dp(VIDEO_MARGIN) : 0,
-                gutter + safe.right, safe.bottom + (m.video() ? g.dp(VIDEO_MARGIN) : 0));
+        int available = measuredWidth - safe.left - safe.right;
+        int width = Screen.PANEL_WIDTH;
+        if (shortcuts != null) {
+            int count = shortcuts.getChildCount();
+            width = FrostedShell.capsuleWidth(count);
+            // 窄屏先收紧胶囊两端，尽量为每个按钮保留完整的触控宽度。
+            int space = Math.min(g.dp(width), available - 2 * g.dp(Screen.GUTTER));
+            int padding = Math.max(0, Math.min(g.dp(Screen.GUTTER),
+                    (space - count * g.dp(CONTROL_HEIGHT)) / 2));
+            shortcuts.setPadding(padding, 0, padding, 0);
+        }
+        int gutter = Math.max(g.dp(Screen.GUTTER), (available - g.dp(width)) / 2);
+        int margin = g.dp(FrostedShell.CAPSULE_MARGIN);
+        controls.setPadding(gutter + safe.left, g.dp(CONTROL_TOP_GAP), gutter + safe.right, safe.bottom + margin);
         barHeight(controls, controlHeight() + safe.bottom);
     }
 
@@ -579,6 +588,7 @@ final class Viewer {
     // 同类照片翻页时保留整个工具栏，避免反复测量图标和自动字号。
     private void updateBars(Media old) {
         if (old == null || old.video() || m.video() || old.trash != m.trash
+                || (old.vault == null) != (m.vault == null)
                 || (old.remote == null) != (m.remote == null) || liveBadge.getParent() != top) {
             buildBars();
             return;
@@ -651,19 +661,19 @@ final class Viewer {
         controls.setGravity(CENTER);
 
         layer.addView(controls, new FrameLayout.LayoutParams(-1, controlHeight(), BOTTOM));
-        resizeControls();
         shortcuts = null;
         favorite = null;
         if (m.video()) {
+            resizeControls();
             updateFavorite();
             return;
         }
         shortcuts = g.box(false);
         if (m.vault != null) {
             shortcut(R.drawable.ic_restore, tr(R.string.ui_decrypt_selection), 9);
-            g.tint(shortcut(R.drawable.ic_trash, tr(R.string.ui_delete_permanently), 7), Screen.DANGER);
             g.iconAction(shortcuts, R.drawable.ic_info, tr(R.string.ui_info), this::showInfo);
-            controls.addView(shortcuts, -1, g.dp(60));
+            g.tint(shortcut(R.drawable.ic_trash, tr(R.string.ui_delete_permanently), 7), Screen.DANGER);
+            attachShortcuts();
             return;
         }
         boolean local = m.remote == null && !m.trash;
@@ -678,8 +688,18 @@ final class Viewer {
         g.iconAction(shortcuts, R.drawable.ic_info, tr(R.string.ui_info), this::showInfo);
         var remove = shortcut(R.drawable.ic_trash, m.trash ? tr(R.string.ui_delete_permanently) : tr(R.string.ui_delete), m.trash ? 7 : 5);
         if (!local) g.tint(remove, Screen.DANGER);
-        controls.addView(shortcuts, -1, g.dp(60));
+        attachShortcuts();
         updateFavorite();
+    }
+
+    // 按胶囊高度重新居中图标，保留各按钮的整格点击范围。
+    private void attachShortcuts() {
+        int height = g.dp(CONTROL_HEIGHT);
+        for (int i = 0; i < shortcuts.getChildCount(); i++) {
+            g.sizeActionIcon(shortcuts.getChildAt(i), height);
+        }
+        controls.addView(shortcuts, -1, height);
+        resizeControls();
     }
 
     // 快捷入口与更多菜单共用同一套系统确认和结果处理。
@@ -736,10 +756,7 @@ final class Viewer {
 
     void showInfo() {
         if (info != null || (m.uri == null && !m.video())) return;
-        if (!m.video()) {
-            pause();
-            gestures.reset();
-        }
+        if (!m.video()) pause();
         var dialog = g.sheet();
         info = dialog;
         dialog.setOnDismissListener(closed -> {

@@ -7,7 +7,6 @@ import android.text.*;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
-import androidx.recyclerview.widget.RecyclerView;
 
 /** 搜索输入独立于网格适配器，更新结果时不打断输入法组词。 */
 final class SearchField extends LinearLayout {
@@ -77,6 +76,7 @@ final class SearchField extends LinearLayout {
     }
 
     void focus() {
+        if (g.selection.active) g.finishSelection();
         input.requestFocus();
         input.post(() -> {
             if (input.isAttachedToWindow() && input.hasFocus())
@@ -91,30 +91,8 @@ final class SearchField extends LinearLayout {
         }
     }
 
-    // 首页首行留白由网格持有。跟随首项移动，避免为每次滚动重新测量标题。
-    void follow(RecyclerView grid, FrameLayout parent) {
-        var lp = new FrameLayout.LayoutParams(-1, g.dp(ViewModes.ROW_HEIGHT));
-        lp.leftMargin = lp.rightMargin = g.dp(GUTTER);
-        parent.addView(this, lp);
-        grid.setClipToPadding(false);
-        if (android.os.Build.VERSION.SDK_INT < 31)
-            grid.setPadding(grid.getPaddingLeft(), g.dp(ViewModes.ROW_HEIGHT), grid.getPaddingRight(), grid.getPaddingBottom());
-        grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override public void onScrolled(RecyclerView list, int dx, int dy) {
-                align(list);
-            }
-            @Override public void onScrollStateChanged(RecyclerView list, int state) {
-                if (state == RecyclerView.SCROLL_STATE_DRAGGING) dismiss();
-            }
-        });
-        grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> align(grid));
-    }
-
-    void align(RecyclerView list) {
-        var manager = list.getLayoutManager();
-        var first = manager == null ? null : manager.findViewByPosition(0);
-        int offset = first != null ? manager.getDecoratedTop(first) - list.getPaddingTop()
-                : list.getChildCount() == 0 ? 0 : -g.dp(ViewModes.ROW_HEIGHT);
-        setTranslationY(Math.min(0, offset) + list.getTranslationY());
+    // 多选时由整条搜索框接收点击，抬手后再退出，拖动经过输入框不会清空选择。
+    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        return g.selection.active || super.onInterceptTouchEvent(event);
     }
 }

@@ -15,6 +15,10 @@
     <string name="ui_no_browser_found">No browser found</string>
     <string name="ui_libvlc_license">LibVLC license</string>
     <string name="ui_open_source_projects">Open source projects</string>
+    <string name="vault_read_minute">Allow access for 1 minute</string>
+    <string name="vault_read_note">Other apps will be able to read this content freely for 1 minute. Continue?</string>
+    <string name="vault_read_confirm">Confirm</string>
+    <string name="vault_read_ready">Access granted. The copy will be deleted in 1 minute.</string>
     <string name="ui_decrypt_and_restore">Decrypt and restore</string>
     <string name="ui_delete_permanently">Delete permanently</string>
     <string name="ui_restore">Restore</string>
@@ -166,7 +170,7 @@
     <string name="ui_wait_until_space_has_been_freed">Wait until space has been freed</string>
     <string name="ui_sync_both_ways_with">Sync both ways with “</string>
     <string name="ui_skip_files_removed_to_free_up">”. Skip files removed to free up space.</string>
-    <string name="ui_new_albums_go_to_dcim_s">New albums go to DCIM/S Picture with backup on. Albums with backup turned off are skipped.</string>
+    <string name="ui_new_albums_in_pictures">New albums go to Pictures/S Picture with backup on. Albums with backup turned off are skipped.</string>
     <string name="ui_server_files_replace_local_files_with">Server files replace local files with the same name if sizes differ or either copy was edited.</string>
     <string name="ui_local_files_replace_server_files_with">Local files replace server files with the same name if sizes differ or either copy was edited.</string>
     <string name="ui_deleting_a_local_file_can_also">Deleting a local file can also delete its server copy.</string>

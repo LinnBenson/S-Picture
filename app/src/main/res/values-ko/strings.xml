@@ -15,6 +15,10 @@
     <string name="ui_no_browser_found">브라우저를 찾을 수 없습니다</string>
     <string name="ui_libvlc_license">LibVLC 라이선스</string>
     <string name="ui_open_source_projects">사용한 오픈소스</string>
+    <string name="vault_read_minute">1분간 읽기 허용</string>
+    <string name="vault_read_note">1분 동안 다른 앱이 이 콘텐츠를 자유롭게 읽을 수 있습니다. 계속하시겠습니까?</string>
+    <string name="vault_read_confirm">확인</string>
+    <string name="vault_read_ready">읽기를 허용했습니다. 1분 후 사본이 삭제됩니다.</string>
     <string name="ui_decrypt_and_restore">복호화 및 복원</string>
     <string name="ui_delete_permanently">영구 삭제</string>
     <string name="ui_restore">복원</string>
@@ -166,7 +170,7 @@
     <string name="ui_wait_until_space_has_been_freed">공간 확보가 끝날 때까지 기다리세요</string>
     <string name="ui_sync_both_ways_with">양방향 동기화 대상: “</string>
     <string name="ui_skip_files_removed_to_free_up">”. 공간 확보를 위해 지운 파일은 건너뜁니다.</string>
-    <string name="ui_new_albums_go_to_dcim_s">새 앨범은 DCIM/S Picture에 저장하고 자동으로 백업합니다. 백업을 끈 앨범은 건너뜁니다.</string>
+    <string name="ui_new_albums_in_pictures">새 앨범은 Pictures/S Picture에 저장하고 자동으로 백업합니다. 백업을 끈 앨범은 건너뜁니다.</string>
     <string name="ui_server_files_replace_local_files_with">같은 이름의 파일 크기가 다르거나 한쪽에서 수정한 경우 서버 파일로 기기의 원본을 덮어씁니다.</string>
     <string name="ui_local_files_replace_server_files_with">같은 이름의 파일 크기가 다르거나 한쪽에서 수정한 경우 기기 파일을 우선합니다.</string>
     <string name="ui_deleting_a_local_file_can_also">기기에서 삭제하면 서버 사본도 삭제될 수 있습니다.</string>

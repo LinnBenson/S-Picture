@@ -53,7 +53,6 @@ final class DetailLoading {
         // 小窗和详情复用同一个播放键，切换窗口时也要更新转圈颜色。
         int ink = inline && !viewer.floating.active() ? Screen.BLUE : Color.WHITE;
         spinner.setIndeterminateTintList(ColorStateList.valueOf(ink));
-        spinner.setTranslationY(inline ? bar.loadingOffsetY() : 0f);
         if (spinner.getParent() == host) return;
         if (spinner.getParent() instanceof android.view.ViewGroup old) old.removeView(spinner);
         if (bar != null) bar.showLoading(inline);

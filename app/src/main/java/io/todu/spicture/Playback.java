@@ -37,7 +37,7 @@ final class Playback implements SeekController.Output {
     private long lastAdvance, lastBarSeek;
     private final Runnable finishBarSeek = this::finishBarSeek;
     private static final int CLOCK_SP = 11;
-    private int displayedSecond;
+    private int displayedSecond, compactClockWidth;
     private TextView scanLabel, skipLabel;
     private long skippedMillis;
     private boolean skipForward;
@@ -113,6 +113,8 @@ final class Playback implements SeekController.Output {
         zoom.setEnabled(false);
         backward = skipButton(false, seconds);
         forwardButton = skipButton(true, seconds);
+        bindClock(elapsed, backward, false, seconds);
+        bindClock(duration, forwardButton, true, seconds);
         arrange();
         soundState();
     }
@@ -131,6 +133,7 @@ final class Playback implements SeekController.Output {
         forwardButton.setEnabled(true);
         if (viewer.floatingButton != null) viewer.floatingButton.setEnabled(true);
         zoom.setEnabled(true);
+        enableClockActions(!viewer.floating.active());
         video.addOnLayoutChangeListener(videoLayout);
         viewerLayoutChanged();
         refreshDuration();
@@ -153,6 +156,11 @@ final class Playback implements SeekController.Output {
 
     private VideoSkipButton skipButton(boolean forward, int seconds) {
         var button = new VideoSkipButton(g, forward, seconds, () -> skip(forward, seconds));
+        bindScan(button, forward, seconds);
+        return button;
+    }
+
+    private void bindScan(View button, boolean forward, int seconds) {
         button.setOnLongClickListener(v -> {
             // 无障碍长按没有配对的抬手事件，按一次跳转处理。
             if (v.isPressed()) beginScan(forward);
@@ -168,19 +176,48 @@ final class Playback implements SeekController.Output {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) endScan();
             return false;
         });
-        return button;
+    }
+
+    // 主窗口的时间数字兼作跳转键，小窗仍由独立按钮处理。
+    private void bindClock(TextView clock, VideoSkipButton button, boolean forward, int seconds) {
+        g.taps.bind(clock, v -> {
+            if (player != null && !viewer.floating.active()) skip(forward, seconds);
+        });
+        bindScan(clock, forward, seconds);
+        androidx.core.view.ViewCompat.replaceAccessibilityAction(clock,
+                androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
+                button.getContentDescription(), null);
+    }
+
+    private void enableClockActions(boolean enabled) {
+        for (TextView clock : new TextView[] {elapsed, duration}) {
+            clock.setClickable(enabled);
+            clock.setLongClickable(enabled);
+            clock.setFocusable(enabled);
+        }
     }
 
     // 两侧时间等宽，播放键与进度轨道始终对齐。折叠时只改变剩余空间。
     private void arrange() {
-        timeline = g.box(false);
-        elapsed.setGravity(START | CENTER_VERTICAL);
-        duration.setGravity(END | CENTER_VERTICAL);
-        timeline.addView(elapsed);
-        g.flex(timeline, seek);
-        timeline.addView(duration);
+        timeline = new LinearLayout(g) {
+            @Override protected void onMeasure(int width, int height) {
+                // 长视频和大字号下优先留出拖动空间，时间文字随剩余宽度缩放。
+                int space = MeasureSpec.getSize(width) - getPaddingLeft() - getPaddingRight();
+                int clockWidth = viewer.floating.active()
+                        ? Math.min(elapsed.getMaxWidth(), Math.max(0, (space - g.dp(52)) / 2))
+                        : measureCapsule(Math.max(0, space));
+                elapsed.getLayoutParams().width = clockWidth;
+                duration.getLayoutParams().width = clockWidth;
+                super.onMeasure(width, height);
+            }
+        };
+        timeline.setGravity(CENTER_VERTICAL);
 
-        // 中间三键紧靠，左右空白随窗口伸缩，避免展开折叠屏后跳转键离播放键过远。
+        timeline.addView(elapsed, -2, -1);
+        g.flex(timeline, seek);
+        timeline.addView(duration, -2, -1);
+
+        // 小窗保留双排布局，中间三键紧靠，左右留白随窗口伸缩。
         buttons = new LinearLayout(g) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 int available = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
@@ -193,17 +230,37 @@ final class Playback implements SeekController.Output {
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
-        buttons.addView(sound, 0, -1);
-        g.flex(buttons, new Space(g));
-        buttons.addView(backward, 0, -1);
-        buttons.addView(playSlot, 0, -1);
-        buttons.addView(forwardButton, 0, -1);
-        g.flex(buttons, new Space(g));
-        buttons.addView(zoom, 0, -1);
         bindWindow();
     }
 
-    // 两个窗口共用时间轴和操作键，切换时保留进度、缓冲和定位队列。
+    // 窄屏先让时间文字自动缩小，再按剩余宽度同步收窄按钮和进度条。
+    private int measureCapsule(int space) {
+        int size = g.dp(48);
+        int track = g.dp(52);
+        int desired = elapsed.getMaxWidth();
+        int minimum = Math.min(desired, compactClockWidth);
+        int clock = Math.min(desired, Math.max(minimum, (space - 3 * size - track) / 2));
+        clock = Math.min(clock, space / 5);
+        int button = Math.min(size, Math.round((space - 2 * clock) * (float) size / (3 * size + track)));
+        if (playSlot.getLayoutParams().width != button) {
+            playSlot.getLayoutParams().width = button;
+            sound.getLayoutParams().width = button;
+            zoom.getLayoutParams().width = button;
+            insetIcon(toggle, button, 24);
+            insetIcon(sound, button, 22);
+            insetIcon(zoom, button, 20);
+        }
+        return clock;
+    }
+
+    private void insetIcon(View icon, int width, int iconDp) {
+        int side = Math.min(g.dp(iconDp), width * 3 / 5);
+        int x = (width - side) / 2;
+        int y = (g.dp(48) - side) / 2;
+        icon.setPadding(x, y, x, y);
+    }
+
+    // 只迁移现有控件，切换小窗时保留播放位置、缓冲及拖动回调。
     void bindWindow() {
         boolean compact = viewer.floating.active();
         var target = compact ? viewer.floating.window.bar : viewer.controls;
@@ -211,28 +268,12 @@ final class Playback implements SeekController.Output {
         seek.removeCallbacks(tick);
         seek.removeCallbacks(bufferTick);
         clearSkip();
-        if (timeline.getParent() instanceof ViewGroup old) {
-            old.removeView(timeline);
-            old.removeView(buttons);
-        }
-        int size = g.dp(compact ? 42 : 48);
-        zoom.setVisibility(compact ? View.INVISIBLE : View.VISIBLE);
+        detachBars();
         toggle.settle();
         styleControls(compact);
-        g.pad(buttons, compact ? 0 : 6, 0);
-        // 只移动图形和文字，保留两行各 48dp 的触控范围和面板总高度。
-        int shift = compact ? 0 : g.dp(5);
-        elapsed.setTranslationY(shift);
-        duration.setTranslationY(shift);
-        int side = g.dp(compact ? 9 : 12);
-        seek.setPadding(side, 2 * shift, side, 0);
-        insetButton(toggle, compact ? 11 : 10, shift);
-        insetButton(sound, compact ? 11 : 13, shift);
-        insetButton(zoom, 13, shift);
-        backward.setPadding(0, 0, 0, 2 * shift);
-        forwardButton.setPadding(0, 0, 0, 2 * shift);
-        target.addView(timeline, -1, g.dp(compact ? 34 : 48));
-        target.addView(buttons, -1, size);
+        enableClockActions(!compact && player != null);
+        if (compact) bindFloating(target);
+        else bindCapsule(target);
         sizeClocks();
         if (player != null) {
             updateBuffer();
@@ -240,27 +281,58 @@ final class Playback implements SeekController.Output {
         }
     }
 
-    private void insetButton(View button, int insetDp, int shift) {
-        int inset = g.dp(insetDp);
-        button.setPadding(inset, inset - shift, inset, inset + shift);
+    private void detachBars() {
+        if (timeline.getParent() instanceof ViewGroup host) host.removeView(timeline);
+        if (buttons.getParent() instanceof ViewGroup host) host.removeView(buttons);
+        buttons.removeAllViews();
+        timeline.removeView(playSlot);
+        timeline.removeView(sound);
+        timeline.removeView(zoom);
     }
 
-    float loadingOffsetY() {
-        return (toggle.getPaddingTop() - toggle.getPaddingBottom()) / 2f;
+    private void bindCapsule(LinearLayout target) {
+        int size = g.dp(48);
+        zoom.setVisibility(View.VISIBLE);
+        g.pad(toggle, 12, 12);
+        g.pad(sound, 13, 13);
+        g.pad(zoom, 14, 14);
+        g.pad(seek, 7, 0);
+        timeline.addView(playSlot, 0, new LinearLayout.LayoutParams(size, size));
+        timeline.addView(zoom, size, size);
+        timeline.addView(sound, size, size);
+        target.addView(timeline, -1, size);
+    }
+
+    private void bindFloating(LinearLayout target) {
+        zoom.setVisibility(View.INVISIBLE);
+        g.pad(toggle, 11, 11);
+        g.pad(sound, 11, 11);
+        g.pad(seek, 9, 0);
+        buttons.addView(sound, 0, -1);
+        g.flex(buttons, new Space(g));
+        buttons.addView(backward, 0, -1);
+        buttons.addView(playSlot, 0, -1);
+        buttons.addView(forwardButton, 0, -1);
+        g.flex(buttons, new Space(g));
+        buttons.addView(zoom, 0, -1);
+        target.addView(timeline, -1, g.dp(34));
+        target.addView(buttons, -1, g.dp(42));
     }
 
     // 悬浮小窗仍使用深色渐变，返回详情时恢复主题前景。
     private void styleControls(boolean compact) {
         int ink = compact ? Color.WHITE : Screen.INK;
-        toggle.color(g, compact ? Color.WHITE : Screen.BLUE);
+        toggle.color(g, ink);
         g.tint(sound, ink);
         g.tint(zoom, ink);
         backward.color(ink);
         forwardButton.color(ink);
-        elapsed.setTextColor(compact ? ink : Screen.MUTED);
-        duration.setTextColor(compact ? ink : Screen.MUTED);
+        elapsed.setTextColor(ink);
+        duration.setTextColor(ink);
         seek.style(compact);
-        g.pad(timeline, compact ? 8 : 18, 0);
+        elapsed.setGravity(compact ? START | CENTER_VERTICAL : CENTER);
+        duration.setGravity(compact ? END | CENTER_VERTICAL : CENTER);
+        g.pad(timeline, compact ? 8 : 0, 0);
     }
 
     private void sizeClocks() {
@@ -269,7 +341,11 @@ final class Playback implements SeekController.Output {
         paint.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
                 CLOCK_SP, g.getResources().getDisplayMetrics()));
         int width = (int) Math.ceil(paint.measureText(sample)) + g.dp(2);
+        // 按实际时长预留小时位，避免大字号把窄分屏的进度条挤掉。
+        paint.setTextSize(g.dp(9));
+        compactClockWidth = (int) Math.ceil(paint.measureText(sample)) + g.dp(2);
         if (viewer.floating.active()) width = Math.min(width, g.dp(62));
+        else width = Math.max(width, g.dp(38));
         elapsed.setWidth(width);
         duration.setWidth(width);
     }
@@ -292,7 +368,9 @@ final class Playback implements SeekController.Output {
     private TextView clock(int ms) {
         var text = g.label(Media.clock(ms), CLOCK_SP, true);
         text.setMaxLines(1);
-        text.setAutoSizeTextTypeUniformWithConfiguration(9, CLOCK_SP, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        int max = Math.round(text.getTextSize());
+        text.setAutoSizeTextTypeUniformWithConfiguration(Math.min(g.dp(8), max - 1), max, 1,
+                android.util.TypedValue.COMPLEX_UNIT_PX);
         text.setFontFeatureSettings("tnum");
         return text;
     }
@@ -621,9 +699,6 @@ final class Playback implements SeekController.Output {
         seek.removeCallbacks(tick);
         if (player != null) player.onSeek(null);
 
-        if (timeline.getParent() instanceof ViewGroup host) {
-            host.removeView(timeline);
-            host.removeView(buttons);
-        }
+        detachBars();
     }
 }

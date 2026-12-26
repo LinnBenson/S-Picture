@@ -27,7 +27,7 @@ final class RecentPhotos {
 
     // 只复用相同文件版本、相同窗口尺寸的系统解码结果，不延长大图的生命周期。
     void rememberHdr(Media item, int w, int h, Drawable drawable, Bitmap base) {
-        if (item.vault != null || item.trash || item.remote != null || !PhotoHdr.hasHdr(drawable)) return;
+        if (item.privatePreview() || item.trash || item.remote != null || !PhotoHdr.hasHdr(drawable)) return;
         Bitmap image = ((BitmapDrawable) drawable).getBitmap();
         hdrFrames.put(item.contentKey(), new HdrFrame(w, h, new WeakReference<>(image),
                 new WeakReference<>(base)));
@@ -37,7 +37,7 @@ final class RecentPhotos {
     record HdrImage(Bitmap image, Bitmap base) {}
 
     HdrImage hdrImage(Media item, int w, int h) {
-        if (hdrFrames.isEmpty() || item.removed || item.vault != null || item.trash || item.remote != null)
+        if (hdrFrames.isEmpty() || item.removed || item.privatePreview() || item.trash || item.remote != null)
             return null;
         var frame = hdrFrames.get(item.contentKey());
         if (frame == null || frame.width != w || frame.height != h) return null;
@@ -110,7 +110,7 @@ final class RecentPhotos {
     }
 
     void retain(Media item, int w, int h, Drawable drawable) {
-        if (item.vault != null || item.removed || item.trash
+        if (item.privatePreview() || item.removed || item.trash
                 || item.remote != null
                 || !item.mime.equals("image/jpeg")
                 || w <= 0

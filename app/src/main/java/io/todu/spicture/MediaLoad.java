@@ -161,7 +161,7 @@ final class MediaLoad {
                                 () -> {
                                     if (state.getTag() != token || g.isDestroyed()) return;
                                     if (waitForDuration) ready.run();
-                                    if (!m.removed && m.vault == null && !m.trash && m.remote == null && edge <= 512)
+                                    if (!m.removed && !m.privatePreview() && !m.trash && m.remote == null && edge <= 512)
                                         g.recent.keepTile(name(m, edge), original, image.getDrawable(), edge);
                                 });
                     }
@@ -290,7 +290,7 @@ final class MediaLoad {
                         .load(m.uri)
                         .signature(new ObjectKey(m.contentKey()))
                         .diskCacheStrategy(DiskCacheStrategy.NONE)
-                        .skipMemoryCache(m.vault != null || m.trash || m.remote != null)
+                        .skipMemoryCache(m.privatePreview() || m.trash || m.remote != null)
                         .centerInside();
         if ("image/tiff".equals(m.mime)) builder.set(PhotoFormats.MIME, m.mime);
         int w = windowWidth(g), h = windowHeight(g);
@@ -298,7 +298,7 @@ final class MediaLoad {
         if (primary && m.remote != null && previewFile(g, m) == null) builder.disallowHardwareConfig();
         if (w <= 0 || h <= 0) return builder;
         builder.override(w, h);
-        if (m.vault != null || m.trash || m.remote != null || !m.mime.equals("image/jpeg") || (long) w * h > 2600000L)
+        if (m.privatePreview() || m.trash || m.remote != null || !m.mime.equals("image/jpeg") || (long) w * h > 2600000L)
             return builder;
         builder.disallowHardwareConfig();
         if (g.recent.source(m)) return builder;
@@ -321,7 +321,7 @@ final class MediaLoad {
                 .set(PhotoFormats.MIME, item.mime)
                 .signature(new ObjectKey(item.contentKey()))
                 .diskCacheStrategy(DiskCacheStrategy.NONE)
-                .skipMemoryCache(item.vault != null || item.trash || item.remote != null)
+                .skipMemoryCache(item.privatePreview() || item.trash || item.remote != null)
                 .override(720, 960).centerInside().priority(Priority.LOW);
     }
 
@@ -343,7 +343,7 @@ final class MediaLoad {
     }
 
     private static boolean stillPhoto(Media item) {
-        return item != null && item.uri != null && !item.removed && !item.trash && item.vault == null
+        return item != null && item.uri != null && !item.removed && !item.trash && !item.privatePreview()
                 && ("image/jpeg".equals(item.mime) || "image/bmp".equals(item.mime));
     }
 
@@ -418,7 +418,7 @@ final class MediaLoad {
 
     // 打开详情及左右滑动时只查本地缩略图，不抢占当前原图的网络请求。
     static java.io.File previewFile(Gallery g, Media m) {
-        if (m.vault != null) return null;
+        if (m.privatePreview()) return null;
         for (int edge : new int[] {512, 256, 1024}) {
             var file = g.thumbnails.find(name(m, edge), m);
             if (file != null) return file;
@@ -489,7 +489,7 @@ final class MediaLoad {
 
     private static boolean cached(
             Gallery g, Media m, int edge, int displayEdge, ImageView image, boolean cover, Runnable ready, Runnable source) {
-        if (m.vault != null || m.trash) return false;
+        if (m.privatePreview() || m.trash) return false;
         if (m.remote != null && g.net.previews.showRecent(m, image)) {
             ready.run();
             return true;
@@ -533,7 +533,7 @@ final class MediaLoad {
         // 指定时间以绕过系统预制的缩略图，保留 Glide 默认视频解码作为兜底。
         if (m.video()) request.frame(0).set(VideoThumbnail.VIDEO, m)
                 .set(VideoThumbnail.CANCELLED, g.net.previews.session());
-        if (m.vault != null || m.trash || (m.remote != null && m.scope.equals("local")))
+        if (m.privatePreview() || m.trash || (m.remote != null && m.scope.equals("local")))
             return request.skipMemoryCache(true).fitCenter();
         return request.disallowHardwareConfig()
                 .transform(g.thumbnails.writer(m, name(m, edge)).during(g.net.previews.session()))

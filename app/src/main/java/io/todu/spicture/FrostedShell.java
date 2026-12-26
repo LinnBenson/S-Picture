@@ -10,13 +10,12 @@ import androidx.recyclerview.widget.RecyclerView;
 /** 网格延伸到系统栏，刷新容器裁出正常显示区域，栏内只绘制同位置的模糊图层。 */
 final class FrostedShell extends LinearLayout {
     private final Gallery g;
-    private final boolean wide;
-    private static final int FLOAT_HEIGHT = 56, FLOAT_MARGIN = 12;
-    static final int CLEARANCE = FLOAT_HEIGHT + FLOAT_MARGIN + 12;
+    private static final int FLOAT_HEIGHT = 56;
+    static final int CAPSULE_MARGIN = 12;
+    static final int CLEARANCE = FLOAT_HEIGHT + CAPSULE_MARGIN + 12;
     private Band floating, railGlass, labelGlass;
     private final RenderNode tiles = new RenderNode("网格内容");
     private final Band top = new Band("顶部磨砂");
-    private final Band bottom = new Band("底部磨砂");
 
     // 查看页覆盖网格时保留绘制指令，返回和下滑退出直接复用同一层背景。
     private static final class Band {
@@ -32,10 +31,14 @@ final class FrostedShell extends LinearLayout {
     FrostedShell(Gallery g) {
         super(g);
         this.g = g;
-        wide = g.wide();
         setOrientation(VERTICAL);
         setGravity(android.view.Gravity.CENTER_VERTICAL);
         scale = sampleScale(g);
+    }
+
+    // 导航和照片工具条共用按钮中心间距，胶囊两端各留一个页面边距。
+    static int capsuleWidth(int count) {
+        return 2 * Screen.GUTTER + 60 * count;
     }
 
     // 悬浮层是内容的同级视图，取样不会包含导航自身，切页时图标也不随正文移动。
@@ -65,11 +68,10 @@ final class FrostedShell extends LinearLayout {
         panel.setForeground(border);
         panel.setClickable(true);
         panel.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        rail.setBackground(null);
         panel.addView(rail, -1, -1);
-        var params = new FrameLayout.LayoutParams(g.dp(212), g.dp(FLOAT_HEIGHT),
+        var params = new FrameLayout.LayoutParams(g.dp(capsuleWidth(3)), g.dp(FLOAT_HEIGHT),
                 android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
-        params.bottomMargin = g.dp(FLOAT_MARGIN);
+        params.bottomMargin = g.dp(CAPSULE_MARGIN);
         g.root.addView(panel, params);
         return panel;
     }
@@ -110,7 +112,8 @@ final class FrostedShell extends LinearLayout {
     private int header;
     private View navigation;
     private LinearLayout headings;
-    private boolean recent, fullscreen;
+    private boolean fullscreen;
+    private int rowHeight;
 
     // 收起前确定滚动终点，避免惯性滚动已经到底后再改变列表长度。
     void fullscreen(boolean enabled) {
@@ -119,7 +122,7 @@ final class FrostedShell extends LinearLayout {
         requestLayout();
     }
 
-    // 网格和两条磨砂背景共用同一份绘制指令，保留缩略图淡入、圆角和透明底。
+    // 网格、顶部磨砂和悬浮胶囊共用同一份绘制指令，保留缩略图淡入、圆角和透明底。
     RecyclerView createGrid() {
         if (Build.VERSION.SDK_INT < 31) return new RecyclerView(g);
         return new RecyclerView(g) {
@@ -148,12 +151,9 @@ final class FrostedShell extends LinearLayout {
     void watch(RecyclerView list, LinearLayout body, View nav) {
         if (Build.VERSION.SDK_INT < 31) return;
         grid = list;
-        recent = g.search.homeField();
+        rowHeight = list.getParent() instanceof PullRefresh pull ? pull.rowHeight() : 0;
         headings = body;
         navigation = nav;
-        if (!wide && nav != null) {
-            nav.setBackground(null);
-        }
         list.setClipToPadding(false);
         // 根容器缓存了磨砂裁剪区域，视口重新布局后需同步更新，滚动时无需重录。
         View viewport = (View) list.getParent();
@@ -176,10 +176,10 @@ final class FrostedShell extends LinearLayout {
         }
         int above = header + g.root.getPaddingTop();
         boolean showNav = navigation != null && navigation.getVisibility() == VISIBLE;
-        int below = g.root.getPaddingBottom() + (showNav && !wide ? navigation.getLayoutParams().height : 0);
+        int below = g.root.getPaddingBottom();
         // 只给列表末尾留出导航高度，滚动时内容仍铺到手势区。
-        int inset = above + (recent ? g.dp(ViewModes.ROW_HEIGHT) : 0);
-        int padding = below + (showNav && floating != null ? g.dp(CLEARANCE) : 0);
+        int inset = above + rowHeight;
+        int padding = below + (showNav ? g.dp(CLEARANCE) : 0);
         var params = (MarginLayoutParams) grid.getLayoutParams();
         // 上下栏移出时视口同步扩大，抵消外层位移以保持网格尺寸不变。
         var outer = (MarginLayoutParams) getLayoutParams();
@@ -213,14 +213,35 @@ final class FrostedShell extends LinearLayout {
         // 避免根容器把某一帧的临时位移保留到动画结束后。
         int x = getLeft() + body.getLeft() + viewport.getLeft();
         int y = getTop() + body.getTop() + viewport.getTop();
-        int edge = y + viewport.getHeight();
-        int left = wide ? x : 0;
         // 下拉刷新只移动网格内容，不移动上下栏。
         int sourceX = x + Math.round(list.getX());
         int sourceY = y + Math.round(list.getY());
-        int width = g.root.getWidth() - left;
-        drawBand(canvas, top, left, 0, y, width, sourceX, sourceY);
-        drawBand(canvas, bottom, left, edge, g.root.getHeight(), width, sourceX, sourceY);
+        int width = g.root.getWidth() - x;
+        drawBand(canvas, top, x, 0, y, width, sourceX, sourceY);
+        drawGestureArea(canvas, false);
+    }
+
+    // 手势区在正文裁剪范围外。切页时旧页移动外壳，新页移动正文，两者分别跟随各自的动画。
+    void drawGestureArea(Canvas canvas, boolean exiting) {
+        if (!canvas.isHardwareAccelerated() || getHeight() == 0) return;
+        View body = getChildAt(0);
+        if (body == null) return;
+        int edge = getBottom();
+        int bottom = g.root.getHeight();
+        if (edge >= bottom) return;
+        float left = getX() + body.getX();
+        int alpha = Math.round(255 * getAlpha() * body.getAlpha());
+        if (alpha == 0) return;
+        int save = canvas.save();
+        canvas.clipRect(left, edge, left + body.getWidth(), bottom);
+        if (alpha < 255) canvas.saveLayerAlpha(left, edge, left + body.getWidth(), bottom, alpha);
+        if (exiting) canvas.drawColor(Screen.BG);
+        if (grid != null && grid.getParent() instanceof View viewport && grid.isShown()) {
+            canvas.translate(left + viewport.getX() + grid.getX(),
+                    getY() + body.getY() + viewport.getY() + grid.getY());
+            canvas.drawRenderNode(tiles);
+        }
+        canvas.restoreToCount(save);
     }
 
     // 装饰层在网格录制结束后绘制，直接取样原网格，不把索引本身录进模糊背景。
@@ -244,10 +265,8 @@ final class FrostedShell extends LinearLayout {
         canvas.drawColor(Screen.BG);
         if (canvas.isHardwareAccelerated()) {
             // 只在栏的位置和尺寸变化时重录取样区域，滚动和图片更新由网格节点同步。
-            // 内屏底边只有很窄的手势栏，向上多取一个模糊半径，避免仅采到卡片间隙。
-            int bleed = band == bottom && wide ? scale * 4 : 0;
             int x = sourceX - left;
-            int y = sourceY - start + bleed;
+            int y = sourceY - start;
             var node = band.node;
             if (!node.hasDisplayList() || band.x != x || band.y != y
                     || band.width != width || band.height != height) {
@@ -255,7 +274,7 @@ final class FrostedShell extends LinearLayout {
                 band.y = y;
                 band.width = width;
                 band.height = height;
-                node.setPosition(0, 0, (width + scale - 1) / scale, (height + bleed + scale - 1) / scale);
+                node.setPosition(0, 0, (width + scale - 1) / scale, (height + scale - 1) / scale);
                 var layer = node.beginRecording();
                 layer.drawColor(Screen.BG);
                 layer.scale(1f / scale, 1f / scale);
@@ -264,7 +283,6 @@ final class FrostedShell extends LinearLayout {
                 node.endRecording();
             }
             int state = canvas.save();
-            canvas.translate(0, -bleed);
             canvas.scale(scale, scale);
             canvas.drawRenderNode(node);
             canvas.restoreToCount(state);
