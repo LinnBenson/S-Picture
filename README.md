@@ -1,5 +1,7 @@
 <h1 align="center">S Picture</h1>
 
+<p align="center"><b>简体中文</b> · <a href="readme/README.en.md">English</a></p>
+
 <p align="center">
   <b>把手机与家中的照片，装进同一个清爽的瀑布流相册</b><br>
   浏览本机影像 · 直连家庭 NAS · 无感自动备份 · 隐私加密保护
