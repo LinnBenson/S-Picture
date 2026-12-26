@@ -321,7 +321,7 @@ final class Viewer {
         int side = Math.max(safe.left, safe.right);
         int inset = g.dp(Screen.GUTTER - 8) + side;
         top.setPadding(inset, safe.top, inset, 0);
-        barHeight(top, g.dp(56) + safe.top);
+        barHeight(top, g.dp(Screen.PAGE_HEADER) + safe.top);
         // 视频面板在安全区内居中，宽屏与应用内弹出面板共用宽度上限。
         int gutter = g.dp(Screen.GUTTER - 8);
         if (m.video()) gutter = Math.max(g.dp(12), (measuredWidth - safe.left - safe.right - g.dp(Screen.PANEL_WIDTH)) / 2);
@@ -534,26 +534,32 @@ final class Viewer {
         positionLiveBadge();
     }
 
+    // 首帧和后续布局都只避开屏幕缺口，状态栏延迟退出时图标保持原位。
+    private boolean updateLiveBadgeMargins(FrameLayout.LayoutParams params, WindowInsets insets) {
+        if (insets == null) return false;
+        var safe = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+        int topInset = Math.max(0, safe.top - g.dp(10));
+        int rightInset = Math.max(0, safe.right - g.dp(10));
+        if (params.topMargin == topInset && params.rightMargin == rightInset) return false;
+        params.topMargin = topInset;
+        params.rightMargin = rightInset;
+        return true;
+    }
+
     // 复用同一个实况按钮，切换工具栏时保留按住播放和松手停止的行为。
     private void positionLiveBadge() {
         if (liveBadge == null || liveBadge.getVisibility() != View.VISIBLE) return;
         if (dark && liveBadge.getParent() == top) {
             top.removeView(liveBadge);
-            // 可见圆底缩至 28dp，外层仍保留 48dp 的按压区域。
+            // 可见圆底缩至 24dp，外层仍保留 48dp 的按压区域。
             liveBadge.setBackground(new android.graphics.drawable.InsetDrawable(
-                    g.shape(0x80000000, 14), g.dp(10)));
-            g.pad(liveBadge, 15, 15);
+                    g.shape(0x80000000, 12), g.dp(12)));
+            g.pad(liveBadge, 17, 17);
             g.tint(liveBadge, Color.WHITE);
             var params = new FrameLayout.LayoutParams(g.dp(48), g.dp(48), TOP | RIGHT);
+            updateLiveBadgeMargins(params, layer.getRootWindowInsets());
             liveBadge.setOnApplyWindowInsetsListener((view, insets) -> {
-                var safe = insets.getInsetsIgnoringVisibility(
-                        WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars());
-                // 圆底自带 10dp 留白，抵消其中 8dp，保留安全区外的 2dp 间隔。
-                int inset = Math.max(0, Math.max(safe.top, safe.right) - g.dp(8));
-                if (params.topMargin != inset || params.rightMargin != inset) {
-                    params.topMargin = params.rightMargin = inset;
-                    view.setLayoutParams(params);
-                }
+                if (updateLiveBadgeMargins(params, insets)) view.setLayoutParams(params);
                 return insets;
             });
             layer.addView(liveBadge, params);
@@ -640,7 +646,7 @@ final class Viewer {
         if (m.video())
             top.addView(g.button(R.drawable.ic_info, tr(R.string.ui_info), this::showInfo), g.dp(48), g.dp(48));
         top.addView(g.button(R.drawable.ic_more, tr(R.string.ui_more), this::more), g.dp(48), g.dp(48));
-        layer.addView(top, new FrameLayout.LayoutParams(-1, g.dp(56), TOP));
+        layer.addView(top, new FrameLayout.LayoutParams(-1, g.dp(Screen.PAGE_HEADER), TOP));
         controls = stage.bar(false);
         controls.setGravity(CENTER);
 

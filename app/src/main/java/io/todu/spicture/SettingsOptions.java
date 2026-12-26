@@ -98,6 +98,7 @@ final class SettingsOptions {
                     value.setText(labels[index]);
                 }));
         previewThreads(card);
+        toggle(card, tr(R.string.ui_fullscreen_browsing), FullscreenBrowse.KEY, false);
         var video = card(block);
         var transfer = card(block);
         for (var setting : NetworkConcurrency.values()) {

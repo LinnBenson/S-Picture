@@ -680,6 +680,7 @@
     <string name="ui_seek">快进快退</string>
     <string name="ui_swipe_left_or_right">左右滑动</string>
     <string name="ui_thumbnail_threads">缩略图并发数</string>
+    <string name="ui_fullscreen_browsing">瀑布流全屏浏览</string>
     <string name="ui_custom_value">自定义 · %1$s</string>
     <string name="ui_custom_option">自定义</string>
     <string name="ui_seconds_label">（秒）</string>

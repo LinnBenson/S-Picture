@@ -34,7 +34,7 @@ public class Gallery extends Screen {
     private boolean started;
 
     View backPage() {
-        if (search.active()) return null;
+        if (search.active() || fullscreen != null && fullscreen.isHidden()) return null;
         if (settingsVisible) return settingsPage == null ? null : settingsPage.backPane();
         return album != null || inMore || tab ? listBody : null;
     }
@@ -66,6 +66,7 @@ public class Gallery extends Screen {
     int level, epoch;
     int previousView, previousLevel = -1;
     RecyclerView grid;
+    private FullscreenBrowse fullscreen;
     final RecentPhotos recent = new RecentPhotos(this);
     final ThumbnailStore thumbnails = new ThumbnailStore(this);
     final LibraryUpdates updates = new LibraryUpdates(this);
@@ -122,6 +123,7 @@ public class Gallery extends Screen {
     // 搜索时键盘占用导航区域。多选有独立操作栏，退出输入法不能提前恢复导航。
     @Override void keyboardChanged(boolean visible) {
         keyboardVisible = visible;
+        if (visible && fullscreen != null) fullscreen.show();
         if (visible && listNavigation != null && !selection.active && search.active()) {
             hiddenSearchNav = listNavigation;
             hiddenSearchNav.setVisibility(View.GONE);
@@ -419,6 +421,7 @@ public class Gallery extends Screen {
     // Android 13 起在 onCreate 注册系统返回回调，旧版系统仍使用此入口。
     @android.annotation.SuppressLint("GestureBackNavigation")
     public void onBackPressed() {
+        if (fullscreen != null && fullscreen.show()) return;
         if (settingsVisible) {
             if (settingsPage != null && settingsPage.back()) return;
             settingsVisible = false;
@@ -486,6 +489,13 @@ public class Gallery extends Screen {
             });
         }
     };
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        // 从后台回到前台不会重新创建界面。只刷新新连接的选择，保留正在浏览的会话。
+        if (!(this instanceof ShareReceiver)) AddressRoutes.start(this, false);
+    }
 
     @Override
     protected void onStart() {
@@ -1022,6 +1032,7 @@ public class Gallery extends Screen {
                 entries.stream().map(Entry::name).toArray(String[]::new),
                 i -> menuDrawable(entries.get(i).icon()),
                 subfolders, remote && !inside ? 1 : 0, removeNetwork,
+                remote && !inside ? i -> i == editNetwork ? AddressList.cachedAddress(this, key) : null : null,
                 index -> {
                     if (index == shareCode) {
                         albumQr.share(key);
@@ -1174,7 +1185,7 @@ public class Gallery extends Screen {
         String heading = album != null ? title(album) : inMore ? tr(R.string.ui_more) : tab ? tr(R.string.ui_albums_tab) : "S Picture";
         if (net.folders.inside()) heading = AlbumFolders.name(net.folders.path());
         LinearLayout top = scrollableHeader(heading, home ? null : this::onBackPressed, this::scrollCurrentToTop);
-        body.addView(top, -1, dp(home ? PAGE_HEADER : 56));
+        body.addView(top, -1, dp(PAGE_HEADER));
         if (inMore && album == null) {
             search.action(body, top);
             return;
@@ -1225,6 +1236,7 @@ public class Gallery extends Screen {
     }
 
     void beginSelection(int index) {
+        if (fullscreen != null) fullscreen.reset();
         search.selecting(true);
         Media item = photos.get(index);
         boolean select = !selection.contains(item);
@@ -1301,6 +1313,10 @@ public class Gallery extends Screen {
     }
 
     void render() {
+        if (fullscreen != null) {
+            fullscreen.reset();
+            fullscreen = null;
+        }
         resetBackMotion();
         dragSelection.stop();
         View previousBody = listBody;
@@ -1423,6 +1439,9 @@ public class Gallery extends Screen {
         Tiles tiles = new Tiles(this);
         boolean drillDown = anchor >= 0;
         tiles.attach(grid);
+        if (tiles.water && shell instanceof FrostedShell glass && content != grid
+                && prefs.getBoolean(FullscreenBrowse.KEY, false))
+            fullscreen = new FullscreenBrowse(this, glass, listNavigation);
         if (content instanceof FrameLayout frame) search.attach(frame, tiles);
         if (keyboardVisible) keyboardChanged(true);
         resumeLibrary();
@@ -1503,6 +1522,7 @@ public class Gallery extends Screen {
     }
 
     void open(int index) {
+        if (fullscreen != null) fullscreen.reset();
         search.dismiss();
         viewer = new Viewer(this, index);
         updatePreviewVisibility();

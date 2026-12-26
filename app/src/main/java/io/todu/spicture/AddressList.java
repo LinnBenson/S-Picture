@@ -28,6 +28,18 @@ final class AddressList {
         title = net.link(parent, tr(R.string.ui_manage_addresses), R.drawable.ic_chevron, this::show);
     }
 
+    static String cachedAddress(Gallery g, String key) {
+        // 验证通过后相册仍处于加锁状态，只在受保护的菜单中显示地址。
+        if (g.security.locked(key) && !g.security.protectedPrompt) return null;
+        try {
+            var endpoints = read(new JSONArray(g.prefs.getString(key, "")));
+            var current = AddressRoutes.cached(endpoints);
+            return current == null ? null : hostPort(current);
+        } catch (org.json.JSONException | IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     static List<Endpoint> read(JSONArray config) {
         boolean ssh = config.optBoolean(0);
         Endpoint first = Endpoint.saved(config.optString(1), ssh);
@@ -188,10 +200,13 @@ final class AddressList {
         }
     }
 
-    private void addAddress(LinearLayout row, Endpoint item) {
-        // 主机和端口共用一行，中间省略时保留末尾端口。IPv6 地址用方括号分隔。
+    private static String hostPort(Endpoint item) {
         String host = item.host().contains(":") ? "[" + item.host() + "]" : item.host();
-        var name = g.label(host + ":" + item.port(), 16, false);
+        return host + ":" + item.port();
+    }
+
+    private void addAddress(LinearLayout row, Endpoint item) {
+        var name = g.label(hostPort(item), 16, false);
         name.setSingleLine();
         name.setTextDirection(View.TEXT_DIRECTION_LTR);
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);

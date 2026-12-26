@@ -45,7 +45,7 @@ final class FrostedShell extends LinearLayout {
                 if (floating != null && canvas.isHardwareAccelerated()) {
                     // 胶囊和页面同属根容器。按布局位置取样，避免把横滑首帧的屏外偏移缓存到磨砂层。
                     int x = FrostedShell.this.getLeft() - getLeft();
-                    int y = FrostedShell.this.getTop() - getTop();
+                    int y = FrostedShell.this.getTop() - Math.round(getY());
                     if (grid != null) {
                         View viewport = (View) grid.getParent();
                         View body = (View) viewport.getParent();
@@ -109,8 +109,15 @@ final class FrostedShell extends LinearLayout {
     private RecyclerView grid;
     private int header;
     private View navigation;
-    private boolean recent;
     private LinearLayout headings;
+    private boolean recent, fullscreen;
+
+    // 收起前确定滚动终点，避免惯性滚动已经到底后再改变列表长度。
+    void fullscreen(boolean enabled) {
+        if (fullscreen == enabled) return;
+        fullscreen = enabled;
+        requestLayout();
+    }
 
     // 网格和两条磨砂背景共用同一份绘制指令，保留缩略图淡入、圆角和透明底。
     RecyclerView createGrid() {
@@ -171,12 +178,16 @@ final class FrostedShell extends LinearLayout {
         boolean showNav = navigation != null && navigation.getVisibility() == VISIBLE;
         int below = g.root.getPaddingBottom() + (showNav && !wide ? navigation.getLayoutParams().height : 0);
         // 只给列表末尾留出导航高度，滚动时内容仍铺到手势区。
-        int inset = above + (recent ? g.dp(ViewModes.CONTROL_HEIGHT) : 0);
+        int inset = above + (recent ? g.dp(ViewModes.ROW_HEIGHT) : 0);
         int padding = below + (showNav && floating != null ? g.dp(CLEARANCE) : 0);
-        if (grid.getPaddingTop() == inset && grid.getPaddingBottom() == padding) return;
         var params = (MarginLayoutParams) grid.getLayoutParams();
-        params.topMargin = -above;
-        params.bottomMargin = -below;
+        // 上下栏移出时视口同步扩大，抵消外层位移以保持网格尺寸不变。
+        var outer = (MarginLayoutParams) getLayoutParams();
+        // 全屏时末尾与两侧等宽，卡片自身的内边距已在各方向统一。
+        if (fullscreen) padding = grid.getPaddingLeft();
+        params.topMargin = -above - outer.topMargin;
+        params.bottomMargin = -below - outer.bottomMargin;
+        if (grid.getPaddingTop() == inset && grid.getPaddingBottom() == padding) return;
         // 搜索栏展开和收起时，列起点仍是旧坐标。只在顶部平移已有卡片，避免重绑缩略图。
         int delta = inset - grid.getPaddingTop();
         if (delta != 0 && grid.getChildCount() > 0
@@ -213,11 +224,12 @@ final class FrostedShell extends LinearLayout {
     }
 
     // 装饰层在网格录制结束后绘制，直接取样原网格，不把索引本身录进模糊背景。
-    boolean drawIndex(Canvas canvas, RecyclerView source, boolean label, int left, int top, int right, int bottom) {
+    boolean drawIndex(Canvas canvas, RecyclerView source, boolean label, int left, int top, int right, int bottom,
+                      int originY) {
         if (source != grid || !canvas.isHardwareAccelerated() || !tiles.hasDisplayList()) return false;
         if (label && labelGlass == null) labelGlass = new Band("索引浮签");
         if (!label && railGlass == null) railGlass = new Band("滚动索引");
-        drawBand(canvas, label ? labelGlass : railGlass, left, top, bottom, right - left, 0, -grid.getPaddingTop());
+        drawBand(canvas, label ? labelGlass : railGlass, left, top, bottom, right - left, 0, -originY);
         return true;
     }
 

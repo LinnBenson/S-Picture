@@ -49,8 +49,29 @@ final class AddressRoutes {
                 context.getSharedPreferences("networkRoutes", Context.MODE_PRIVATE)));
     }
 
+    // 菜单只读本轮快照，不能在主线程等待 DNS 或端口探测。
+    static Endpoint cached(List<Endpoint> list) {
+        Route route = routes.get(list);
+        return route != null && route.checked == launch ? route.selected : null;
+    }
+
     static void forget(List<Endpoint> list) {
         routes.remove(list);
+    }
+
+    // 保存新顺序时，即使以前用过同一排列，也从新首项开始检查。旧会话继续持有原路由。
+    static void reordered(Gallery g, List<Endpoint> previous, List<Endpoint> list) {
+        forget(previous);
+        if (list.size() < 2) return;
+        forget(list);
+        g.io.execute(() -> {
+            Route next = route(g, list);
+            try {
+                next.refreshOrder();
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     // 同组相册和备份共享一次选址。只锁当前地址组，其他相册和主线程无需等待。
@@ -58,8 +79,9 @@ final class AddressRoutes {
         private final List<Endpoint> list;
         private final SharedPreferences history;
         private final String slot;
-        private int checked = -1;
-        private Endpoint selected;
+        private volatile int checked = -1;
+        private volatile Endpoint selected;
+        private Endpoint disconnected;
         private long retryAfter;
 
         Route(List<Endpoint> list, SharedPreferences history) {
@@ -69,6 +91,13 @@ final class AddressRoutes {
             slot = "root:" + ThumbnailStore.hash(list.toString());
         }
 
+        private synchronized void refreshOrder() throws InterruptedException {
+            // 若打开相册的请求已抢先完成选址，保留它写入的成功记录。
+            if (checked != -1) return;
+            history.edit().remove(slot).apply();
+            select(Set.of(), false);
+        }
+
         // 端口可达不代表能登录。只有实际读到根目录后才更新后台首选地址。
         synchronized void succeeded(Endpoint address) {
             int index = list.indexOf(address);
@@ -76,40 +105,51 @@ final class AddressRoutes {
                 history.edit().putInt(slot, index).apply();
         }
 
-        Endpoint select(Set<Endpoint> failed, boolean backup) throws InterruptedException {
-            // 有成功记录时直接建立备份连接，不必等待前台的优先级预检查。
-            if (backup && failed.isEmpty()) {
+        synchronized Endpoint select(Set<Endpoint> failed, boolean backup) throws InterruptedException {
+            int round = launch;
+            // 只有后台任务单独拉起进程时才用历史地址。主界面启动后所有新连接共享本轮结果。
+            if (round == 0 && backup && failed.isEmpty() && checked != round) {
                 int index = history.getInt(slot, -1);
-                if (index >= 0 && index < list.size()) return list.get(index);
+                if (index >= 0 && index < list.size()) {
+                    checked = round;
+                    return selected = list.get(index);
+                }
             }
-            return preferred(failed);
-        }
-
-        private synchronized Endpoint preferred(Set<Endpoint> failed) throws InterruptedException {
-            if (checked == launch) {
+            if (checked == round) {
                 if (selected != null && !failed.contains(selected)) return selected;
                 // 同时到达的相册与备份请求也共享本轮全部不可达的结果。
                 if (selected == null && failed.isEmpty() && SystemClock.elapsedRealtime() < retryAfter)
                     return null;
             }
-            for (var next : list) {
+            // 传输中断后，旧端口可能仍能握手。下次连接先检查其余地址，全部不可达再重试旧端口。
+            List<Endpoint> candidates = list;
+            if (checked == round && failed.isEmpty() && disconnected != null) {
+                candidates = new ArrayList<>(list);
+                candidates.remove(disconnected);
+                candidates.add(disconnected);
+            }
+            Endpoint result = null;
+            for (var next : candidates) {
                 if (failed.contains(next)) continue;
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 if (INSTANCE.new Scan(List.of(next)).available(0)) {
-                    // 已实际连接失败的地址也算检查过，启动与故障切换重叠时不再重复探测。
-                    checked = launch;
-                    retryAfter = 0;
-                    return selected = next;
+                    result = next;
+                    break;
                 }
             }
-            checked = launch;
-            selected = null;
-            retryAfter = SystemClock.elapsedRealtime() + SCAN_MS;
-            return null;
+            disconnected = null;
+            retryAfter = result == null ? SystemClock.elapsedRealtime() + SCAN_MS : 0;
+            selected = result;
+            // 探测期间可能已重新进入前台，旧结果不能冒充新一轮检查。
+            checked = round;
+            return result;
         }
 
         synchronized void failed(Endpoint address) {
-            if (address.equals(selected)) selected = null;
+            if (address.equals(selected)) {
+                disconnected = address;
+                selected = null;
+            }
             int index = history.getInt(slot, -1);
             if (index >= 0 && index < list.size() && address.equals(list.get(index)))
                 history.edit().remove(slot).apply();

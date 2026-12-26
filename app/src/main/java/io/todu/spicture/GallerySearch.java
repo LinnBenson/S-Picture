@@ -33,6 +33,13 @@ final class GallerySearch {
         return !g.tab && g.flow && action == null && !g.selection.active;
     }
 
+    // 只计算与网格同层的首页搜索框，标题栏内的搜索框不占用索引区域。
+    int visibleHomeHeight(View grid) {
+        if (field == null || field.getParent() != grid.getParent() || field.getVisibility() != View.VISIBLE)
+            return 0;
+        return Math.max(0, Math.round(field.getY()) + field.getHeight());
+    }
+
     boolean filtering() {
         return !query.isEmpty();
     }
@@ -139,7 +146,7 @@ final class GallerySearch {
             }
         } else {
             g.tint(action, Screen.BLUE);
-            slot.getLayoutParams().height = g.dp(ViewModes.CONTROL_HEIGHT);
+            slot.getLayoutParams().height = g.dp(ViewModes.ROW_HEIGHT);
             if (animate) {
                 field.setAlpha(0);
                 field.setTranslationY(-g.dp(7));
@@ -172,7 +179,7 @@ final class GallerySearch {
                 field.focus();
             });
             var params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
-            if (homeField()) params.topMargin = g.dp(ViewModes.CONTROL_HEIGHT);
+            if (homeField()) params.topMargin = g.dp(ViewModes.ROW_HEIGHT);
             parent.addView(empty, params);
         }
         empty.reveal();

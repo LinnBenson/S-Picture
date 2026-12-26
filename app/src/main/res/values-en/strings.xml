@@ -680,6 +680,7 @@
     <string name="ui_seek">Seek</string>
     <string name="ui_swipe_left_or_right">Swipe left or right</string>
     <string name="ui_thumbnail_threads">Thumbnail threads</string>
+    <string name="ui_fullscreen_browsing">Full-screen waterfall view</string>
     <string name="ui_custom_value">Custom · %1$s</string>
     <string name="ui_custom_option">Custom</string>
     <string name="ui_seconds_label">" (seconds)"</string>

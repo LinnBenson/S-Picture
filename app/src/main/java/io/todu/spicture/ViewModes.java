@@ -13,6 +13,9 @@ final class ViewModes extends LinearLayout {
     static final int CONTROL_HEIGHT = 48;
     static final int CONTROL_GAP = 8;
     private static final int TRACK_INSET = 6;
+    // 单独成行时只收紧上沿，轨道高度和下方留白保持不变。
+    static final int ROW_TRIM = 4;
+    static final int ROW_HEIGHT = CONTROL_HEIGHT - ROW_TRIM;
     private final Gallery g;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int selected;
@@ -25,6 +28,7 @@ final class ViewModes extends LinearLayout {
         this.g = g;
         this.selected = selected;
         this.fullWidth = fullWidth;
+        if (fullWidth) setPadding(0, 0, 0, g.dp(ROW_TRIM));
         position = from;
         setWillNotDraw(false);
         if (from != selected) {
@@ -83,7 +87,7 @@ final class ViewModes extends LinearLayout {
             lp.setMarginEnd(g.dp(CONTROL_GAP));
             title.addView(dates, 1, lp);
         } else {
-            var lp = new LinearLayout.LayoutParams(-1, g.dp(CONTROL_HEIGHT));
+            var lp = new LinearLayout.LayoutParams(-1, g.dp(ROW_HEIGHT));
             lp.setMargins(g.dp(Screen.GUTTER), 0, g.dp(Screen.GUTTER), 0);
             body.addView(dates, lp);
         }
@@ -116,11 +120,15 @@ final class ViewModes extends LinearLayout {
         return controlBackground(g, false);
     }
 
+    private static int trackTop(Gallery g, boolean fullWidth) {
+        return g.dp(fullWidth ? TRACK_INSET - ROW_TRIM : TRACK_INSET);
+    }
+
     static android.graphics.drawable.Drawable controlBackground(Gallery g, boolean fullWidth) {
         int inset = g.dp(TRACK_INSET);
         var track = g.shape(trackColor(), 0);
         track.setCornerRadius(fullWidth ? g.dp(Tiles.TILE_RADIUS) : (g.dp(CONTROL_HEIGHT) - 2f * inset) / 2);
-        return new android.graphics.drawable.InsetDrawable(track, 0, inset, 0, inset);
+        return new android.graphics.drawable.InsetDrawable(track, 0, trackTop(g, fullWidth), 0, inset);
     }
 
     static void styleSearch(Gallery g, ImageView button) {
@@ -137,11 +145,12 @@ final class ViewModes extends LinearLayout {
                 ? getChildCount() - 1 - position : position) * step;
         // 复用标题栏已有的磨砂底色，轨道只做半透明叠色。
         int inset = g.dp(TRACK_INSET), gap = g.dp(3);
+        int top = trackTop(g, fullWidth);
         float radius = fullWidth ? g.dp(Tiles.TILE_RADIUS) : (getHeight() - 2f * inset) / 2;
         paint.setColor(trackColor());
-        c.drawRoundRect(0, inset, getWidth(), getHeight() - inset, radius, radius, paint);
+        c.drawRoundRect(0, top, getWidth(), getHeight() - inset, radius, radius, paint);
         paint.setColor(AppTheme.color(0xdfffffff, 0xdf283645));
-        c.drawRoundRect(x + gap, inset + gap, x + step - gap, getHeight() - inset - gap,
+        c.drawRoundRect(x + gap, top + gap, x + step - gap, getHeight() - inset - gap,
                 radius - gap, radius - gap, paint);
     }
 }

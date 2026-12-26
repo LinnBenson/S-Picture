@@ -680,6 +680,7 @@
     <string name="ui_seek">빨리 감기 및 되감기</string>
     <string name="ui_swipe_left_or_right">좌우로 밀기</string>
     <string name="ui_thumbnail_threads">썸네일 동시 처리 수</string>
+    <string name="ui_fullscreen_browsing">폭포형 보기 전체 화면</string>
     <string name="ui_custom_value">사용자 지정 · %1$s</string>
     <string name="ui_custom_option">사용자 지정</string>
     <string name="ui_seconds_label">" (초)"</string>

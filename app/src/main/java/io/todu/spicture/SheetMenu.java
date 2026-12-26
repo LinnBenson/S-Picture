@@ -31,6 +31,26 @@ final class SheetMenu {
         return item;
     }
 
+    // 标题保留操作名称，较长的主机名从中间省略，端口仍可见。
+    static LinearLayout valueRow(Screen screen, String name, Drawable icon, String value) {
+        var row = screen.box(false);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        screen.styleMenuItem(row);
+        var title = screen.label(name, Screen.BODY, false);
+        screen.menuIcon(title, icon, false);
+        title.setMaxWidth(screen.dp(176));
+        row.addView(title, -2, -2);
+        var tail = screen.label(value, 14, false);
+        tail.setTextColor(Screen.MUTED);
+        tail.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        tail.setSingleLine();
+        tail.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        var params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMarginStart(screen.dp(10));
+        row.addView(tail, params);
+        return row;
+    }
+
     static void detail(Screen screen, LinearLayout group, int icon, String text) {
         var line = screen.label(text, 15, false);
         line.setLineSpacing(screen.dp(3), 1);

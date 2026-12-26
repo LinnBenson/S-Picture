@@ -680,6 +680,7 @@
     <string name="ui_seek">早送り・巻き戻し</string>
     <string name="ui_swipe_left_or_right">左右にスワイプ</string>
     <string name="ui_thumbnail_threads">サムネイル生成の並列数</string>
+    <string name="ui_fullscreen_browsing">タイル表示を全画面で閲覧</string>
     <string name="ui_custom_value">カスタム · %1$s</string>
     <string name="ui_custom_option">カスタム</string>
     <string name="ui_seconds_label">（秒）</string>

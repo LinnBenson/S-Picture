@@ -245,10 +245,14 @@ final class VisibleTiles extends RecyclerView.OnScrollListener implements View.O
         if (grid.getAdapter() != tiles || tiles.g.isDestroyed()) return;
         int count = grid.getChildCount();
         int top = grid.getPaddingTop(), bottom = grid.getHeight() - grid.getPaddingBottom();
-        if (tiles.g.search.homeField()) top = Math.max(0, top - tiles.g.dp(ViewModes.CONTROL_HEIGHT));
-        // 宽屏悬浮导航只占底部中央，末尾留白范围内的照片仍可见。
-        if (tiles.g.wide() && top > 0 && grid.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams params)
+        // 按视口实际裁剪位置判断遮挡，栏收起后露出的缩略图应立即加载。
+        if (android.os.Build.VERSION.SDK_INT >= 31 && top > 0
+                && grid.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams params) {
+            top = Math.max(0, -params.topMargin);
             bottom = grid.getHeight() + params.bottomMargin;
+        } else if (tiles.g.search.homeField()) {
+            top = Math.max(0, top - tiles.g.dp(ViewModes.ROW_HEIGHT));
+        }
         boolean glass = top > 0 && grid.isShown() && tiles.g.viewer == null && !tiles.g.selection.active;
         boolean ended = tiles.g.net.previews.session().ended;
         boolean idleNow = grid.getScrollState() == RecyclerView.SCROLL_STATE_IDLE;

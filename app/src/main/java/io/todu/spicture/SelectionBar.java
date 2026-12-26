@@ -54,7 +54,7 @@ final class SelectionBar {
             }
             if (navigation != null) navigation.setVisibility(View.GONE);
         }
-        body.addView(header, 0, new LinearLayout.LayoutParams(-1, Math.max(g.dp(56), headerHeight)));
+        body.addView(header, 0, new LinearLayout.LayoutParams(-1, Math.max(g.dp(Screen.PAGE_HEADER), headerHeight)));
 
         actions = g.box(false);
         actions.setBackgroundColor(Screen.SURFACE);

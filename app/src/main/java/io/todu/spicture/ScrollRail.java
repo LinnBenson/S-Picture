@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
+import android.view.View;
 
 import androidx.recyclerview.widget.*;
 
@@ -84,31 +85,49 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         grid.postDelayed(hide, 650);
     }
 
+    // 网格延伸到磨砂栏下方，索引只占父容器实际露出的部分。
+    private int viewportTop() {
+        return Math.max(0, g.search.visibleHomeHeight(grid) - Math.round(grid.getY()));
+    }
+
     private int viewportHeight() {
-        return grid.getHeight() - grid.getPaddingTop() - grid.getPaddingBottom();
+        if (!(grid.getParent() instanceof View parent)) return 0;
+        return Math.min(grid.getHeight(), parent.getHeight() - Math.round(grid.getY())) - viewportTop();
     }
 
     private int firstVisible() {
-        if (!grid.canScrollVertically(1)) return index.size() - 1;
+        var layout = grid.getLayoutManager();
+        boolean waterfall = layout instanceof WaterfallLayout;
+        if (!waterfall && !grid.canScrollVertically(1)) return index.size() - 1;
         int first = index.size();
+        int top = viewportTop(), bottom = top + viewportHeight();
+        int end = grid.getHeight() - grid.getPaddingBottom();
+        boolean lastAttached = false, pastEnd = false;
         for (int i = 0; i < grid.getChildCount(); i++) {
             var view = grid.getChildAt(i);
-            if (view.getBottom() <= grid.getPaddingTop() || view.getTop() >= grid.getHeight() - grid.getPaddingBottom()) continue;
             int row = grid.getChildAdapterPosition(view);
-            if (row >= 0) first = Math.min(first, row);
+            if (row < 0) continue;
+            // 瀑布流的滚动范围是估算值，按末项和各列实际底边判断是否到底。
+            if (waterfall) {
+                lastAttached |= row == layout.getItemCount() - 1;
+                pastEnd |= layout.getDecoratedBottom(view) > end;
+            }
+            if (view.getBottom() > top && view.getTop() < bottom) first = Math.min(first, row);
         }
+        if (lastAttached && !pastEnd) return index.size() - 1;
         return Math.min(first, index.size() - 1);
     }
 
     @Override
     public void onDrawOver(Canvas canvas, RecyclerView parent, RecyclerView.State state) {
+        if (opacity <= 0) return;
         float length = viewportHeight() - margin * 2;
-        if (opacity <= 0 || length < g.dp(50) || index.size() < 2) return;
+        if (length < g.dp(50) || index.size() < 2) return;
         index.prepare();
         int row = dragging ? Math.min(target, index.size() - 1) : firstVisible();
         if (row < 0) return;
         int save = canvas.save();
-        canvas.translate(0, grid.getPaddingTop());
+        canvas.translate(0, viewportTop());
         int code = index.names ? index.letter(row) : index.month(row);
         if (!dragging) fraction = index.fraction(row);
         float x = grid.getWidth() - railWidth / 2 - g.dp(5);
@@ -159,7 +178,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
         clip.addRoundRect(l, t, r, b, radius, radius, android.graphics.Path.Direction.CW);
         canvas.clipPath(clip);
         boolean blurred = glass != null && glass.drawIndex(canvas, grid, label, (int) l, (int) t,
-                (int) Math.ceil(r), (int) Math.ceil(b));
+                (int) Math.ceil(r), (int) Math.ceil(b), viewportTop());
         canvas.drawColor(blurred ? AppTheme.color(0x70ffffff, 0x501c2530)
                 : AppTheme.color(0xebf8fbff, 0xeb1c2530));
         paint.setStyle(Paint.Style.STROKE);
@@ -214,7 +233,7 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
     @Override
     public boolean onInterceptTouchEvent(RecyclerView view, MotionEvent event) {
         if (event.getActionMasked() != MotionEvent.ACTION_DOWN || opacity < .25f
-                || event.getX() < grid.getWidth() - g.dp(40) || index.size() < 2
+                || event.getY() < viewportTop() || event.getX() < grid.getWidth() - g.dp(40) || index.size() < 2
                 || viewportHeight() - 2 * margin < g.dp(50)) return false;
         dragging = true;
         grid.stopScroll();
@@ -227,14 +246,14 @@ final class ScrollRail extends RecyclerView.ItemDecoration implements RecyclerVi
     private void seek(float y) {
         if (index.size() < 2) return;
         index.prepare();
-        fraction = Math.max(0, Math.min(1, (y - grid.getPaddingTop() - margin) / (viewportHeight() - 2 * margin)));
+        fraction = Math.max(0, Math.min(1, (y - viewportTop() - margin) / (viewportHeight() - 2 * margin)));
         int row = index.target(fraction);
         grid.invalidate();
         if (row == target) return;
         target = row;
         var manager = grid.getLayoutManager();
         if (manager instanceof StaggeredGridLayoutManager flow)
-            flow.scrollToPositionWithOffset(row, 0);
+            flow.scrollToPositionWithOffset(row, row == 0 ? 0 : viewportTop() - grid.getPaddingTop());
         else if (manager instanceof GridLayoutManager gridLayout)
             gridLayout.scrollToPositionWithOffset(row, 0);
     }

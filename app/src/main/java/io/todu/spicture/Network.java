@@ -321,7 +321,7 @@ final class Network {
             header.addView(choose, -2, g.dp(ViewModes.CONTROL_HEIGHT));
         }
         // 标题和已有连接入口固定在滚动区上方，键盘弹出时只压缩输入区。
-        form.addView(header, -1, g.dp(56));
+        form.addView(header, -1, g.dp(Screen.PAGE_HEADER));
         g.flex(form, scroll);
         var panel = card(scroll.body);
         protocolSwitch(panel);
@@ -1280,7 +1280,7 @@ final class Network {
         }
         var page = form;
         var gate = g.box(true);
-        gate.addView(g.bar(tr(R.string.ui_edit_settings), this::back), -1, g.dp(56));
+        gate.addView(g.bar(tr(R.string.ui_edit_settings), this::back), -1, g.dp(Screen.PAGE_HEADER));
         submit(gate, tr(R.string.ui_verify_identity), () -> g.security.access(protectedKey, () -> {
             if (active && form == page) display(page);
         }));

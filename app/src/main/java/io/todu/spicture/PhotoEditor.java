@@ -59,7 +59,7 @@ final class PhotoEditor {
         var lp = new LinearLayout.LayoutParams(g.dp(40), g.dp(40));
         lp.setMargins(g.dp(6), 0, g.dp(10), 0);
         header.addView(save, lp);
-        layout.addView(header, -1, g.dp(56));
+        layout.addView(header, -1, g.dp(Screen.PAGE_HEADER));
         stage = new CropCanvas(g);
         stage.changed = this::buttons;
         g.flex(layout, stage);

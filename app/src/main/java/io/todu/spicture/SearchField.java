@@ -21,13 +21,14 @@ final class SearchField extends LinearLayout {
         setGravity(Gravity.CENTER_VERTICAL);
         setBaselineAligned(false);
         setBackground(ViewModes.controlBackground(g, fullWidth));
-        setPadding(0, 0, 0, 0);
+        setPadding(0, 0, 0, fullWidth ? g.dp(ViewModes.ROW_TRIM) : 0);
         setClipToOutline(true);
         var icon = new ImageView(g);
         g.icon(icon, R.drawable.ic_search);
         g.tint(icon, MUTED);
-        g.pad(icon, 12, 12);
-        addView(icon, g.dp(44), g.dp(44));
+        int iconPadding = fullWidth ? 10 : 12;
+        g.pad(icon, 12, iconPadding);
+        addView(icon, g.dp(44), g.dp(fullWidth ? 40 : 44));
         input = new EditText(g);
         input.setBackground(null);
         input.setPadding(0, 0, 0, 0);
@@ -51,7 +52,7 @@ final class SearchField extends LinearLayout {
             }
         });
         g.tint(clear, MUTED);
-        addView(clear, g.dp(44), g.dp(44));
+        addView(clear, g.dp(44), g.dp(fullWidth ? 40 : 44));
         updateClear();
         input.setOnFocusChangeListener((v, focused) -> g.tint(icon, focused ? BLUE : MUTED));
         setOnClickListener(v -> focus());
@@ -92,12 +93,12 @@ final class SearchField extends LinearLayout {
 
     // 首页首行留白由网格持有。跟随首项移动，避免为每次滚动重新测量标题。
     void follow(RecyclerView grid, FrameLayout parent) {
-        var lp = new FrameLayout.LayoutParams(-1, g.dp(ViewModes.CONTROL_HEIGHT));
+        var lp = new FrameLayout.LayoutParams(-1, g.dp(ViewModes.ROW_HEIGHT));
         lp.leftMargin = lp.rightMargin = g.dp(GUTTER);
         parent.addView(this, lp);
         grid.setClipToPadding(false);
         if (android.os.Build.VERSION.SDK_INT < 31)
-            grid.setPadding(grid.getPaddingLeft(), g.dp(ViewModes.CONTROL_HEIGHT), grid.getPaddingRight(), grid.getPaddingBottom());
+            grid.setPadding(grid.getPaddingLeft(), g.dp(ViewModes.ROW_HEIGHT), grid.getPaddingRight(), grid.getPaddingBottom());
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(RecyclerView list, int dx, int dy) {
                 align(list);
@@ -113,7 +114,7 @@ final class SearchField extends LinearLayout {
         var manager = list.getLayoutManager();
         var first = manager == null ? null : manager.findViewByPosition(0);
         int offset = first != null ? manager.getDecoratedTop(first) - list.getPaddingTop()
-                : list.getChildCount() == 0 ? 0 : -g.dp(ViewModes.CONTROL_HEIGHT);
+                : list.getChildCount() == 0 ? 0 : -g.dp(ViewModes.ROW_HEIGHT);
         setTranslationY(Math.min(0, offset) + list.getTranslationY());
     }
 }
