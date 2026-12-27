@@ -59,6 +59,7 @@ final class SettingsOptions {
         toggle(card, tr(R.string.ui_mute_by_default), Playback.OPEN_MUTED, Playback.DEFAULT_OPEN_MUTED);
         card = card(block);
         swipeOption(card);
+        swipeRateOption(card);
         timeOption(card, tr(R.string.ui_double_tap_seek), Playback.SKIP_KEY, Playback.DEFAULT_SKIP,
                 tr(R.string.ui_off), new int[] {0, 5, 10, 15, 30, 60}, 1, Integer.MAX_VALUE);
         timeOption(card(block), tr(R.string.ui_network_video_buffer), Media3Video.BUFFER_KEY,
@@ -154,6 +155,21 @@ final class SettingsOptions {
                         g.prefs.getBoolean(Playback.SWIPE_SEEK, Playback.DEFAULT_SWIPE_SEEK) ? 1 : 0, i -> {
                             g.prefs.edit().putBoolean(Playback.SWIPE_SEEK, i == 1).apply();
                             value.setText(choices[i]);
+                        }));
+    }
+
+    private void swipeRateOption(LinearLayout card) {
+        String title = tr(R.string.ui_swipe_seek_rate);
+        String[] choices = new String[Playback.MAX_RATE_STEPS];
+        for (int step = 1; step <= choices.length; step++) {
+            choices[step - 1] = step / 2 + (step % 2 == 0 ? "x" : ".5x");
+        }
+        var value = option(card, title, choices[Playback.swipeRateSteps(g.prefs) - 1]);
+        g.taps.bind((View) value.getParent(), v ->
+                g.sortSheet(title, choices, i -> R.drawable.ic_seek,
+                        Playback.swipeRateSteps(g.prefs) - 1, index -> {
+                            g.prefs.edit().putInt(Playback.SWIPE_RATE, index + 1).apply();
+                            value.setText(choices[index]);
                         }));
     }
 

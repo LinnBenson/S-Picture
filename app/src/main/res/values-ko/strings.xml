@@ -676,6 +676,7 @@
     <string name="ui_autoplay">자동 재생</string>
     <string name="ui_loop_playback">반복 재생</string>
     <string name="ui_mute_by_default">기본 음소거</string>
+    <string name="ui_swipe_seek_rate">스와이프 탐색 감도</string>
     <string name="ui_double_tap_seek">두 번 탭하여 이동</string>
     <string name="ui_network_video_buffer">네트워크 동영상 버퍼</string>
     <string name="ui_photo_preloading">사진 미리 불러오기</string>

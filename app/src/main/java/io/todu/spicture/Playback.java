@@ -14,6 +14,8 @@ final class Playback implements SeekController.Output {
     static final String AUTO_PLAY = "videoAutoPlay";
     static final String AUTO_LOOP = "videoAutoLoop";
     static final String SWIPE_SEEK = "videoSwipeSeek";
+    static final String SWIPE_RATE = "videoSwipeSeekRate";
+    static final int MAX_RATE_STEPS = 20;
     static final String SKIP_KEY = "videoSkipSeconds";
     static final boolean DEFAULT_AUTO_PLAY = true;
     static final boolean DEFAULT_AUTO_LOOP = true;
@@ -495,10 +497,15 @@ final class Playback implements SeekController.Output {
         advanceScan();
     }
 
+    // 每档为 0.5x，默认两档对应原来的横滑距离。
+    static int swipeRateSteps(android.content.SharedPreferences prefs) {
+        return Math.max(1, Math.min(MAX_RATE_STEPS, prefs.getInt(SWIPE_RATE, 2)));
+    }
+
     void beginSwipe() {
         if (!startScan()) return;
         swipeStart = scanTarget;
-        swipeRange = Math.min(player.getDuration(), 120000);
+        swipeRange = Math.round(Math.min(player.getDuration(), 120000) * swipeRateSteps(g.prefs) * 0.5f);
     }
 
     // 横滑时只更新目标时间，松手后再请求对应的视频片段。

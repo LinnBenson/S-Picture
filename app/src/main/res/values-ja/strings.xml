@@ -676,6 +676,7 @@
     <string name="ui_autoplay">自動再生</string>
     <string name="ui_loop_playback">繰り返し再生</string>
     <string name="ui_mute_by_default">初期状態でミュート</string>
+    <string name="ui_swipe_seek_rate">スワイプシーク感度</string>
     <string name="ui_double_tap_seek">ダブルタップで移動</string>
     <string name="ui_network_video_buffer">ネットワーク動画のバッファ</string>
     <string name="ui_photo_preloading">写真の先読み</string>

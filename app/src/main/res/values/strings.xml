@@ -676,6 +676,7 @@
     <string name="ui_autoplay">自动播放</string>
     <string name="ui_loop_playback">自动循环</string>
     <string name="ui_mute_by_default">默认静音</string>
+    <string name="ui_swipe_seek_rate">快进快退速率</string>
     <string name="ui_double_tap_seek">双击跳转</string>
     <string name="ui_network_video_buffer">网络视频预缓冲</string>
     <string name="ui_photo_preloading">图片预加载</string>

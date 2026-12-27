@@ -676,6 +676,7 @@
     <string name="ui_autoplay">Autoplay</string>
     <string name="ui_loop_playback">Loop playback</string>
     <string name="ui_mute_by_default">Mute by default</string>
+    <string name="ui_swipe_seek_rate">Swipe seek sensitivity</string>
     <string name="ui_double_tap_seek">Double-tap seek</string>
     <string name="ui_network_video_buffer">Network video buffer</string>
     <string name="ui_photo_preloading">Photo preloading</string>
