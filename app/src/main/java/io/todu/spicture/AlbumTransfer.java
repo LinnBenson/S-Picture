@@ -278,7 +278,8 @@ final class AlbumTransfer {
                     boolean parallel = network && nativeTransfer == null && folder == null;
                     boolean singleStream = !fromNetwork && writer != null && !writer.smbTarget();
                     int width = parallel ? TransferBatch.width(items, completed, singleStream) : 1;
-                    width = Math.min(width, limits.files(owned != null && owned.sftp()));
+                    width = Math.min(width, limits.files(owned, true, items.get(completed).size));
+                    if (fromNetwork) width = Math.min(width, limits.files(source, false, items.get(completed).size));
                     if (writer != null && width > 1) width = writer.prepareBatch(width);
                     copyGroup(width, writer, folder, destination);
                     continue;
@@ -305,6 +306,7 @@ final class AlbumTransfer {
             throws Exception {
         var batch = new TransferBatch(width, limits, this::stopped, false,
                 (sum, slot, value, values) -> report(sum, slot, value));
+        batch.observe(writer == null ? source : writer.server(), writer != null, false);
         if (!(g instanceof ShareReceiver)) batch.queued(TransferBatch.queueSize(items, completed, width));
         active = batch;
         try {

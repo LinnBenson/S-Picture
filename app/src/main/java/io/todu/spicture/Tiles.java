@@ -451,6 +451,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         ImageView badge, check;
         AlbumProgress progress;
         BackupCaption backup;
+        NetworkCaption networkCaption;
         TextView count;
         TextView caption, state, duration, videoName;
         LinearLayout placeholder, videoBar;
@@ -888,14 +889,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             var list = g.albums.getOrDefault(key, List.of());
             boolean remote = key.startsWith("net:");
             boolean utility = getItemViewType(pos) == 2;
-            if (remote && h.progress == null) {
-                h.progress = new AlbumProgress(g);
-                var ring = new FrameLayout.LayoutParams(g.dp(24), g.dp(24), TOP | START);
-                ring.setMarginStart(g.dp(38));
-                ring.topMargin = g.dp(8);
-                h.tile.addView(h.progress, ring);
-            }
-            if (h.progress != null) h.progress.bind(remote ? key : null);
+            if (h.itemView.isAttachedToWindow()) bindAlbumProgress(h, key);
             Media selected = remote || utility ? null : AlbumCovers.local(g, key, list);
             Uri cover = remote ? g.net.cover(key) : selected == null ? null : selected.uri;
             // 超宽封面也要为两行文字留出高度。
@@ -958,6 +952,8 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
             if (backed && h.backup == null) h.backup = new BackupCaption(g.prefs, h.count);
             if (h.backup != null) h.backup.bind(backed ? key : null, summary);
             else h.count.setText(summary);
+            if (remote && h.networkCaption == null) h.networkCaption = new NetworkCaption(h.count);
+            if (h.networkCaption != null) h.networkCaption.bind(remote ? g.prefs.getString(key, "") : "");
             g.taps.bind(h.tile, v -> g.openAlbum(key));
             h.tile.setOnLongClickListener(null);
             if (remote || key.contains("/") || !utility && AlbumCovers.hasLocalCover(g, key))
@@ -1135,6 +1131,50 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
         }
     }
 
+    // 同步范围变化只更新屏幕上的角标，不重新绑定相册封面。
+    private final SharedPreferences.OnSharedPreferenceChangeListener syncListener = this::refreshAlbumProgress;
+
+    private void refreshAlbumProgress(SharedPreferences prefs, String name) {
+        if (container == null) return;
+        String path = prefs.getString(Backup.SYNC_PATH, null);
+        if (!Backup.SYNC_PATH.equals(name) && (path == null || !Backup.PAUSE.equals(name)
+                && !(Backup.STATUS + path).equals(name))) return;
+        for (int i = 0; i < container.getChildCount(); i++) {
+            var holder = (Holder) container.getChildViewHolder(container.getChildAt(i));
+            int position = holder.getBindingAdapterPosition();
+            if (position >= 0) bindAlbumProgress(holder, rows.get(position).key());
+        }
+    }
+
+    private void bindAlbumProgress(Holder holder, String key) {
+        boolean remote = key != null && key.startsWith("net:");
+        boolean syncing = key != null && key.equals(g.prefs.getString(Backup.SYNC_PATH, null))
+                && !g.prefs.getBoolean(Backup.PAUSE, false)
+                && g.prefs.getInt(Backup.STATUS + key, Backup.WAIT) == Backup.BUSY;
+        if (!remote && !syncing) {
+            if (holder.progress != null) holder.progress.bind(null);
+            return;
+        }
+        if (holder.progress == null) {
+            holder.progress = new AlbumProgress(g);
+            var ring = new FrameLayout.LayoutParams(g.dp(24), g.dp(24), TOP | START);
+            ring.topMargin = g.dp(8);
+            holder.tile.addView(holder.progress, ring);
+        }
+        var ring = (FrameLayout.LayoutParams) holder.progress.getLayoutParams();
+        int inset = g.dp(remote || g.security.locked(key) ? 38 : 8);
+        if (ring.getMarginStart() != inset) {
+            ring.setMarginStart(inset);
+            holder.progress.setLayoutParams(ring);
+        }
+        holder.progress.bind(key);
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(RecyclerView grid) {
+        if (albums) g.prefs.registerOnSharedPreferenceChangeListener(syncListener);
+    }
+
     void refreshViewport() {
         if (viewport != null) viewport.schedule();
     }
@@ -1143,6 +1183,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
     public void onViewAttachedToWindow(Holder h) {
         if (water) fitAttached(h);
         int pos = h.getBindingAdapterPosition();
+        if (albums && pos >= 0) bindAlbumProgress(h, rows.get(pos).key());
         if (!albums && pos >= 0 && (g.selection.active || h.check != null || h.getItemViewType() == FOLDER))
             mark(h, pos);
         if (h.itemView instanceof WaterfallTile tile && tile.hasPendingRatio()) viewport.ratioReady();
@@ -1156,6 +1197,7 @@ final class Tiles extends RecyclerView.Adapter<Tiles.Holder> {
 
     @Override
     public void onDetachedFromRecyclerView(RecyclerView grid) {
+        if (albums) g.prefs.unregisterOnSharedPreferenceChangeListener(syncListener);
         if (drag != null) {
             drag.attachToRecyclerView(null);
             manualOrder.detach(grid);

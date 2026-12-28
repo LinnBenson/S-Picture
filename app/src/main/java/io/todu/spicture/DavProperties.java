@@ -38,7 +38,7 @@ final class DavProperties {
         return "DAV:".equals(xml.getNamespace()) || "".equals(xml.getNamespace());
     }
 
-    static DavProperties read(XmlPullParser xml) throws Exception {
+    static DavProperties read(XmlPullParser xml, boolean backup) throws Exception {
         var result = new DavProperties();
         int depth = xml.getDepth();
         boolean failed = false;
@@ -52,7 +52,14 @@ final class DavProperties {
                 case "propstat" -> result.group(xml);
             }
         }
-        return failed || !result.accepted ? null : result;
+        if (failed || !result.accepted) {
+            if (!backup) return null;
+            // 保留失败项的路径，不能把无权限或服务异常当成文件消失。
+            result.accepted = false;
+            result.folder = false;
+            result.size = -1;
+        }
+        return result;
     }
 
     private void group(XmlPullParser xml) throws Exception {

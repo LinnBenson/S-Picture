@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.util.*;
 import org.json.JSONArray;
 
-/** 单轮备份独占连接。没有变化时不连接服务器，也不占用相册浏览的通道。 */
+/** 单轮备份独占连接。增量任务没有变化时不连接服务器，也不占用相册浏览的通道。 */
 final class BackupTarget implements AutoCloseable {
     private final Context context;
     final String key, data, root;
@@ -22,34 +22,41 @@ final class BackupTarget implements AutoCloseable {
     Exception connectionFailure() { return connectionFailure; }
 
     boolean connected() { return server != null; }
-    private final Set<String> written = new HashSet<>();
     private final Set<String> folders = new HashSet<>();
+    // 保留原始名称供精确判断，额外记录忽略大小写后的数量，避免缺失目录逐个遍历根目录。
+    private final Map<String, Integer> folded = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
-    private final Map<String, Long> times = new HashMap<>();
+    private void addFolder(String name) {
+        if (folders.add(name)) folded.merge(name, 1, Integer::sum);
+    }
 
-    Map<String, Long> directories() throws Exception {
+    private final Set<String> directories = new HashSet<>();
+
+    Set<String> directories() throws Exception {
         connect();
-        return times;
+        return directories;
+    }
+
+    // 自动发现使用过滤后的目录名，判断已关联目录是否消失必须使用原始清单。
+    boolean containsFolder(String name) throws Exception {
+        var connection = connect();
+        if (!connection.validFolderName(name) || VaultBackup.FOLDER.equalsIgnoreCase(name)) throw new IOException();
+        if (folders.contains(name) && folded.getOrDefault(name, 0) == 1) return true;
+        if (folded.containsKey(name)) throw new IOException();
+        return false;
     }
 
     private static final java.util.regex.Pattern INVALID =
             java.util.regex.Pattern.compile("[<>:\"|?*]");
 
     private void record(List<Server.Entry> entries) {
-        times.clear();
+        directories.clear();
         for (var entry : entries) {
             String name = entry.name();
             if (entry.directory() && !VaultBackup.FOLDER.equalsIgnoreCase(name) && server.validFolderName(name)
                     && !INVALID.matcher(name).find() && !name.endsWith(".") && name.equals(name.trim()))
-                times.put(name, entry.time());
+                directories.add(name);
         }
-    }
-
-    void refreshTimes() throws Exception {
-        if (written.isEmpty()) return;
-        // 只更新本轮写过的目录，其他目录在传输期间发生的变化留到下次检查。
-        for (var entry : server.list(root))
-            if (entry.directory() && written.contains(entry.name())) times.put(entry.name(), entry.time());
     }
 
     BackupTarget(Context context, String key) throws Exception {
@@ -88,7 +95,10 @@ final class BackupTarget implements AutoCloseable {
                 if (run.getAsBoolean()) throw new java.io.InterruptedIOException();
             }
             var entries = candidate.openBackup(context, config.getBoolean(0), config.getString(2), login, root);
-            for (var entry : entries) if (entry.directory()) folders.add(entry.name());
+            for (var entry : entries) {
+                if (entry.directory()) addFolder(entry.name());
+                else folded.merge(entry.name(), 1, Integer::sum);
+            }
             server = candidate;
             record(entries);
             return server;
@@ -104,16 +114,16 @@ final class BackupTarget implements AutoCloseable {
             throw new IOException();
         var connection = connect();
         if (!connection.validFolderName(name)) throw new IOException();
-        if (folders.contains(old)) {
+        if (folders.contains(name) || folded.containsKey(name) && !old.equalsIgnoreCase(name))
+            throw new java.nio.file.FileAlreadyExistsException(name);
+        if (containsFolder(old)) {
             connection.renameFolder(root, root + old + "/", name);
-            written.add(name);
+            directories.remove(old);
+            directories.add(name);
             folders.remove(old);
-            folders.add(name);
+            folded.computeIfPresent(old, (key, count) -> count == 1 ? null : count - 1);
+            addFolder(name);
         }
-    }
-
-    void markWritten(String name) {
-        written.add(name);
     }
 
     Folder open(String name) throws Exception {
@@ -131,37 +141,91 @@ final class BackupTarget implements AutoCloseable {
         String name = VaultBackup.FOLDER;
         if (!folders.contains(name)) {
             connection.createFolder(root, name);
-            folders.add(name);
+            addFolder(name);
         }
         return new VaultRemote(connection, root, parts);
     }
 
     Folder open(String name, boolean allowCreate) throws Exception {
+        return open(name, allowCreate, true);
+    }
+
+    Folder open(String name, boolean allowCreate, boolean listFiles) throws Exception {
         if (VaultBackup.FOLDER.equalsIgnoreCase(name)) throw new IOException();
         var connection = connect();
         if (!connection.validFolderName(name)) throw new IOException();
-        boolean create = !folders.contains(name);
+        boolean create = !containsFolder(name);
         if (create && !allowCreate) throw new IOException();
         if (create) {
             connection.createFolder(root, name);
-            written.add(name);
-            folders.add(name);
+            addFolder(name);
+            directories.add(name);
         }
         String path = root + name + "/";
         connection.checkDirectory(path, root);
-        return new Folder(path, create);
+        return new Folder(path, create, listFiles);
     }
 
     final class Folder {
         private final String path;
         final ServerUpload writer;
+        private final boolean complete;
         private final Map<String, Server.Entry> files = new HashMap<>();
 
-        Folder(String path, boolean created) throws Exception {
+        Folder(String path, boolean created, boolean listFiles) throws Exception {
             this.path = path;
             writer = server.uploader(path).forBackup();
-            if (!created) for (var entry : server.list(path, parts)) files.put(entry.name(), entry);
+            complete = created || listFiles;
+            if (!created && listFiles) {
+                for (var entry : server.list(path, parts)) {
+                    if (files.putIfAbsent(entry.name(), entry) != null) throw new IOException();
+                }
+            }
         }
+
+        void lookup(String name) throws Exception {
+            if (complete || files.containsKey(name)) return;
+            var entry = writer.lookup(name);
+            if (entry != null) files.put(name, entry);
+        }
+
+        // 网络线程只写自己的槽。所有查询结束后由调度线程合并，避免并发修改目录清单。
+        void lookupBatch(List<Media> items, NetworkConcurrency.Transfer limits,
+                java.util.function.BooleanSupplier stopped) throws Exception {
+            if (complete || items.isEmpty()) return;
+            int width = yielding() ? 1 : Math.min(items.size(), Math.min(TransferBatch.MAX_FILES, limits.files(sftp())));
+            if (limits.batch() == 0 && !(sftp() && limits.sftpUpload() > 0))
+                width = Math.min(width, server.metadataWindow.width());
+            if (width > 1) width = writer.prepareBatch(width);
+            var entries = new Server.Entry[items.size()];
+            var batch = new TransferBatch(width, limits, stopped, false,
+                    (sum, slot, percent, values) -> {}).queued(items.size()).observe(server, false, true);
+            batch.run(items, 0, (i, read, bytes) -> {
+                String name = items.get(i).name;
+                if (files.containsKey(name)) read.unsampled = true;
+                else entries[i] = writer.forSlot(read.worker).lookup(name);
+            });
+            for (int i = 0; i < entries.length; i++)
+                if (entries[i] != null) files.put(items.get(i).name, entries[i]);
+        }
+
+        int entryCount() { return files.size(); }
+
+        boolean hasMedia() {
+            for (var entry : files.values()) if (media(entry) != null) return true;
+            return false;
+        }
+
+        Server.Entry moveTo(BackupIndex.Copy old, Folder destination, String name) throws Exception {
+            var item = remote(old);
+            if (item == null || destination.exists(name)) return null;
+            var entry = server.moveFile(item, root, destination.path, name);
+            files.remove(old.name());
+            destination.files.put(name, entry);
+            return entry;
+        }
+
+        Server server() { return server; }
 
         boolean yielding() { return server.yieldBandwidth(); }
 
@@ -243,6 +307,29 @@ final class BackupTarget implements AutoCloseable {
             var entry = server.renameFile(remote, root, item.name);
             files.remove(old.name());
             return entry;
+        }
+
+        void renameCurrent(String old, String name) throws Exception {
+            var item = media(files.get(old));
+            if (item == null || exists(name)) throw new IOException();
+            var entry = server.renameFile(item, root, name);
+            files.remove(old);
+            files.put(name, entry);
+        }
+
+        // 新名称已发布。两端均有独立修改且服务器优先时，不能连带删除原文件。
+        void finishRename(BackupIndex.Copy old, boolean serverFirst) throws Exception {
+            var prior = files.get(old.name());
+            if (prior == null) return;
+            if (prior.size() == old.size()) delete(old);
+            else if (!serverFirst) deleteCurrent(old.name());
+        }
+
+        void deleteCurrent(String name) throws Exception {
+            var item = media(files.get(name));
+            if (item == null) throw new IOException();
+            server.deleteFile(item, root, true, false);
+            files.remove(name);
         }
 
         void delete(BackupIndex.Copy copy) throws Exception {

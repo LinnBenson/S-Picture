@@ -281,6 +281,7 @@ final class Actions {
                                     values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
                                     if (resolver.update(m.uri, values, null, null) == 0)
                                         throw new IllegalStateException();
+                                    BackupJob.relocate(g, m.path, m.uri);
                                 },
                                 this::refresh));
     }

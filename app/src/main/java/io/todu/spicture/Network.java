@@ -727,7 +727,12 @@ final class Network {
                             picker.dismiss();
                             picker = null;
                         }, this::close);
-            } else beginAlbum(key);
+            } else {
+                beginAlbum(key);
+                g.io.execute(g.thumbnails::open);
+            }
+            // 预读仅与登录并行，凭据和根目录验证成功后才能展示。
+            WarmIndex warm = key == null || folders.inside() ? null : new WarmIndex(key, ssh);
             transfers()
                     .execute(
                             () -> {
@@ -751,7 +756,7 @@ final class Network {
                                 g.runOnUiThread(
                                         () -> {
                                             if (token == generation && !g.isDestroyed())
-                                                list(key, root, entered, data, initial);
+                                                list(key, root, entered, data, initial, warm);
                                             else new Thread(next::close).start();
                                         });
                             });
@@ -862,11 +867,39 @@ final class Network {
         return AlbumSource.scope(g, key);
     }
 
-    private void list(String key, String dir, NetworkLogin entered, String data) {
-        list(key, dir, entered, data, null);
+    private final class WarmIndex {
+        final String scope;
+        final int depth;
+        final long ticket = CacheCleanup.revision();
+        final java.util.concurrent.FutureTask<DirectoryIndex.Snapshot> task;
+
+        WarmIndex(String key, boolean sftp) {
+            scope = cacheScope(key);
+            depth = ScanRange.saved(g, key);
+            task = new java.util.concurrent.FutureTask<>(() -> DirectoryIndex.read(g, scope, depth, sftp));
+            if (depth != 0) g.io.execute(task);
+        }
+
+        DirectoryIndex.Snapshot read(DirectoryScan scan) {
+            if (scan.depth == 0 || depth != scan.depth || !scope.equals(scan.scope)) return null;
+            try {
+                task.run();
+                var snapshot = task.get();
+                return CacheCleanup.current(ticket) ? snapshot : null;
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } catch (java.util.concurrent.ExecutionException ignored) {
+                // 缓存不可用时沿用正常扫描。
+            }
+            return null;
+        }
     }
 
-    private void list(String key, String dir, NetworkLogin entered, String data, List<Server.Entry> initial) {
+    private void list(String key, String dir, NetworkLogin entered, String data) {
+        list(key, dir, entered, data, null, null);
+    }
+
+    private void list(String key, String dir, NetworkLogin entered, String data, List<Server.Entry> initial, WarmIndex warm) {
         int token = ++generation;
         Server current = server;
         String message = !dav && !ssh && "/".equals(dir) ? tr(R.string.ui_listing_shares) : tr(R.string.ui_reading_folder);
@@ -879,7 +912,6 @@ final class Network {
                             List<Server.Entry> entries;
                             try {
                                 entries = initial == null ? current.list(dir) : initial;
-                                if (key != null) g.thumbnails.open();
                             } catch (Exception e) {
                                 report(token, e, dir);
                                 return;
@@ -893,7 +925,8 @@ final class Network {
                                 }
                             }
                             if (session != null) {
-                                session.restore(DirectoryIndex.read(g, session));
+                                session.restore(warm == null ? DirectoryIndex.read(g, session.scope, session.depth,
+                                        session.server.sftp()) : warm.read(session));
                                 if (session.cached != null) {
                                     session.order = AlbumOrder.current(g, key);
                                     session.ordered = session.order.forDisplay(session.cached.items());

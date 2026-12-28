@@ -19,10 +19,10 @@ final class BackupTransfers {
         this.stopped = stopped;
     }
 
-    void run(List<Media> items, int first, int width, int count, int offset, int total,
+    void run(Server server, List<Media> items, int first, int width, int count, int offset, int total,
             ServerUpload writer, TransferBatch.Copy copy) throws Exception {
         var batch = new TransferBatch(width, limits, stopped, false,
-                (sum, slot, percent, values) -> report(offset + first, total, sum, slot, values, items, first)).queued(count);
+                (sum, slot, percent, values) -> report(offset + first, total, sum, slot, values, items, first)).queued(count).observe(server, writer != null, false);
         cancelled.batch = batch;
         try {
             batch.run(items, first, (index, read, bytes) -> {

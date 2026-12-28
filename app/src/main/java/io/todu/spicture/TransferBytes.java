@@ -12,13 +12,17 @@ final class TransferBytes {
     private boolean moving;
     private int uploadLanes;
 
-    private boolean fixedUpload;
+    private int uploadSetting = -1;
+    private boolean multiple;
+
+    boolean multiple() { return multiple; }
 
     // 批量照片共享写入预算，小文件优先沿用文件间并发。
     void smbUpload(int width, int setting) {
+        uploadSetting = setting;
         if (size < TransferPipe.PARALLEL_MIN || digest != null) return;
+        multiple = width > 1;
         uploadLanes = NetworkConcurrency.smbLanes(setting, width);
-        fixedUpload = setting > 0;
     }
 
     // 回退到本机时从头写入，不能沿用网络管线或上一次写入的摘要。
@@ -31,7 +35,12 @@ final class TransferBytes {
     }
 
     boolean fixedUpload() {
-        return fixedUpload;
+        return uploadSetting > 0;
+    }
+
+    SmbSlots.Lease reserveUpload(int fallback) throws InterruptedIOException {
+        int setting = uploadSetting < 0 ? fallback : uploadSetting;
+        return SmbSlots.uploads.acquire(setting, uploadLanes, cancelled);
     }
 
     int uploadLanes() {

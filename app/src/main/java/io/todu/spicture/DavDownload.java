@@ -20,7 +20,8 @@ final class DavDownload extends InputStream {
     private volatile boolean stopped;
     private InputStream response;
     private long position;
-    private boolean retried;
+    private boolean retried, sampling;
+    private long started;
 
     DavDownload(Server server, Media item, ReadCancellation signal, int setting) {
         this.server = server;
@@ -35,6 +36,10 @@ final class DavDownload extends InputStream {
         if (setting == 0 && item.size < (2L << 20)) helpers = Math.min(helpers, 1);
         if (setting > 0) helpers = Math.min(helpers, setting - 1);
         if (item.size < TransferPipe.PARALLEL_MIN) helpers = 0;
+        if (setting == 0 && item.size >= (8L << 20) && helpers == 3) {
+            helpers = server.davDownload.width() - 1;
+            sampling = true;
+        }
         this.helpers = helpers;
         split = Math.min(item.size / (helpers + 1), 2L << 20);
     }
@@ -63,6 +68,7 @@ final class DavDownload extends InputStream {
             try {
                 WORKERS.execute(part.task);
             } catch (RejectedExecutionException busy) {
+                sampling = false;
                 queued = item.size;
                 break;
             }
@@ -82,6 +88,7 @@ final class DavDownload extends InputStream {
                 if (signal.getAsBoolean()) throw new InterruptedIOException();
                 if (unsupported instanceof WebDav.Failure error
                         && error.status != 400 && error.status != 416 && error.status != 501) throw error;
+                sampling = false;
                 return dav.read(item.remote, 0, item.size, signal, item.remoteTag);
             }
             // 忽略 Range 返回 200 的服务器直接沿用完整响应，避免重复下载。
@@ -89,6 +96,7 @@ final class DavDownload extends InputStream {
                 queued = split;
                 startAhead();
             }
+            if (queued == 0) sampling = false;
             return first;
         }
         Part part = stopped ? null : parts.peekFirst();
@@ -139,13 +147,18 @@ final class DavDownload extends InputStream {
         try {
             return readRange(data, offset, length);
         } catch (IOException failure) {
-            if (!signal.getAsBoolean()) server.transferFailed(failure);
+            if (!signal.getAsBoolean()) {
+                server.transferFailed(failure);
+                if (sampling && AddressRoutes.unreachable(failure)) server.davDownload.slow(helpers + 1);
+            }
+            sampling = false;
             throw failure;
         }
     }
 
     private int readRange(byte[] data, int offset, int length) throws IOException {
         if (length == 0) return 0;
+        if (sampling && started == 0) started = System.nanoTime();
         if (position == item.size) {
             if (response != null && response.read() != -1) throw new RemoteActions.Changed();
             return -1;
@@ -157,7 +170,14 @@ final class DavDownload extends InputStream {
             try {
                 int n = response.read(data, offset, (int) Math.min(length, item.size - position));
                 if (n <= 0) throw new EOFException();
+                long before = position;
                 position += n;
+                if ((before >>> 20) != (position >>> 20)
+                        && (server.yieldBandwidth() || primary != null && !primary.getAsBoolean())) sampling = false;
+                if (sampling && !stopped && position == item.size && !signal.getAsBoolean()) {
+                    server.davDownload.record(helpers + 1, (double) position / Math.max(1, System.nanoTime() - started));
+                    sampling = false;
+                }
                 return n;
             } catch (IOException failure) {
                 if (failure instanceof RemoteActions.Changed || retried || position == 0 || signal.getAsBoolean()) throw failure;

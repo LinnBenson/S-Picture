@@ -11,7 +11,7 @@ import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** 启动时按配置顺序预选并缓存首个可达地址，只有手动测试才并行检查全部地址。 */
+/** 启动时按配置顺序预选并缓存首个可达地址，按小组并发检查，保留地址顺序。 */
 final class AddressRoutes {
     private static final int SCAN_MS = 1500;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(6, 6, 5, TimeUnit.SECONDS,
@@ -35,7 +35,7 @@ final class AddressRoutes {
                 var list = album.endpoints();
                 if (list.size() < 2 || !seen.add(list)) continue;
                 try {
-                    route(g, list).select(Set.of(), false);
+                    route(g, list).select(Set.of());
                 } catch (InterruptedException cancelled) {
                     Thread.currentThread().interrupt();
                     return;
@@ -45,18 +45,25 @@ final class AddressRoutes {
     }
 
     static Route route(Context context, List<Endpoint> list) {
-        return routes.computeIfAbsent(list, key -> new Route(key,
+        return routes.computeIfAbsent(list, key -> new Route(context.getApplicationContext(), key,
                 context.getSharedPreferences("networkRoutes", Context.MODE_PRIVATE)));
     }
 
-    // 菜单只读本轮快照，不能在主线程等待 DNS 或端口探测。
+    // 只通知当前挂载的卡片，后台选址不等待界面刷新。
+    static final Set<NetworkCaption> captions = new CopyOnWriteArraySet<>();
+
+    private static void changed(List<Endpoint> list) {
+        for (var caption : captions) caption.changed(list);
+    }
+
+    // 卡片只读本轮快照，不能在主线程等待 DNS 或端口探测。
     static Endpoint cached(List<Endpoint> list) {
         Route route = routes.get(list);
         return route != null && route.checked == launch ? route.selected : null;
     }
 
     static void forget(List<Endpoint> list) {
-        routes.remove(list);
+        if (routes.remove(list) != null) changed(list);
     }
 
     // 保存新顺序时，即使以前用过同一排列，也从新首项开始检查。旧会话继续持有原路由。
@@ -84,7 +91,11 @@ final class AddressRoutes {
         private Endpoint disconnected;
         private long retryAfter;
 
-        Route(List<Endpoint> list, SharedPreferences history) {
+        private final Context app;
+        private String network;
+
+        Route(Context app, List<Endpoint> list, SharedPreferences history) {
+            this.app = app;
             this.list = List.copyOf(list);
             this.history = history;
             // 只保存序号。地址、端口、根路径或顺序变化后，旧序号不能套用到新配置。
@@ -94,25 +105,39 @@ final class AddressRoutes {
         private synchronized void refreshOrder() throws InterruptedException {
             // 若打开相册的请求已抢先完成选址，保留它写入的成功记录。
             if (checked != -1) return;
-            history.edit().remove(slot).apply();
-            select(Set.of(), false);
+            history.edit().remove(slot).remove(slot + ".net").remove(slot + ".day").apply();
+            select(Set.of());
         }
 
-        // 端口可达不代表能登录。只有实际读到根目录后才更新后台首选地址。
+        // 端口可达不代表能登录。只有实际读到根目录后才更新首选地址。
         synchronized void succeeded(Endpoint address) {
             int index = list.indexOf(address);
-            if (index >= 0 && history.getInt(slot, -1) != index)
-                history.edit().putInt(slot, index).apply();
+            if (index < 0 || !address.equals(selected) || network == null) return;
+            long day = System.currentTimeMillis() / 86400000L;
+            if (history.getInt(slot, -1) != index || !network.equals(history.getString(slot + ".net", null))
+                    || history.getLong(slot + ".day", -1) != day)
+                history.edit().putInt(slot, index).putString(slot + ".net", network)
+                        .putLong(slot + ".day", day).apply();
         }
 
-        synchronized Endpoint select(Set<Endpoint> failed, boolean backup) throws InterruptedException {
+        synchronized Endpoint select(Set<Endpoint> failed) throws InterruptedException {
             int round = launch;
-            // 只有后台任务单独拉起进程时才用历史地址。主界面启动后所有新连接共享本轮结果。
-            if (round == 0 && backup && failed.isEmpty() && checked != round) {
+            String current = NetworkLearning.environment(app);
+            if (!Objects.equals(network, current)) {
+                network = current;
+                checked = -1;
+                disconnected = null;
+            }
+            // 同一网络只复用近期成功读到根目录的地址，其他情况重新按顺序探测。
+            long age = System.currentTimeMillis() / 86400000L - history.getLong(slot + ".day", -1);
+            if (failed.isEmpty() && checked != round && network != null && age >= 0 && age <= 1
+                    && network.equals(history.getString(slot + ".net", null))) {
                 int index = history.getInt(slot, -1);
                 if (index >= 0 && index < list.size()) {
                     checked = round;
-                    return selected = list.get(index);
+                    selected = list.get(index);
+                    changed(list);
+                    return selected;
                 }
             }
             if (checked == round) {
@@ -129,12 +154,17 @@ final class AddressRoutes {
                 candidates.add(disconnected);
             }
             Endpoint result = null;
-            for (var next : candidates) {
-                if (failed.contains(next)) continue;
+            var pending = new ArrayList<>(candidates);
+            pending.removeAll(failed);
+            for (int start = 0; start < pending.size() && result == null; start += 3) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                if (INSTANCE.new Scan(List.of(next)).available(0)) {
-                    result = next;
-                    break;
+                var group = pending.subList(start, Math.min(start + 3, pending.size()));
+                Scan scan = INSTANCE.new Scan(group);
+                for (int i = 0; i < group.size(); i++) {
+                    if (scan.available(i)) {
+                        result = group.get(i);
+                        break;
+                    }
                 }
             }
             disconnected = null;
@@ -142,6 +172,7 @@ final class AddressRoutes {
             selected = result;
             // 探测期间可能已重新进入前台，旧结果不能冒充新一轮检查。
             checked = round;
+            changed(list);
             return result;
         }
 
@@ -149,10 +180,11 @@ final class AddressRoutes {
             if (address.equals(selected)) {
                 disconnected = address;
                 selected = null;
+                changed(list);
             }
             int index = history.getInt(slot, -1);
             if (index >= 0 && index < list.size() && address.equals(list.get(index)))
-                history.edit().remove(slot).apply();
+                history.edit().remove(slot).remove(slot + ".net").remove(slot + ".day").apply();
         }
     }
 

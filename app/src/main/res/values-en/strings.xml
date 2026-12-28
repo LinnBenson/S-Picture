@@ -171,9 +171,10 @@
     <string name="ui_sync_both_ways_with">Sync both ways with “</string>
     <string name="ui_skip_files_removed_to_free_up">”. Skip files removed to free up space.</string>
     <string name="ui_new_albums_in_pictures">New albums go to Pictures/S Picture with backup on. Albums with backup turned off are skipped.</string>
-    <string name="ui_server_files_replace_local_files_with">Server files replace local files with the same name if sizes differ or either copy was edited.</string>
-    <string name="ui_local_files_replace_server_files_with">Local files replace server files with the same name if sizes differ or either copy was edited.</string>
-    <string name="ui_deleting_a_local_file_can_also">Deleting a local file can also delete its server copy.</string>
+    <string name="ui_server_files_replace_local_files_with">The server wins conflicts. If a server album is gone, backed-up files on this device move to trash.</string>
+    <string name="ui_local_files_replace_server_files_with">This device wins conflicts. Missing server albums are uploaded again.</string>
+    <string name="ui_deleting_a_local_file_can_also">Deletions sync both ways. Server copies are deleted and local files move to trash.</string>
+    <string name="ui_sync_now">Sync now</string>
     <string name="ui_sync_albums">Sync albums?</string>
     <string name="ui_start_sync">Start sync</string>
     <string name="ui_backup_status_changed_try_again">Backup status changed. Try again.</string>
@@ -199,7 +200,6 @@
     <string name="ui_backup_messages">Backup messages</string>
     <string name="ui_select_network_album">Select network album</string>
     <string name="ui_waiting_to_sync">Waiting to sync</string>
-    <string name="ui_discover_new_albums">Discover new albums</string>
     <string name="ui_hold_an_album_to_enable_backup">Hold an album to enable backup</string>
     <string name="ui_restoring">Restoring</string>
     <string name="ui_waiting_to_restore">Waiting to restore</string>
@@ -217,7 +217,7 @@
     <string name="ui_overwrite_priority">Overwrite priority</string>
     <string name="ui_server">Server</string>
     <string name="ui_prefer_server_files">Prefer server files?</string>
-    <string name="ui_during_backup_and_sync_server_files">During backup and sync, server files replace local files with the same name if sizes differ or either copy was edited.</string>
+    <string name="ui_during_backup_and_sync_server_files">Server versions replace local files when changes conflict.</string>
     <string name="ui_use_server_files">Use server files</string>
     <string name="ui_add_a_network_album_in_albums">Add a network album in Albums first</string>
     <string name="ui_backup_albums">Backup albums</string>

@@ -215,8 +215,8 @@ final class RemoteSource extends MediaDataSource {
             if (playback && cancelled instanceof ReadCancellation signal && signal.startup != null)
                 signal.startup.block(position, n, reused);
             if (cancelled.getAsBoolean()) throw new InterruptedIOException();
-            if ((playback || transferring) && (position >>> 20) != ((position + n) >>> 20))
-                server.yieldBandwidth();
+            if ((playback || transferring) && (position >>> 20) != ((position + n) >>> 20)
+                    && server.yieldBandwidth()) sample = null;
             if (budget != null) budget.record(n);
             if (ranges != null) {
                 if (playback) ranges.lastRead = android.os.SystemClock.uptimeMillis();
@@ -360,7 +360,7 @@ final class RemoteSource extends MediaDataSource {
         long before = System.nanoTime();
         int n = stream.read(buffer, 0, limit);
         readNanos += System.nanoTime() - before;
-        if (n > 0 && position + n == length && !cancelled.getAsBoolean())
+        if (n > 0 && position + n == length && !cancelled.getAsBoolean() && !server.yieldBandwidth())
             sample.record(transferRequests, (double) length / Math.max(1, readNanos));
         return n;
     }

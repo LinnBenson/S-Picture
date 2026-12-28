@@ -8,6 +8,7 @@ final class TransferRead {
     final ReadCancellation signal;
     // 工作槽绑定独立的写入通道，与队列中的文件序号分开。
     final int worker;
+    boolean unsampled;
     private final int width;
     private final NetworkConcurrency.Transfer limits;
     private volatile ReadCancellation verification;
@@ -51,13 +52,32 @@ final class TransferRead {
     }
 
     InputStream open(Server server, Media item, BooleanSupplier primary) throws Exception {
+        if (server.dav != null || server.sftp() || limits.smbDownload() == 0)
+            return openSource(server, item, primary, 0);
+        int lanes = item.size >= TransferPipe.PARALLEL_MIN && item.time > 0
+                ? NetworkConcurrency.smbLanes(limits.smbDownload(), width) : 1;
+        var slots = SmbSlots.downloads.acquire(limits.smbDownload(), lanes, signal);
+        try {
+            return new FilterInputStream(openSource(server, item, primary, lanes)) {
+                @Override public void close() throws IOException {
+                    try { super.close(); } finally { slots.close(); }
+                }
+            };
+        } catch (Exception | Error failure) {
+            slots.close();
+            throw failure;
+        }
+    }
+
+    private InputStream openSource(Server server, Media item, BooleanSupplier primary, int reserved) throws Exception {
         boolean yielding = server.yieldBandwidth();
         boolean large = item.size >= TransferPipe.PARALLEL_MIN;
         if (server.dav != null && large && WebDav.strong(item.remoteTag)) {
             int streams = limits.davDownload();
-            // 两个大文件共享四路自动预算。小文件、手动多文件和后台让速仍沿用顺序读取。
+            // 两个大文件共享四路自动预算，手动档平分通道，后台让速时顺序读取。
             if (yielding) streams = 1;
-            else if (width > 1) streams = width == 2 && streams == 0 && item.size >= (8L << 20) ? 2 : 1;
+            else if (width > 1) streams = streams > 0 ? Math.max(1, streams / width)
+                    : width == 2 && item.size >= (8L << 20) ? 2 : 1;
             download = new DavDownload(server, item, signal, streams);
             download.primary = primary;
             return download;
@@ -67,7 +87,7 @@ final class TransferRead {
             if (primary != null) verification = new ReadCancellation(signal);
             verify(server, item);
             if (signal.getAsBoolean()) throw new InterruptedIOException();
-            parallel = new SmbStartup(server, item, limits.smbDownload(), yielding ? Math.max(width, 8) : width);
+            parallel = new SmbStartup(server, item, reserved, reserved > 0 ? 1 : width);
             parallel.primary = primary;
         }
         var source = server.source(item.remote, item.size, signal).observe(item);

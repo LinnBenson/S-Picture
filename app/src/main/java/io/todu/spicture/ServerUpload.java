@@ -57,6 +57,13 @@ final class ServerUpload {
     // 只在本批次复用已确认的冲突位置，候选名称仍需向服务器确认。
     private final java.util.concurrent.ConcurrentHashMap<String, Integer> conflicts;
 
+    // 查询与上传分阶段使用同一组通道，同一时刻每条 SFTP 通道只有一个使用者。
+    Server.Entry lookup(String name) throws Exception {
+        return server.backupEntry(directory, name, channel);
+    }
+
+    Server server() { return server; }
+
     boolean smbTarget() {
         return channel == null && server.dav == null;
     }
@@ -126,8 +133,9 @@ final class ServerUpload {
         }
     }
 
-    private static final class UploadSource extends FilterInputStream {
+    private final class UploadSource extends FilterInputStream {
         volatile boolean failed;
+        private long transferred;
 
         UploadSource(InputStream input) { super(input); }
 
@@ -142,7 +150,13 @@ final class ServerUpload {
 
         @Override public int read(byte[] data, int offset, int length) throws IOException {
             try {
-                return super.read(data, offset, length);
+                int n = super.read(data, offset, length);
+                if (n > 0) {
+                    long before = transferred;
+                    transferred += n;
+                    if ((before >>> 20) != (transferred >>> 20)) server.yieldBandwidth();
+                }
+                return n;
             } catch (IOException failure) {
                 failed = true;
                 throw failure;
@@ -206,7 +220,7 @@ final class ServerUpload {
 
     private long smb(Media item, InputStream input, boolean verifyTarget, TransferBytes bytes, String temp, long modified,
             boolean replace) throws Exception {
-        try (var file = server.smbFile(temp)) {
+        try (var slots = bytes.reserveUpload(server.smbUploadSetting); var file = server.smbFile(temp)) {
             file.createNewFile();
             boolean published = false;
             try {

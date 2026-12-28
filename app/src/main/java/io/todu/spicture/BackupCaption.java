@@ -36,7 +36,8 @@ final class BackupCaption implements SharedPreferences.OnSharedPreferenceChangeL
         int status = paused ? Backup.WAIT : prefs.getInt(key, Backup.WAIT);
         String state = paused ? tr(R.string.ui_paused) : switch (status) {
                     case Backup.DONE -> tr(R.string.ui_backup_complete);
-                    case Backup.BUSY -> tr(R.string.ui_backing_up);
+                    case Backup.BUSY -> tr(key.equals(Backup.STATUS + prefs.getString(Backup.SYNC_PATH, null))
+                            ? R.string.ui_syncing : R.string.ui_backing_up);
                     case Backup.ERROR -> tr(R.string.ui_backup_error);
                     case Backup.ACCESS -> tr(R.string.ui_waiting_for_write_access);
                     default -> tr(R.string.ui_waiting_for_backup);

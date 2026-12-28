@@ -89,12 +89,12 @@ final class VaultSync {
             check();
             int first = start;
             int width = Math.min(TransferBatch.width(items, first, upload && !remote.writer.smbTarget()),
-                    transfers.limits.files(upload && remote.server.sftp()));
+                    transfers.limits.files(remote.server, upload, items.get(first).size));
             if (remote.server.yieldBandwidth()) width = 1;
             if (upload && width > 1) width = remote.writer.prepareBatch(width);
             int count = TransferBatch.queueSize(items, first, width);
             boolean[] success = new boolean[count];
-            transfers.run(items, first, width, count, offset, total, upload ? remote.writer : null, (index, read, bytes) -> {
+            transfers.run(remote.server, items, first, width, count, offset, total, upload ? remote.writer : null, (index, read, bytes) -> {
                 int slot = index - first;
                 Media item = items.get(index);
                 try {
@@ -106,6 +106,7 @@ final class VaultSync {
                     } else VaultArchive.restore(context, keys, item, read, remote, bytes);
                     success[slot] = true;
                 } catch (Exception failure) {
+                    read.unsampled = true;
                     // 单个文件损坏不阻塞同批其他文件，取消信号交给批次统一处理。
                     bytes.check();
                 }

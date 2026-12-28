@@ -49,7 +49,8 @@ public class Gallery extends Screen {
 
     // 小窗可在 Activity 退到后台后继续播放，最后一个阅读者退出才恢复后台任务。
     void updateReadPriority() {
-        BackupJob.browsing(this, floatingViewer != null || started && (viewer != null || net.readingAlbum != null));
+        BackupJob.browsing(this, floatingViewer != null && floatingViewer.videoServer != null
+                || started && (net.readingAlbum != null || viewer != null && viewer.m != null && viewer.m.remote != null));
     }
 
     // 在详情页创建播放器之前撤销列表订阅，不等被遮挡的网格再次绘制。
@@ -566,6 +567,7 @@ public class Gallery extends Screen {
     @Override
     protected void onResume() {
         super.onResume();
+        BackupTrash.resume(this);
         if (settingsVisible && settingsPage != null) settingsPage.refreshPermissions();
         if (viewer != null) viewer.floating.resume();
     }
@@ -574,6 +576,7 @@ public class Gallery extends Screen {
     protected void onPause() {
         dragSelection.stop();
         if (viewer != null && !viewer.floating.active()) viewer.pause();
+        BackupTrash.pause(this);
         super.onPause();
     }
 
@@ -600,6 +603,10 @@ public class Gallery extends Screen {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == BackupTrash.REQUEST) {
+            BackupTrash.result(this, result == RESULT_OK);
+            return;
+        }
         if (request == AlbumAccess.REQUEST) {
             AlbumAccess.result(this, result == RESULT_OK ? data : null);
             return;
@@ -930,11 +937,26 @@ public class Gallery extends Screen {
                 input.setError(tr(R.string.ui_names_cannot_contain_path_separators));
                 return false;
             }
+            boolean backed = !remote && Backup.albums(prefs).contains(path);
+            String nextName = name.isEmpty() ? folder : name;
+            if (backed && (BackupAlbums.taken(prefs, path, nextName)
+                    || VaultBackup.FOLDER.equalsIgnoreCase(nextName))) {
+                input.setError(tr(R.string.ui_album_name_already_exists));
+                return false;
+            }
             var edit = prefs.edit();
+            // 拆分旧版同名相册时，原服务器目录仍由另一册使用，不能直接改名。
+            boolean separate = backed && BackupAlbums.conflicts(prefs).contains(path);
+            if (separate) {
+                edit.putLong("backupDisabledAt:" + Backup.source(prefs, path), System.currentTimeMillis())
+                        .putString("backupSource:" + path, java.util.UUID.randomUUID().toString())
+                        .remove(Backup.STATUS + path);
+            }
             if (name.isEmpty() || name.equals(folder)) edit.remove(slot);
             else edit.putString(slot, name);
             edit.apply();
-            if (!remote && Backup.albums(prefs).contains(path)) Backup.changed(this);
+            if (separate) BackupJob.configure(this);
+            else if (!remote) BackupJob.relocate(this, path, null);
             render();
             return true;
         }, null);
@@ -1008,6 +1030,10 @@ public class Gallery extends Screen {
         entries.add(new Entry(lock, security.locked(key) ? R.drawable.ic_unlock : R.drawable.ic_lock));
         int rename = entries.size();
         entries.add(new Entry(tr(R.string.ui_rename), R.drawable.ic_edit));
+        boolean localOptions = !remote && !inside && key.contains("/");
+        boolean backed = localOptions && Backup.albums(prefs).contains(key);
+        int sync = backed ? entries.size() : -1;
+        if (backed) entries.add(new Entry(tr(R.string.ui_sync_now), R.drawable.ic_sync));
         boolean stop = generating.active(key);
         int generate = remote && !inside ? entries.size() : -1;
         if (generate >= 0) entries.add(stop ? new Entry(tr(R.string.ui_stop_generating_thumbnails), R.drawable.ic_stop)
@@ -1018,11 +1044,11 @@ public class Gallery extends Screen {
         if (remote && !inside) entries.add(new Entry(tr(R.string.ui_clear_thumbnail_cache), R.drawable.ic_trash));
         int removeNetwork = remote ? entries.size() : -1;
         if (remote) entries.add(new Entry(tr(R.string.ui_remove_network_album), R.drawable.ic_remove));
-        int backup = !remote && !inside && key.contains("/") ? entries.size() : -1;
-        if (backup >= 0) entries.add(new Entry(Backup.albums(prefs).contains(key)
-                ? tr(R.string.ui_turn_off_backup) : tr(R.string.ui_enable_backup), R.drawable.ic_backup_busy));
-        int free = backup >= 0 && Backup.albums(prefs).contains(key) ? entries.size() : -1;
-        if (free >= 0) entries.add(new Entry(tr(R.string.ui_free_up_space), R.drawable.ic_remove));
+        int free = backed ? entries.size() : -1;
+        if (backed) entries.add(new Entry(tr(R.string.ui_free_up_space), R.drawable.ic_remove));
+        int backup = localOptions ? entries.size() : -1;
+        if (localOptions) entries.add(new Entry(backed ? tr(R.string.ui_turn_off_backup)
+                : tr(R.string.ui_enable_backup), R.drawable.ic_backup_busy));
         int restore = free >= 0 && released != null ? entries.size() : -1;
         if (restore >= 0) entries.add(new Entry(tr(BackupRestore.LABEL), R.drawable.ic_restore));
         int resetCover = entries.size();
@@ -1033,7 +1059,6 @@ public class Gallery extends Screen {
                 entries.stream().map(Entry::name).toArray(String[]::new),
                 i -> menuDrawable(entries.get(i).icon()),
                 subfolders, remote && !inside ? 1 : 0, removeNetwork,
-                remote && !inside ? i -> i == editNetwork ? AddressList.cachedAddress(this, key) : null : null,
                 index -> {
                     if (index == shareCode) {
                         albumQr.share(key);
@@ -1050,6 +1075,10 @@ public class Gallery extends Screen {
                         if (inMore && grid != null && grid.getAdapter() instanceof Tiles tiles
                                 && tiles.hiddenOnly && tiles.getItemCount() == 1) inMore = false;
                         render();
+                        return;
+                    }
+                    if (index == sync) {
+                        Backup.syncAlbum(this, key);
                         return;
                     }
                     if (index == backup) {

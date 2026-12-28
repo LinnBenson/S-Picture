@@ -79,6 +79,25 @@ enum NetworkConcurrency {
                     SFTP_DOWNLOAD.read(prefs), DAV_DOWNLOAD.read(prefs), BATCH.read(prefs));
         }
 
+        // 文件槽也占用通道。先分配可并行文件数，再由每个文件平分剩余预算。
+        int files(Server server, boolean upload) {
+            return files(server, upload, 0);
+        }
+
+        int files(Server server, boolean upload, long bytes) {
+            if (server == null) return files(false);
+            int count = files(upload && server.sftp());
+            if (server.yieldBandwidth()) return 1;
+            if (server.dav == null && !server.sftp())
+                count = Math.min(count, smbLanes(upload ? smbUpload : smbDownload, 1));
+            else if (server.dav != null && !upload && davDownload > 0)
+                count = Math.min(count, davDownload);
+            if (batch == 0 && !(upload && server.sftp() && sftpUpload > 0))
+                count = Math.min(count, (upload ? server.uploadFiles : server.downloadFiles)
+                        .files(bytes, upload && (server.sftp() || server.dav != null)).width());
+            return count;
+        }
+
         int files(boolean sftpTarget) {
             int count = batch == 0 ? 4 : batch;
             return sftpTarget && sftpUpload > 0 ? Math.min(count, sftpUpload) : count;

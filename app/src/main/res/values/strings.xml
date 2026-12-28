@@ -171,9 +171,10 @@
     <string name="ui_sync_both_ways_with">与「</string>
     <string name="ui_skip_files_removed_to_free_up">」双向同步，跳过已释放的文件。</string>
     <string name="ui_new_albums_in_pictures">新相册存入 Pictures/S Picture 并自动备份。已关闭备份的相册会跳过。</string>
-    <string name="ui_server_files_replace_local_files_with">同名文件大小不同或任一端有编辑时，服务器文件会覆盖本机原件。</string>
-    <string name="ui_local_files_replace_server_files_with">同名文件大小不同或任一端有编辑时，以本机为准。</string>
-    <string name="ui_deleting_a_local_file_can_also">本机删除文件时，服务器副本也可能被删除。</string>
+    <string name="ui_server_files_replace_local_files_with">冲突时以服务器为准。服务器相册已删除时，已备份的本机文件将移入回收站。</string>
+    <string name="ui_local_files_replace_server_files_with">冲突时以本机为准。服务器相册已删除时，将重新上传。</string>
+    <string name="ui_deleting_a_local_file_can_also">删除会双向同步。服务器副本将被删除，本机文件移入回收站。</string>
+    <string name="ui_sync_now">立即同步</string>
     <string name="ui_sync_albums">同步相册？</string>
     <string name="ui_start_sync">开始同步</string>
     <string name="ui_backup_status_changed_try_again">备份状态已变化，请重试</string>
@@ -199,7 +200,6 @@
     <string name="ui_backup_messages">备份消息</string>
     <string name="ui_select_network_album">选择网络相册</string>
     <string name="ui_waiting_to_sync">等待同步</string>
-    <string name="ui_discover_new_albums">自动发现新相册</string>
     <string name="ui_hold_an_album_to_enable_backup">长按相册开启备份</string>
     <string name="ui_restoring">正在恢复</string>
     <string name="ui_waiting_to_restore">等待恢复</string>
@@ -217,7 +217,7 @@
     <string name="ui_overwrite_priority">覆盖优先级</string>
     <string name="ui_server">服务器</string>
     <string name="ui_prefer_server_files">优先使用服务器文件？</string>
-    <string name="ui_during_backup_and_sync_server_files">同名文件大小不同，或检测到任一端有编辑时，备份和同步都会用服务器文件覆盖本机原件。</string>
+    <string name="ui_during_backup_and_sync_server_files">文件冲突时，服务器版本会覆盖本机文件。</string>
     <string name="ui_use_server_files">使用服务器</string>
     <string name="ui_add_a_network_album_in_albums">请先在相册页添加网络相册</string>
     <string name="ui_backup_albums">备份相册</string>

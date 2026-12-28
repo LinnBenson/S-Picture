@@ -30,6 +30,21 @@ final class TransferBatch {
     private final int full;
     private volatile Exception failure;
     private int completed;
+    private Server server;
+    private AdaptiveWindow window;
+    private boolean metadata;
+    private volatile boolean limited, invalid;
+
+    // 固定档也遵守前台让速，但不参与自动档采样。
+    TransferBatch observe(Server server, boolean upload, boolean metadata) {
+        this.server = server;
+        this.metadata = metadata;
+        if (server != null && limits.batch() == 0
+                && !((upload || metadata) && server.sftp() && limits.sftpUpload() > 0)) {
+            window = metadata ? server.metadataWindow : upload ? server.uploadFiles : server.downloadFiles;
+        }
+        return this;
+    }
 
     TransferBatch(int width, NetworkConcurrency.Transfer limits, BooleanSupplier stopped,
             boolean verify, Progress progress) {
@@ -117,6 +132,12 @@ final class TransferBatch {
     }
 
     void run(List<Media> items, int first, Copy copy) throws Exception {
+        if (window != null && !metadata) {
+            long size = items.get(first).size;
+            boolean single = window == server.uploadFiles && (server.sftp() || server.dav != null);
+            window = size <= 0 || size >= (32L << 20) ? null : window.files(size, single);
+        }
+        long started = System.nanoTime();
         var tasks = new ArrayList<CompletableFuture<Void>>();
         try {
             for (int i = 1; i < reads.length; i++) {
@@ -124,6 +145,7 @@ final class TransferBatch {
                 try {
                     tasks.add(CompletableFuture.runAsync(() -> drain(items, first, slot, copy), WORKERS));
                 } catch (RejectedExecutionException busy) {
+                    limited = true;
                     // 并发池已满时由已启动的槽和当前线程继续消费，不额外创建工作线程。
                     break;
                 }
@@ -133,12 +155,33 @@ final class TransferBatch {
             // 不使用 cancel(true) 提前结束等待，避免清理临时文件时目标连接已被释放。
             if (!tasks.isEmpty()) CompletableFuture.allOf(tasks.toArray(new CompletableFuture<?>[0])).join();
         }
+        if (window != null && !limited && !stopped.getAsBoolean() && !server.yieldBandwidth()) {
+            if (failure != null && AddressRoutes.unreachable(failure)) window.slow(reads.length);
+            else if (failure == null && !invalid && completed() == percent.length)
+                measure(items, first, System.nanoTime() - started);
+        }
         if (failure != null) throw failure;
         if (cancelled() || completed() != percent.length) throw new InterruptedIOException();
     }
 
+    // 文件按字节计速，属性请求按条目计速。末尾不足一组和单个大文件不作为并发收益样本。
+    private void measure(List<Media> items, int first, long elapsed) {
+        if (elapsed <= 0 || items.size() - first < Math.max(2, reads.length)) return;
+        long units = 0;
+        for (int i = 0; i < percent.length; i++) {
+            long size = items.get(first + i).size;
+            if (!metadata && (size <= 0 || size >= (32L << 20))) return;
+            units += metadata ? 1 : size;
+        }
+        window.record(reads.length, (double) units / elapsed);
+    }
+
     private void drain(List<Media> items, int first, int worker, Copy copy) {
         while (!cancelled()) {
+            if (server != null && server.yieldBandwidth()) {
+                limited = true;
+                if (worker != 0) return;
+            }
             int slot;
             TransferRead read;
             synchronized (this) {
@@ -157,6 +200,7 @@ final class TransferBatch {
             var bytes = new TransferBytes(items.get(first + slot).size, full == 200, this::cancelled)
                     .report((value, checking) -> report(slot, Math.min((checking ? 100 : 0) + value, full - 1)));
             copy.run(first + slot, read, bytes);
+            if (read.unsampled) invalid = true;
             synchronized (this) {
                 completed++;
                 report(slot, full);

@@ -101,6 +101,8 @@ final class RemoteDownloads {
         prefetch.shutdownNow();
     }
 
+    private static final class YieldPrefetch extends InterruptedIOException {}
+
     private final class Transfer implements Runnable {
         final Server server;
         final Media media;
@@ -121,6 +123,7 @@ final class RemoteDownloads {
         final long ticket = CacheCleanup.revision();
         final ReadCancellation read = new ReadCancellation(this::stopped);
         volatile boolean primary;
+        private boolean holdingSlots;
         volatile TransferRead parallel;
 
         private void releasePriority() {
@@ -133,7 +136,9 @@ final class RemoteDownloads {
         // 翻页时让重叠窗口中的邻图暂让带宽。只在两次读取之间等待，不能持有协议锁。
         private void yieldToCurrent() throws InterruptedIOException {
             if (stopped()) throw new InterruptedIOException();
+            // 手动档的预取持有总通道预算。必须先关闭流归还预算，不能占着通道等待当前页。
             if (primary || focused == null) return;
+            if (holdingSlots) throw new YieldPrefetch();
             synchronized (priority) {
                 while (!primary && focused != null && !stopped()) {
                     try {
@@ -156,11 +161,14 @@ final class RemoteDownloads {
 
         // 分享原件和大图共用下载设置，批量分享时为另一个文件预留通道。
         private InputStream open() throws Exception {
-            if ((!media.video() || reporting || width > 1) && media.size >= TransferPipe.PARALLEL_MIN) {
-                var limits = new NetworkConcurrency.Transfer(gallery.prefs);
+            var limits = new NetworkConcurrency.Transfer(gallery.prefs);
+            if ((!media.video() || reporting || width > 1) && media.size >= TransferPipe.PARALLEL_MIN
+                    || server.dav == null && !server.sftp() && limits.smbDownload() > 0) {
                 parallel = new TransferRead(this::stopped, width, limits);
                 if (stopped()) throw new InterruptedIOException();
-                return parallel.open(server, media, () -> primary);
+                var stream = parallel.open(server, media, () -> primary);
+                holdingSlots = server.dav == null && !server.sftp() && limits.smbDownload() > 0;
+                return stream;
             }
             var source = server.source(media.remote, media.size, read).observe(media);
             return new FilterInputStream(source.input()) {
@@ -205,6 +213,7 @@ final class RemoteDownloads {
         public void run() {
             if (cancelled) return;
             File file = null;
+            boolean retry = false;
             try {
                 yieldToCurrent();
                 if (reuse()) return;
@@ -262,11 +271,19 @@ final class RemoteDownloads {
                         DownloadCache.release(gallery, complete);
                     }
                 });
+            } catch (YieldPrefetch yielded) {
+                retry = true;
             } catch (Exception error) {
                 if (!cancelled) gallery.runOnUiThread(() -> finish(null));
             } finally {
-                releasePriority();
                 CacheParts.finish(file);
+                holdingSlots = false;
+                // 旧任务完全释放资源后才重排，保留翻页期间获得的前台优先级。
+                if (!retry) releasePriority();
+                else gallery.runOnUiThread(() -> {
+                    if (pending.get(media) == this && !cancelled)
+                        (primary ? foreground : prefetch).execute(this);
+                });
             }
         }
 

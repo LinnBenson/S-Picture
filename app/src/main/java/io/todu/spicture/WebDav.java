@@ -116,12 +116,15 @@ final class WebDav {
             if (response.code() != 207) throw new Failure(response.code());
             var parser = Xml.newPullParser();
             parser.setInput(response.body().byteStream(), null);
+            boolean received = false;
             while (parser.next() != XmlPullParser.END_DOCUMENT) {
                 if (parser.getEventType() != XmlPullParser.START_TAG
                         || !DavProperties.dav(parser) || !"response".equals(parser.getName())) continue;
+                received = true;
                 var resource = parse(parser, target, children, backup);
                 if (resource != null) result.add(resource);
             }
+            if (backup && !received) throw new IOException("服务器未返回目录状态");
         }
         // 备份保留未知长度的目录项，避免误判为缺失文件，也不为每一项追加 HEAD。
         if (backup) return result;
@@ -210,15 +213,26 @@ final class WebDav {
 
     // 只采纳当前目录的直接子项。所有请求都从原连接地址重建，绝不直接访问返回的链接。
     private Resource parse(XmlPullParser xml, HttpUrl target, boolean children, boolean backup) throws Exception {
-        var props = DavProperties.read(xml);
+        var props = DavProperties.read(xml, backup);
         if (props == null) return null;
         String href = props.href;
         var link = href == null ? null : target.resolve(href);
-        if (link == null) return null;
+        if (link == null) {
+            if (backup) throw new IOException("目录响应缺少有效路径");
+            return null;
+        }
         var parts = link.pathSegments();
         int count = parts.size();
         if (parts.get(count - 1).isEmpty()) count--;
         var expected = target.pathSegments();
+        if (backup && children && count == expected.size() - 1
+                && parts.subList(0, count).equals(expected.subList(0, count))) {
+            if (!props.accepted) throw new IOException("无法确认目录状态");
+            return null;
+        }
+        if (backup && children && (count != expected.size()
+                || !parts.subList(0, count - 1).equals(expected.subList(0, count - 1))))
+            throw new IOException("目录响应范围不一致");
         if (count == 0 || count != expected.size()) return null;
         int prefix = children ? count - 1 : count;
         for (int i = 0; i < prefix; i++)
@@ -292,6 +306,18 @@ final class WebDav {
 
     private static final java.util.regex.Pattern RANGE =
             java.util.regex.Pattern.compile("(?i)bytes +([0-9]+)-([0-9]+)/([0-9]+)");
+
+    // 只查询目标文件。权限不足、响应缺项都不能当成文件不存在。
+    Server.Entry backupEntry(String path) throws Exception {
+        try {
+            var entries = properties(path, false, null, false, false);
+            if (entries.size() != 1) throw new IOException();
+            return entries.get(0).entry;
+        } catch (Failure error) {
+            if (error.status == 404) return null;
+            throw error;
+        }
+    }
 
     private Resource stat(String path, long size) throws Exception {
         return stat(path, size, null);

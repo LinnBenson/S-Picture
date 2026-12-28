@@ -15,6 +15,8 @@ final class SmbStartup {
     private volatile boolean stopped;
     private final VideoReadPolicy policy;
     private final boolean fixed;
+    private final boolean multiple;
+    private boolean yielding;
     // 同一条输入流从邻图变为当前图时，只扩展后续窗口，不重新打开文件头。
     java.util.function.BooleanSupplier primary;
     private boolean warming;
@@ -27,22 +29,23 @@ final class SmbStartup {
     private boolean settled;
 
     SmbStartup(Server server, Media media, VideoRanges ranges, VideoReadPolicy policy, boolean prime) {
-        this(server, media, ranges, policy, prime, policy.smbLimit() - 1, policy.fixed());
+        this(server, media, ranges, policy, prime, policy.smbLimit() - 1, policy.fixed(), false);
     }
 
     // 单路下载也保留读前、读后的源版本检查。
     SmbStartup(Server server, Media media, int setting, int files) {
         this(server, media, new VideoRanges(1), null, false,
-                NetworkConcurrency.smbLanes(setting, files) - 1, setting > 0);
+                NetworkConcurrency.smbLanes(setting, files) - 1, setting > 0, files > 1);
     }
 
     private SmbStartup(Server server, Media media, VideoRanges ranges, VideoReadPolicy policy,
-            boolean prime, int helpers, boolean fixed) {
+            boolean prime, int helpers, boolean fixed, boolean multiple) {
+        this.multiple = multiple;
         this.fixed = fixed;
         lanes = new SmbReadLane[helpers];
         // 整文件读取不会跳转，直接从四路起步，减少普通照片在试探阶段消耗的时间。
         if (policy == null && !fixed) {
-            int hint = media.size >= (8L << 20) ? server.downloadHint : 0;
+            int hint = media.size >= (8L << 20) ? (multiple ? server.batchDownloadHint : server.downloadHint) : 0;
             depth = Math.min(hint > 0 ? Math.max(1, hint - 2) : 3, helpers);
         }
         if (policy != null && !fixed && !prime) depth = Math.min(helpers, policy.smbRestart());
@@ -104,7 +107,10 @@ final class SmbStartup {
             releaseAbove(depth);
         }
         if (policy == null && settled) {
-            if (!server.yieldBandwidth()) server.downloadHint = depth;
+            if (!server.yieldBandwidth()) {
+                if (multiple) server.batchDownloadHint = depth;
+                else server.downloadHint = depth;
+            }
             releaseAbove(depth);
         }
         sampled = consecutive;
@@ -145,6 +151,20 @@ final class SmbStartup {
         }
         // 固定档直接启用所选通道，跳转后仍使用同一档位。
         if (fixed && !warming) depth = policy == null ? lanes.length : Math.max(0, policy.lanes() - 1);
+        // 让速只影响之后的预读，前台结束后重新测量，不把受限速度写入学习记录。
+        if (policy == null) {
+            boolean busy = server.yieldBandwidth();
+            if (busy != yielding) {
+                yielding = busy;
+                if (busy) releaseAbove(1);
+                depth = busy ? 1 : fixed ? lanes.length : Math.min(3, lanes.length);
+                consecutive = sampled = 0;
+                sampleStart = System.nanoTime();
+                previousRate = 0;
+                settled = false;
+            }
+            if (busy) depth = 1;
+        }
         expected = position + BLOCK;
         for (int i = 0; i < lanes.length; i++) {
             var lane = lanes[i];
@@ -157,7 +177,7 @@ final class SmbStartup {
             }
             break;
         }
-        if (!fixed && !warming) adjust();
+        if (!fixed && !warming && !yielding) adjust();
         for (int i = 0; i < depth; i++) request(i, position + (i + 1L) * BLOCK);
         return 0;
     }

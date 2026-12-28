@@ -129,16 +129,12 @@ final class SettingsOptions {
         var card = card(block);
         var labels = ThumbnailStore.limitLabels();
         String title = tr(R.string.ui_thumbnail_cache_limit);
-        var limit = option(card, title, labels[g.thumbnails.limitIndex()]);
         var cache = option(card(block), tr(R.string.ui_clear_cache), cacheSizes == null ? "…" : cacheLabel());
-        g.taps.bind((View) limit.getParent(), v ->
-                g.sortSheet(title, labels, i -> R.drawable.ic_photos, g.thumbnails.limitIndex(), index -> {
-                    int previous = g.thumbnails.limitIndex();
-                    if (previous == index) return;
-                    g.thumbnails.setLimit(g.prefs, index);
-                    limit.setText(labels[index]);
-                    if (index < previous) refreshCache(cache);
-                }));
+        slider(card, title, labels, g.thumbnails.limitIndex(), index -> {
+            int previous = g.thumbnails.limitIndex();
+            g.thumbnails.setLimit(g.prefs, index);
+            if (index < previous) refreshCache(cache);
+        });
         refreshCache(cache);
         g.taps.bind((View) cache.getParent(), v -> {
             if (cacheSizes == null) pendingCacheDialog = cache;
@@ -160,17 +156,22 @@ final class SettingsOptions {
 
     private void swipeRateOption(LinearLayout card) {
         String title = tr(R.string.ui_swipe_seek_rate);
-        String[] choices = new String[Playback.MAX_RATE_STEPS];
-        for (int step = 1; step <= choices.length; step++) {
-            choices[step - 1] = step / 2 + (step % 2 == 0 ? "x" : ".5x");
-        }
-        var value = option(card, title, choices[Playback.swipeRateSteps(g.prefs) - 1]);
-        g.taps.bind((View) value.getParent(), v ->
-                g.sortSheet(title, choices, i -> R.drawable.ic_seek,
-                        Playback.swipeRateSteps(g.prefs) - 1, index -> {
-                            g.prefs.edit().putInt(Playback.SWIPE_RATE, index + 1).apply();
-                            value.setText(choices[index]);
-                        }));
+        String[] labels = new String[Playback.MAX_RATE_STEPS];
+        for (int step = 1; step <= labels.length; step++)
+            labels[step - 1] = step / 2 + (step % 2 == 0 ? "x" : ".5x");
+        slider(card, title, labels, Playback.swipeRateSteps(g.prefs) - 1,
+                index -> g.prefs.edit().putInt(Playback.SWIPE_RATE, index + 1).apply());
+    }
+
+    private void slider(LinearLayout card, String title, String[] labels, int index,
+            java.util.function.IntConsumer commit) {
+        var value = option(card, title, "");
+        // 去掉跳转箭头，数值仍与上下两行对齐。
+        value.setCompoundDrawablesRelative(null, null, null, null);
+        value.setPaddingRelative(g.dp(8), g.dp(6), g.dp(34), g.dp(6));
+        var slider = new SettingsSlider(g, value, labels, index, commit);
+        slider.setContentDescription(title);
+        card.addView(slider, -1, -2);
     }
 
     private void previewThreads(LinearLayout storage) {

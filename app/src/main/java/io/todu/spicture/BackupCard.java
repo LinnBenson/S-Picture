@@ -142,7 +142,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         if (!title.contentEquals(destination.getText())) destination.setText(title);
         boolean retrying = g.prefs.contains(BackupRetry.COUNT);
         error |= g.prefs.contains(BackupRetry.NOTICE);
-        boolean ready = key != null && !busy && mode != Backup.RESTORE
+        boolean ready = key != null && !busy && !BackupTrash.awaitingConfirmation() && mode != Backup.RESTORE
                 && (mode == Backup.AUTO || error || count == 0);
         summary.setEnabled(count > 0);
         canSync = ready;
@@ -150,7 +150,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
         updateActions();
         String status = paused ? tr(R.string.ui_paused) : count == 0
                 ? mode == Backup.MERGE ? tr(R.string.ui_waiting_to_sync)
-                : Backup.discover(g.prefs) ? tr(R.string.ui_discover_new_albums) : tr(R.string.ui_hold_an_album_to_enable_backup)
+                : tr(R.string.ui_hold_an_album_to_enable_backup)
                 : mode == Backup.RESTORE ? busy ? tr(R.string.ui_restoring) : tr(R.string.ui_waiting_to_restore)
                 : busy ? mode == Backup.MERGE ? tr(R.string.ui_syncing) : tr(R.string.ui_backup_active)
                 : error ? tr(R.string.ui_backup_incomplete) : mode == Backup.MERGE ? tr(R.string.ui_waiting_to_sync)
@@ -215,7 +215,7 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                 () -> choose(g, () -> {}));
         addOption(dialog, group, paused ? tr(R.string.ui_resume_backup) : tr(R.string.ui_pause_backup),
                 paused ? R.drawable.ic_play : R.drawable.ic_stop, false, () -> {
-                    g.prefs.edit().remove(Backup.MODE).remove(BackupRestore.PATH)
+                    g.prefs.edit().remove(Backup.MODE).remove(Backup.SYNC_PATH).remove(BackupRestore.PATH)
                             .putBoolean(Backup.PAUSE, !paused).apply();
                     Backup.changed(g);
                 });
@@ -345,7 +345,6 @@ final class BackupCard extends LinearLayout implements SharedPreferences.OnShare
                     if (!dialog.isShowing()) return;
                     BackupAccess.authorize(g, path, () -> {
                         dialog.dismiss();
-                        g.prefs.edit().putBoolean("backupImport:" + Backup.source(g.prefs, path), true).apply();
                         BackupJob.configure(g);
                         g.toast(tr(R.string.ui_write_access_granted));
                     });

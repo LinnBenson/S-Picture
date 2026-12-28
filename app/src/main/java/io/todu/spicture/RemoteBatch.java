@@ -33,7 +33,7 @@ final class RemoteBatch {
         this.g = g;
         this.single = single;
         items = single == null ? g.selection.snapshot() : List.of(single);
-        parallel = items.size() > 1 && new NetworkConcurrency.Transfer(g.prefs).files(false) > 1;
+        parallel = items.size() > 1 && new NetworkConcurrency.Transfer(g.prefs).files(g.net.server, false) > 1;
         dialog = g.sheet();
         status = g.label("", 16, false);
         status.setSingleLine();

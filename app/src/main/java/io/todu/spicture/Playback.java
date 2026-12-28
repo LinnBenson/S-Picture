@@ -15,7 +15,7 @@ final class Playback implements SeekController.Output {
     static final String AUTO_LOOP = "videoAutoLoop";
     static final String SWIPE_SEEK = "videoSwipeSeek";
     static final String SWIPE_RATE = "videoSwipeSeekRate";
-    static final int MAX_RATE_STEPS = 20;
+    static final int MAX_RATE_STEPS = 24;
     static final String SKIP_KEY = "videoSkipSeconds";
     static final boolean DEFAULT_AUTO_PLAY = true;
     static final boolean DEFAULT_AUTO_LOOP = true;

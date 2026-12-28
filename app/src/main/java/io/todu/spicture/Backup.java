@@ -19,7 +19,7 @@ final class Backup {
     static final String MESSAGES = "backupMessages", UNREAD_ERROR = "backupUnreadError";
     static final int AUTO = 0, CHECK = 1, MERGE = 2, RESTORE = 3;
     static final String SERVER_FIRST = "backupServerFirst";
-    static final String MODE = "backupMode";
+    static final String MODE = "backupMode", SYNC_PATH = "backupSyncPath";
     static final String RESUME = "backupResume:";
     static final String STATUS = "backupStatus:";
 
@@ -40,18 +40,14 @@ final class Backup {
         return prefs.getString(SESSION, "") + ":" + prefs.getString("backupSource:" + path, "");
     }
 
-    static boolean discover(SharedPreferences prefs) {
-        return prefs.getString(SESSION, "").equals(prefs.getString("backupDiscovery", null));
-    }
-
     static boolean enabled(SharedPreferences prefs) {
         return prefs.contains(TARGET) && !prefs.getBoolean(PAUSE, false) &&
-                (VaultBackup.enabled(prefs) || discover(prefs) || !albums(prefs).isEmpty() || prefs.getInt(MODE, AUTO) == MERGE);
+                (VaultBackup.enabled(prefs) || !albums(prefs).isEmpty() || prefs.getInt(MODE, AUTO) == MERGE);
     }
 
     static void target(Context context, String key) {
         var prefs = prefs(context);
-        var edit = prefs.edit().putString(TARGET, key).remove(PAUSE).remove(MODE).remove(BackupRestore.PATH);
+        var edit = prefs.edit().putString(TARGET, key).remove(PAUSE).remove(MODE).remove(SYNC_PATH).remove(BackupRestore.PATH);
         if (!java.util.Objects.equals(key, prefs.getString(TARGET, null))) {
             if (prefs.contains(TARGET)) BackupJob.clearReleased(context, null);
             VaultBackup.clear(edit);
@@ -88,12 +84,21 @@ final class Backup {
     private static void enable(Gallery g, String path, String volume, boolean writable) {
         var selected = new HashSet<>(albums(g.prefs));
         if (!selected.add(path)) return;
-        var edit = g.prefs.edit().remove(MODE).remove(BackupRestore.PATH)
+        if (BackupAlbums.taken(g.prefs, path, BackupAlbums.name(g.prefs, path))) {
+            g.toast(tr(R.string.ui_album_name_already_exists));
+            return;
+        }
+        var edit = g.prefs.edit().remove(MODE).remove(SYNC_PATH).remove(BackupRestore.PATH)
                 .putString("backupVolume:" + path, volume);
         BackupAccess.setMode(edit, path, volume, writable);
         // 同一目标重新启用时沿用成功记录，但不追溯停用期间的删除和文件改名。
         String source = "backupSource:" + path;
-        if (!g.prefs.contains(source)) edit.putString(source, UUID.randomUUID().toString());
+        String previous = source(g.prefs, path);
+        // 所有相册都停用时不会有定时任务，重新启用也要核对保留期。
+        if (!g.prefs.contains(source) || BackupIndex.expired(g.prefs, previous)
+                || BackupAlbums.taken(g.prefs, path, g.prefs.getString("backupFolder:" + previous, "")))
+            edit.putString(source, UUID.randomUUID().toString());
+        else edit.remove("backupDisabledAt:" + previous);
         BackupAlbums.exclusion(g.prefs, edit, path, false);
         edit.putStringSet(ALBUMS, selected).remove(STATUS + path).apply();
         changed(g);
@@ -106,11 +111,13 @@ final class Backup {
         if (!selected.remove(path)) return;
         var edit = g.prefs.edit().putStringSet(ALBUMS, selected).remove(STATUS + path)
                 .putString(RESUME + path, UUID.randomUUID().toString());
+        edit.putLong("backupDisabledAt:" + source(g.prefs, path), System.currentTimeMillis());
         BackupAccess.clear(edit, path);
         BackupAlbums.exclusion(g.prefs, edit, path, true);
         BackupJob.clearReleased(g, source(g.prefs, path));
-        if (selected.isEmpty() || path.equals(g.prefs.getString(BackupRestore.PATH, null)))
-            edit.remove(MODE).remove(BackupRestore.PATH);
+        if (selected.isEmpty() || path.equals(g.prefs.getString(BackupRestore.PATH, null))
+                || path.equals(g.prefs.getString(SYNC_PATH, null)))
+            edit.remove(MODE).remove(SYNC_PATH).remove(BackupRestore.PATH);
         edit.apply();
         changed(g);
     }
@@ -135,35 +142,67 @@ final class Backup {
             return;
         }
         if (!allowManual(g)) return;
-        if (mode == MERGE) {
-            String target = g.prefs.getString(TARGET, null);
-            var selected = albums(g.prefs);
-            if (target == null) return;
-            var details = g.box(true);
-            SheetMenu.detail(g, details, R.drawable.ic_cloud, tr(R.string.ui_sync_both_ways_with) + g.title(target) + tr(R.string.ui_skip_files_removed_to_free_up));
-            SheetMenu.detail(g, details, R.drawable.ic_folder,
-                    tr(R.string.ui_new_albums_in_pictures));
-            SheetMenu.detail(g, details, R.drawable.ic_edit,
-                    g.prefs.getBoolean(SERVER_FIRST, false)
-                            ? tr(R.string.ui_server_files_replace_local_files_with)
-                            : tr(R.string.ui_local_files_replace_server_files_with));
-            SheetMenu.detail(g, details, R.drawable.ic_trash, tr(R.string.ui_deleting_a_local_file_can_also));
-            BackupAccess.addRows(g, details, selected);
-            g.prompt(tr(R.string.ui_sync_albums), details, tr(R.string.ui_start_sync), () -> {
-                if (!target.equals(g.prefs.getString(TARGET, null)) || !selected.equals(albums(g.prefs))
-                        || BackupJob.releasing != null) g.toast(tr(R.string.ui_backup_status_changed_try_again));
-                else if (allowManual(g)) enqueue(g, MERGE);
-                return true;
-            }, null);
-            return;
-        }
-        enqueue(g, mode);
+        if (mode == MERGE) confirmSync(g, null);
+        else enqueue(g, mode, null);
     }
 
-    private static void enqueue(Gallery g, int mode) {
+    static boolean albumReady(Gallery g, String path, String source) {
+        if (!Backup.albums(g.prefs).contains(path) || !source.equals(Backup.source(g.prefs, path))) {
+            g.toast(tr(R.string.ui_album_changed_try_again));
+        } else if (BackupAlbums.conflicts(g.prefs).contains(path)) {
+            g.toast(tr(R.string.ui_album_name_already_exists));
+        } else if (g.prefs.getBoolean(Backup.PAUSE, false)) {
+            g.toast(tr(R.string.ui_resume_backup_first));
+        } else if (g.release != null || BackupJob.releasing != null || BackupTrash.awaitingConfirmation()
+                || g.prefs.getInt(Backup.MODE, Backup.AUTO) != Backup.AUTO) {
+            g.toast(tr(R.string.ui_wait_for_the_current_task));
+        } else return true;
+        return false;
+    }
+
+    static void syncAlbum(Gallery g, String path) {
+        if (albumReady(g, path, source(g.prefs, path)) && allowManual(g))
+            confirmSync(g, path);
+    }
+
+    private static void confirmSync(Gallery g, String path) {
+        String target = g.prefs.getString(TARGET, null);
+        if (target == null) return;
+        String id = path == null ? null : source(g.prefs, path);
+        var selected = path == null ? albums(g.prefs) : Set.of(path);
+        var details = g.box(true);
+        SheetMenu.detail(g, details, R.drawable.ic_cloud, tr(R.string.ui_sync_both_ways_with)
+                + g.title(target) + tr(R.string.ui_skip_files_removed_to_free_up));
+        if (path == null)
+            SheetMenu.detail(g, details, R.drawable.ic_folder, tr(R.string.ui_new_albums_in_pictures));
+        SheetMenu.detail(g, details, R.drawable.ic_edit, g.prefs.getBoolean(SERVER_FIRST, false)
+                ? tr(R.string.ui_server_files_replace_local_files_with)
+                : tr(R.string.ui_local_files_replace_server_files_with));
+        SheetMenu.detail(g, details, R.drawable.ic_trash, tr(R.string.ui_deleting_a_local_file_can_also));
+        BackupAccess.addRows(g, details, selected);
+        String title = path == null ? tr(R.string.ui_sync_albums) : g.title(path);
+        g.prompt(title, details, tr(R.string.ui_start_sync), () -> {
+            if (path != null && !albumReady(g, path, id)) return true;
+            if (!target.equals(g.prefs.getString(TARGET, null)) || BackupJob.releasing != null
+                    || path == null && !selected.equals(albums(g.prefs)))
+                g.toast(tr(R.string.ui_backup_status_changed_try_again));
+            else if (allowManual(g)) enqueue(g, MERGE, path);
+            return true;
+        }, null);
+    }
+
+    static void enqueue(Gallery g, int mode, String path) {
         BackupRetry.now(g.prefs);
-        g.prefs.edit().putInt(MODE, mode).remove(PAUSE).remove(BackupRestore.PATH).apply();
-        changed(g);
+        var edit = g.prefs.edit().putInt(MODE, mode).remove(PAUSE).remove(BackupRestore.PATH);
+        if (path == null) {
+            edit.remove(SYNC_PATH).apply();
+            changed(g);
+        } else {
+            // 范围和任务类型一并保存，断网重试时不扩大到其他相册。
+            progress = null;
+            edit.putString(SYNC_PATH, path).remove(STATUS + path).apply();
+            BackupJob.configure(g);
+        }
     }
 
     static void changed(Context context) {

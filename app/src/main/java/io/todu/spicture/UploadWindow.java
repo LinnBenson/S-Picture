@@ -40,6 +40,7 @@ final class UploadWindow implements Closeable {
     private long confirmed, sampleStart, sampleBytes, nextReport;
     private double previousRate;
     private volatile boolean failed;
+    private boolean yielding;
 
     int peak() {
         return peak;
@@ -73,9 +74,11 @@ final class UploadWindow implements Closeable {
         if (limit < 2 || !addLane() || !addLane()) return false;
         width = 2;
         // 小文件只用初始两路。长传输从上次有效档位的前一档开始，保留降档空间。
-        int initial = bytes.fixedUpload() ? limit : Math.min(limit, server.uploadHint - 2);
+        int hint = bytes.multiple() ? server.batchUploadHint : server.uploadHint;
+        int initial = bytes.fixedUpload() ? limit : Math.min(limit, hint - 2);
         int target = (int) Math.min(initial, 1 + (length - 1) / block);
-        if (bytes.fixedUpload() || length >= 32L * block)
+        yielding = server.yieldBandwidth();
+        if (!yielding && (bytes.fixedUpload() || length >= 32L * block))
             while (width < target && addLane()) width++;
         sampleStart = System.nanoTime();
         long sent = 0;
@@ -141,9 +144,18 @@ final class UploadWindow implements Closeable {
         long now = System.nanoTime();
         if (now >= nextReport) {
             bytes.uploadProgress(confirmed);
-            if (server.yieldBandwidth() && width > 2) {
-                width = limit = 2;
+            boolean busy = server.yieldBandwidth();
+            if (busy != yielding) {
+                yielding = busy;
                 previousRate = 0;
+                sampleStart = now;
+                samples = 0;
+                sampleBytes = confirmed;
+                if (busy) width = 2;
+                else if (bytes.fixedUpload()) {
+                    int target = (int) Math.min(limit, 1 + (length - confirmed) / block);
+                    while (width < target && addLane()) width++;
+                }
             }
             nextReport = now + 150_000_000L;
         }
@@ -154,7 +166,7 @@ final class UploadWindow implements Closeable {
             spare.writer.close();
         }
         // 按完整轮次采样，避免把六路的八个分块算成两轮满载。尾部数据不足时停止扩容。
-        if (!bytes.fixedUpload() && (width < limit || previousRate > 0)
+        if (!yielding && !bytes.fixedUpload() && (width < limit || previousRate > 0)
                 && ++samples >= Math.max(8, width * 2)
                 && (previousRate > 0 || length - confirmed >= 8L * block)) adjust(now, length - confirmed);
     }
@@ -175,7 +187,10 @@ final class UploadWindow implements Closeable {
             while (width < target && addLane()) width++;
             previousRate = width > previousWidth ? rate : 0;
         }
-        if (previousRate == 0 && !server.yieldBandwidth()) server.uploadHint = width;
+        if (previousRate == 0 && !server.yieldBandwidth()) {
+            if (bytes.multiple()) server.batchUploadHint = width;
+            else server.uploadHint = width;
+        }
         samples = 0;
         sampleBytes = confirmed;
         sampleStart = System.nanoTime();

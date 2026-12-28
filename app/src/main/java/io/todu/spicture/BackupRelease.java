@@ -44,7 +44,7 @@ final class BackupRelease {
     }
 
     void start() {
-        if (!current() || BackupJob.releasing != null) {
+        if (!current() || BackupAlbums.conflicts(g.prefs).contains(path) || BackupJob.releasing != null) {
             g.toast(tr(R.string.ui_wait_for_the_current_task_to));
             return;
         }
@@ -119,7 +119,7 @@ final class BackupRelease {
                     next = System.nanoTime() + 250_000_000L;
                 }
                 int first = start;
-                int width = Math.min(2, Math.min(limits.files(false), TransferBatch.width(candidates, first)));
+                int width = Math.min(2, Math.min(limits.files(folder.server(), false), TransferBatch.width(candidates, first)));
                 int count = Math.min(LIMIT - verified.size(), TransferBatch.queueSize(candidates, first, width));
                 boolean[] matched = new boolean[count];
                 var batch = new TransferBatch(Math.min(width, count), limits, this::interrupted, false,
@@ -173,7 +173,7 @@ final class BackupRelease {
         String text = tr(R.string.ui_checked, name, verified.size(), Formatter.formatFileSize(AppLanguage.context(), bytes));
         if (verified.size() == LIMIT) text += tr(R.string.ui_release_batch_limit);
         g.dangerPrompt(tr(R.string.ui_free_up_backed_up_space), g.label(text, 16, false), tr(R.string.ui_delete_permanently), () -> {
-            if (!current() || BackupJob.releasing != null) fail(tr(R.string.ui_album_status_changed_try_again));
+            if (!current() || BackupAlbums.conflicts(g.prefs).contains(path) || BackupJob.releasing != null) fail(tr(R.string.ui_album_status_changed_try_again));
             else {
                 reserved = true;
                 BackupJob.reserve(path, this::prepare);
@@ -210,7 +210,10 @@ final class BackupRelease {
     }
 
     private void submit(PendingIntent request) {
-        if (cancelled) return;
+        if (cancelled) {
+            BackupJob.cancelRelease(g, source, verified);
+            return;
+        }
         try {
             if (!current()) throw new IOException();
             g.startIntentSenderForResult(request.getIntentSender(), REQUEST, null, 0, 0, 0);

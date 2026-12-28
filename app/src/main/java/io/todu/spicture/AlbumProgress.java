@@ -8,12 +8,13 @@ import android.graphics.Paint;
 import android.os.SystemClock;
 import android.view.View;
 
-/** 相册角标固定大小，扫描时转动，开始生成后按已处理的文件数绘制。 */
+/** 缩略图生成和单相册同步共用角标，扫描时转动，传输时按进度绘制。 */
 final class AlbumProgress extends View {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Gallery gallery;
     private String key;
     private int percent;
+    private boolean syncing;
 
     AlbumProgress(Gallery g) {
         super(g);
@@ -26,6 +27,7 @@ final class AlbumProgress extends View {
 
     void bind(String album) {
         key = album;
+        syncing = key != null && !key.startsWith("net:");
         refresh();
     }
 
@@ -34,10 +36,14 @@ final class AlbumProgress extends View {
     }
 
     void refresh() {
-        percent = gallery.generating.progress(key);
+        if (syncing) {
+            var state = Backup.progress;
+            percent = state == null ? -1 : state.percent();
+        } else percent = key == null ? -2 : gallery.generating.progress(key);
         setVisibility(percent < -1 ? GONE : VISIBLE);
         if (percent < -1) return;
-        setContentDescription(percent < 0 ? tr(R.string.ui_waiting_or_scanning) : tr(R.string.ui_generating_thumbnails) + percent + "%");
+        int action = syncing ? R.string.ui_syncing : R.string.ui_generating_thumbnails;
+        setContentDescription(percent < 0 ? tr(R.string.ui_waiting_or_scanning) : tr(action) + percent + "%");
         invalidate();
     }
 
@@ -53,6 +59,11 @@ final class AlbumProgress extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
+        // 传输进度由后台每半秒汇总一次，只有正在显示的单相册角标需要跟进。
+        if (syncing) {
+            var state = Backup.progress;
+            if (percent != (state == null ? -1 : state.percent())) refresh();
+        }
         float center = getWidth() / 2f;
         float radius = center * .65f;
         stroke.setColor(0x66ffffff);
@@ -62,5 +73,6 @@ final class AlbumProgress extends View {
         canvas.drawArc(center - radius, center - radius, center + radius, center + radius,
                 start, percent < 0 ? 100 : Math.max(3, percent * 3.6f), false, stroke);
         if (percent < 0) postInvalidateDelayed(40);
+        else if (syncing) postInvalidateDelayed(500);
     }
 }

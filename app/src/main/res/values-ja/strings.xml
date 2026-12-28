@@ -171,9 +171,10 @@
     <string name="ui_sync_both_ways_with">「</string>
     <string name="ui_skip_files_removed_to_free_up">」と双方向に同期します。空き容量確保のために削除したファイルは除きます。</string>
     <string name="ui_new_albums_in_pictures">新しいアルバムは Pictures/S Picture に保存し、自動でバックアップします。バックアップをオフにしたアルバムは除きます。</string>
-    <string name="ui_server_files_replace_local_files_with">同名でサイズが異なる場合やどちらかが編集された場合、サーバーのファイルで端末の原本を上書きします。</string>
-    <string name="ui_local_files_replace_server_files_with">同名でサイズが異なる場合やどちらかが編集された場合、端末のファイルを優先します。</string>
-    <string name="ui_deleting_a_local_file_can_also">端末で削除するとサーバーのコピーも削除されることがあります。</string>
+    <string name="ui_server_files_replace_local_files_with">競合時はサーバーを優先します。サーバーのアルバムが削除された場合、バックアップ済みの端末のファイルはゴミ箱に移動します。</string>
+    <string name="ui_local_files_replace_server_files_with">競合時は端末を優先します。サーバーで削除されたアルバムは再アップロードします。</string>
+    <string name="ui_deleting_a_local_file_can_also">削除は双方向に同期されます。サーバーのコピーは削除され、端末のファイルはゴミ箱に移動します。</string>
+    <string name="ui_sync_now">今すぐ同期</string>
     <string name="ui_sync_albums">アルバムを同期しますか？</string>
     <string name="ui_start_sync">同期を開始</string>
     <string name="ui_backup_status_changed_try_again">バックアップ状態が変わりました。再試行してください</string>
@@ -199,7 +200,6 @@
     <string name="ui_backup_messages">バックアップ通知</string>
     <string name="ui_select_network_album">ネットワークアルバムを選択</string>
     <string name="ui_waiting_to_sync">同期待ち</string>
-    <string name="ui_discover_new_albums">新しいアルバムを自動検出</string>
     <string name="ui_hold_an_album_to_enable_backup">アルバムを長押ししてバックアップ</string>
     <string name="ui_restoring">復元中</string>
     <string name="ui_waiting_to_restore">復元待ち</string>
@@ -217,7 +217,7 @@
     <string name="ui_overwrite_priority">上書きの優先順位</string>
     <string name="ui_server">サーバー</string>
     <string name="ui_prefer_server_files">サーバーのファイルを優先しますか？</string>
-    <string name="ui_during_backup_and_sync_server_files">同名ファイルのサイズが異なるか、どちらかで編集された場合、バックアップ時も同期時もサーバーのファイルで端末の原本を上書きします。</string>
+    <string name="ui_during_backup_and_sync_server_files">競合時はサーバーのファイルで端末のファイルを上書きします。</string>
     <string name="ui_use_server_files">サーバーを優先</string>
     <string name="ui_add_a_network_album_in_albums">先にアルバム画面でネットワークアルバムを追加してください</string>
     <string name="ui_backup_albums">バックアップ対象</string>

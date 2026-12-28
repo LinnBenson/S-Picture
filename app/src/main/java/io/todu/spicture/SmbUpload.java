@@ -13,7 +13,6 @@ final class SmbUpload {
 
     static boolean copy(Server server, SmbFile file, InputStream input, TransferBytes bytes, long size) throws IOException {
         int lanes = bytes.uploadLanes();
-        if (server.yieldBandwidth()) lanes = Math.min(2, lanes);
         if (lanes < 2) return false;
         int block = blockSize(file);
         if (block <= 0) return false;

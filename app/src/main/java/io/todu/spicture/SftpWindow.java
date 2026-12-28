@@ -1,12 +1,12 @@
 package io.todu.spicture;
 
-/** 同一会话只比较相同请求上限下的完整顺序读取，下一次建通道时才调整。 */
+/** 跨会话只比较相同请求上限下的完整顺序读取，下一次建通道时才调整。 */
 final class SftpWindow {
     final Sample paired = new Sample(32);
-    final Sample medium = new Sample(32);
+    final Sample medium = new Sample(64);
     final Sample large = new Sample(64);
 
-    void restore(int pair, int mid, int big) {
+    void restore(String pair, String mid, String big) {
         paired.restore(pair);
         medium.restore(mid);
         large.restore(big);
@@ -29,16 +29,29 @@ final class SftpWindow {
 
         synchronized int requests() { return requests; }
 
-        synchronized int learned() { return remaining > 0 ? requests : 0; }
+        synchronized String state() {
+            return requests + ":" + remaining + ":" + baseline;
+        }
 
-        synchronized void restore(int hint) {
-            remaining = hint == max || hint == max / 2 ? 4 : 0;
-            requests = remaining == 0 ? max : hint;
+        synchronized void restore(String state) {
+            String[] parts = state.split(":");
+            if (parts.length != 3) return;
+            try {
+                int count = Integer.parseInt(parts[0]), left = Integer.parseInt(parts[1]);
+                double rate = Double.parseDouble(parts[2]);
+                if ((count != max && count != max / 2) || left < 0 || left > 8
+                        || !Double.isFinite(rate) || rate < 0) return;
+                requests = count;
+                remaining = left;
+                baseline = rate;
+            } catch (NumberFormatException ignored) {
+                // 无效状态从自动档上限重新采样。
+            }
         }
 
         // 低一档的吞吐若不低于原来的 95%，保留较小窗口。每八个样本重新比较。
         synchronized void record(int used, double rate) {
-            if (used != requests) return;
+            if (used != requests || rate <= 0 || !Double.isFinite(rate)) return;
             if (remaining > 0) {
                 if (--remaining == 0) requests = max;
                 return;

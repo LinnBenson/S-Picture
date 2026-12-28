@@ -15,6 +15,8 @@ final class VaultRestore implements AutoCloseable {
     private String connected;
     private volatile Server server;
     private ServerUpload writer;
+
+    Server server() { return server; }
     private String directory;
     private final NetworkConcurrency.Transfer limits;
 
@@ -74,7 +76,7 @@ final class VaultRestore implements AutoCloseable {
                 writer = target.uploader(entry.path());
                 directory = entry.path();
             }
-            int width = Math.min(TransferBatch.width(items, first), limits.files(target.sftp()));
+            int width = Math.min(TransferBatch.width(items, first), limits.files(target, true, items.get(first).size));
             for (int slot = 1; slot < width; slot++) {
                 var next = items.get(first + slot).vault;
                 if (!entry.album().equals(next.album()) || !entry.source().equals(next.source())

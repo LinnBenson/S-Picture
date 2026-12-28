@@ -505,19 +505,12 @@ abstract class Screen extends Activity {
     // 自定义行只占显示位置，不改变菜单操作的索引。
     void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
             int extraIndex, int dangerIndex, java.util.function.IntConsumer action) {
-        choose(title, options, icons, extra, extraIndex, dangerIndex, null, action);
-    }
-
-    void choose(String title, String[] options, IntFunction<Drawable> icons, View extra,
-            int extraIndex, int dangerIndex, IntFunction<String> values, java.util.function.IntConsumer action) {
         var dialog = sheet();
         LinearLayout body = sheetBody(dialog, title);
         var group = SheetMenu.group(this, body);
         for (int i = 0; i < options.length; i++) {
             int index = i;
-            String value = values == null ? null : values.apply(i);
-            View item = value == null ? SheetMenu.row(this, options[i], icons.apply(i), i == dangerIndex)
-                    : SheetMenu.valueRow(this, options[i], icons.apply(i), value);
+            View item = SheetMenu.row(this, options[i], icons.apply(i), i == dangerIndex);
             taps.bind(
                     item,
                     v -> {

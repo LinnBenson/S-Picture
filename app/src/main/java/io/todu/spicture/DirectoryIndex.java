@@ -24,13 +24,13 @@ final class DirectoryIndex {
     }
 
     // 只在当前连接已成功列出根目录之后读取，不用没有通过验证的连接展示旧内容。
-    static Snapshot read(Gallery g, DirectoryScan scan) {
-        File file = file(g, scan.scope);
-        if (scan.depth == 0 || !file.isFile()) return null;
+    static Snapshot read(Gallery g, String scope, int depth, boolean sftp) {
+        File file = file(g, scope);
+        if (depth == 0 || !file.isFile()) return null;
         long now = System.currentTimeMillis();
         if (expired(file, now)) return null;
         try (var in = new DataInputStream(new BufferedInputStream(CacheCipher.input(file)))) {
-            if (in.readInt() != scan.depth) return null;
+            if (in.readInt() != depth) return null;
             var items = new ArrayList<Media>();
             int count = in.readInt();
             String path = "";
@@ -43,11 +43,11 @@ final class DirectoryIndex {
                 var item = new Media(null, name, path, in.readUTF(), in.readLong(), in.readLong(),
                         0, 0, false, false);
                 item.remote = path + name;
-                item.scope = scan.scope;
+                item.scope = scope;
                 if (in.readBoolean()) {
                     String tag = in.readUTF();
                     // SFTP 没有 ETag，复用索引的可选版本字段保存已识别的内容变化。
-                    if (scan.server.sftp()) {
+                    if (sftp) {
                         item.sftpHeader = java.util.Base64.getDecoder().decode(tag);
                         if (item.sftpHeader.length != 32) return null;
                         item.modified = java.nio.ByteBuffer.wrap(item.sftpHeader).getLong();

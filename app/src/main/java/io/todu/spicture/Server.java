@@ -64,6 +64,7 @@ final class Server implements AutoCloseable {
         int sample = (int) Math.min(2000000, nanos / 1000L * 65536 / Math.max(8192, bytes));
         int old = readMicros;
         readMicros = old == 0 ? sample : (7 * old + sample) / 8;
+        if (!backup) budget.foreground();
         previewRate.sample(bytes, started);
     }
 
@@ -78,6 +79,7 @@ final class Server implements AutoCloseable {
     static final int OPEN_RESPONSE_MS = 5000;
     private volatile boolean openingAlbum;
     private boolean backup;
+    int smbUploadSetting;
     private volatile boolean pendingWriteRoute;
     private volatile boolean closed;
     private final boolean literal;
@@ -110,12 +112,16 @@ final class Server implements AutoCloseable {
 
     private final TransferBudget budget;
     // 自动档用历史值起步，本轮吞吐变化后仍由各协议独立调整。
-    volatile int uploadHint, downloadHint, davHint;
+    volatile int uploadHint, downloadHint, batchUploadHint, batchDownloadHint, davHint;
+    final AdaptiveWindow metadataWindow = new AdaptiveWindow(4);
+    final AdaptiveWindow uploadFiles = new AdaptiveWindow(4);
+    final AdaptiveWindow downloadFiles = new AdaptiveWindow(4);
+    final AdaptiveWindow davDownload = new AdaptiveWindow(2);
     final SftpWindow sftpWindow = new SftpWindow();
 
     boolean yieldBandwidth() {
         if (!backup) budget.foreground();
-        return backup && budget.busy();
+        return backup && (BackupJob.readingRemote() || budget.busy());
     }
 
     String host() { return endpoint.host(); }
@@ -147,6 +153,7 @@ final class Server implements AutoCloseable {
 
     private List<Entry> openRoot(Context context, Gallery g, boolean ssh, String user,
             NetworkLogin login, String root, boolean writeOnly) throws Exception {
+        smbUploadSetting = NetworkConcurrency.SMB_UPLOAD.read(Backup.prefs(context));
         openingAlbum = endpoints.size() > 1;
         try {
             if (openingAlbum) route = AddressRoutes.route(context, endpoints);
@@ -155,7 +162,7 @@ final class Server implements AutoCloseable {
             while (true) {
                 if (closed || Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 if (route != null) {
-                    Endpoint next = route.select(failed, backup);
+                    Endpoint next = route.select(failed);
                     if (next == null) {
                         if (last != null) throw last;
                         throw new java.net.ConnectException();
@@ -443,6 +450,10 @@ final class Server implements AutoCloseable {
     }
 
     void checkDirectory(String directory, String root) throws Exception {
+        metadata(() -> { checkFolder(directory, root); return null; });
+    }
+
+    private void checkFolder(String directory, String root) throws Exception {
         if ((!backup && hiddenDirectory(directory)) || !root.startsWith("/") || !root.endsWith("/")
                 || !directory.startsWith(root)
                 || !directory.endsWith("/") || directory.contains("/../") || directory.contains("/./")
@@ -550,6 +561,42 @@ final class Server implements AutoCloseable {
             throw new RemoteActions.Changed();
     }
 
+    // 与传输失败共用选址失效判断。改名或移动可能已经提交，不在异常后跨地址重放。
+    private <T> T metadata(java.util.concurrent.Callable<T> operation) throws Exception {
+        try {
+            return operation.call();
+        } catch (Exception failure) {
+            transferFailed(failure);
+            throw failure;
+        }
+    }
+
+    // 增量备份仅查询本轮要写入的文件，不列出整本相册。
+    Entry backupEntry(String directory, String name, ChannelSftp lane) throws Exception {
+        return metadata(() -> readBackupEntry(directory, name, lane));
+    }
+
+    private Entry readBackupEntry(String directory, String name, ChannelSftp lane) throws Exception {
+        if (!validFolderName(name)) throw new IOException();
+        String path = directory + name;
+        if (dav != null) return dav.backupEntry(path);
+        if (lane != null) {
+            try {
+                var stat = lane.lstat(SftpFiles.literal(path));
+                if (!stat.isReg()) throw new RemoteActions.Changed();
+                return new Entry(name, false, Integer.toUnsignedLong(stat.getMTime()) * 1000L, stat.getSize());
+            } catch (SftpException e) {
+                if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) return null;
+                throw e;
+            }
+        }
+        try (var file = smbFile(path)) {
+            if (!file.exists()) return null;
+            if (!file.isFile() || (file.getAttributes() & 0x400) != 0) throw new RemoteActions.Changed();
+            return new Entry(name, false, file.lastModified(), file.length());
+        }
+    }
+
     // 临时文件和改名后的备份需要重新取得版本号，避免依赖改名前的时间或 ETag。
     synchronized Entry fileEntry(String directory, String name, long size) throws Exception {
         String path = directory + name;
@@ -571,6 +618,10 @@ final class Server implements AutoCloseable {
     }
 
     synchronized void deleteFile(Media item, String root, boolean afterMove, boolean encrypted) throws Exception {
+        metadata(() -> { deleteChecked(item, root, afterMove, encrypted); return null; });
+    }
+
+    private void deleteChecked(Media item, String root, boolean afterMove, boolean encrypted) throws Exception {
         checkPath(item, root);
         if ((afterMove || encrypted) && dav == null && item.time <= 0) throw new RemoteActions.Changed();
         if (dav != null) dav.delete(item, afterMove || encrypted);
@@ -589,12 +640,21 @@ final class Server implements AutoCloseable {
 
     // 目标只接受单个文件名，不允许借重命名跨目录移动文件。
     synchronized Entry renameFile(Media item, String root, String name) throws Exception {
+        return moveFile(item, root, item.path, name);
+    }
+
+    synchronized Entry moveFile(Media item, String root, String directory, String name) throws Exception {
+        return metadata(() -> moveChecked(item, root, directory, name));
+    }
+
+    private Entry moveChecked(Media item, String root, String directory, String name) throws Exception {
         checkPath(item, root);
+        if (!directory.equals(item.path)) checkDirectory(directory, root);
         if (!canDescend(name) || (!sftp() && name.endsWith("$")) || (dav == null && !sftp() && name.contains("#"))
                 || (dav == null && channel == null && (item.remote.contains("%")
                         || name.contains(":") || name.contains("*") || name.endsWith("."))))
             throw new IllegalArgumentException();
-        String target = item.path + name;
+        String target = directory + name;
         if (dav != null) return dav.rename(item, target);
         if (channel != null) {
             checkSftp(item, channel);
@@ -621,6 +681,10 @@ final class Server implements AutoCloseable {
 
     // 只改最后一级名称。共享根、符号链接和相册根本身不能作为改名对象。
     synchronized String renameFolder(String root, String path, String name) throws Exception {
+        return metadata(() -> renameChecked(root, path, name));
+    }
+
+    private String renameChecked(String root, String path, String name) throws Exception {
         if (path.equals(root) || !path.startsWith(root) || !path.endsWith("/")
                 || !canDescend(name) || (!sftp() && name.endsWith("$"))) throw new IllegalArgumentException();
         int split = path.lastIndexOf('/', path.length() - 2) + 1;
@@ -652,6 +716,10 @@ final class Server implements AutoCloseable {
 
     // 仅在已选父目录下创建一级，不递归创建，也不复用同名目录。
     synchronized void createFolder(String parent, String name) throws Exception {
+        metadata(() -> { createChecked(parent, name); return null; });
+    }
+
+    private void createChecked(String parent, String name) throws Exception {
         if (!validFolderName(name)) throw new IllegalArgumentException();
         checkDirectory(parent, parent);
         String path = parent + name;

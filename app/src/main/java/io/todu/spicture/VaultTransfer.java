@@ -117,6 +117,7 @@ final class VaultTransfer {
     private void networkGroup(int width, String identity) throws Exception {
         int first = completed;
         var batch = new TransferBatch(width, limits, this::stopped, !restore, (sum, slot, value, values) -> report(sum, slot, value));
+        batch.observe(restore ? destination.server() : source, restore, false);
         if (!restore) batch.queued(TransferBatch.queueSize(items, first, width));
         active = batch;
         try {
@@ -140,7 +141,7 @@ final class VaultTransfer {
                 if (restore && !item.vault.album().isEmpty()) {
                     networkGroup(target.prepare(items, completed), identity);
                 } else if (!album.isEmpty()) {
-                    networkGroup(Math.min(limits.files(false), TransferBatch.width(items, completed)), identity);
+                    networkGroup(Math.min(limits.files(source, false, items.get(completed).size), TransferBatch.width(items, completed)), identity);
                 } else {
                     // 本机原件仍逐个处理，不为本地加密创建网络通道。
                     var bytes = new TransferBytes(item.size, true, this::stopped).report((percent, check) -> {
